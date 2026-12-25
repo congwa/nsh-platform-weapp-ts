@@ -140,10 +140,10 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 
 | 应用 | 代码 | 主包 | 分包 |
 | --- | --- | --- | --- |
-| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.20 MB | 0.27 MB | — |
-| [`test/apps/kit`](test/apps/kit) | 0.28 MB | 0.35 MB | 2 KB |
-| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.78 MB | 1.85 MB | — |
-| 官方 gallery（几乎用到全部组件） | 3.51 MB | 1.72 MB | 1.62 MB、0.62 MB、33 KB |
+| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.21 MB | 0.28 MB | — |
+| [`test/apps/kit`](test/apps/kit) | 0.29 MB | 0.36 MB | 2 KB |
+| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.80 MB | 1.86 MB | — |
+| 官方 gallery（几乎用到全部组件） | 3.53 MB | 1.73 MB | 1.62 MB、0.62 MB、33 KB |
 
 占得多的是：公式的字形 0.74 MB，富文本 0.32 MB，代码高亮。用到这些时把页面写成 `lazy`。
 

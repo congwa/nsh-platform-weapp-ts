@@ -321,7 +321,6 @@ export function Command(props: Props) {
     query: () => (searchable() && (props.filterable ?? true) ? query().trim() : ''),
     choose: (item) => {
       if (item.disabled) return
-      box.highlight(item.key)
       props.onSelect?.({ id: item.key })
     },
     entry: ({ raw }) => ({ id: raw.id, label: raw.label, keywords: raw.keywords || [], group: raw.group ?? null, shortcut: raw.shortcut ?? null, shortcutLabel: raw.shortcut ? shortcutLabel(raw.shortcut) : null, disabled: !!raw.disabled, checked: !!raw.checked }),
@@ -338,10 +337,11 @@ export function Command(props: Props) {
       before = now
     })
   })
-  let told: string | null | undefined
+  // 一开始点亮第一项时也要通知。
+  let told: string | null = null
   effect(() => {
     const now = box.lit()
-    if (told !== undefined && told !== now) untracked(() => props.onHighlightChange?.({ highlighted: now }))
+    if (told !== now) untracked(() => props.onHighlightChange?.({ highlighted: now }))
     told = now
   })
   const edited = (text: string) => {

@@ -16,7 +16,7 @@ interface Menu_ {
   sub: Signal<number | null>
   close(reason: Reason): void
   props: Props
-}
+  /** 用户这一次关闭的原因。 */ why: { reason: Reason | null } }
 const MenuContext = context<Menu_ | null>(null)
 /** `Submenu` 的触发器所在的层：里面的 `MenuItem` 只是样子。 */
 const TriggerContext = context<number | null>(null)
@@ -25,11 +25,19 @@ let serial = 0
 const scroller = (...children: any[]) => part({ tag: 'scroll', bounces: false, scrollbar: false, __base: { flexShrink: 1, minHeight: 0 } }, ...children)
 const grabber = (props: Props) => show(() => props.grabber, () => part({ ...look(props, 'grabber'), __base: { flexShrink: 0 }, accessibilityLabel: () => props.grabberAccessibilityLabel }, () => props.grabberContent))
 
+/** 记下用户关闭的原因：里面开着的子菜单用它通知应用。只管这一次事件。 */
+function because(why: Menu_['why'], reason: Reason) {
+  why.reason = reason
+  void Promise.resolve().then(() => (why.reason = null))
+}
+
 /** 菜单本体。`anchor` 是节点，或按住的位置。 */
 function surface(props: Props, open: Open, anchor: () => any, own: Props) {
   const outside = () => props.closeOnPressOutside ?? true
+  const why: Menu_['why'] = { reason: null }
   const dismiss = (reason: Reason) => {
     if (!untracked(open)) return
+    because(why, reason)
     props.onCancel?.()
     open.request(false, reason)
   }
@@ -38,7 +46,7 @@ function surface(props: Props, open: Open, anchor: () => any, own: Props) {
     const is = sheet()
     return untracked(() => {
       const path = signal<number[]>([])
-      const menu: Menu_ = { open, sheet: is, path, level: 0, sub: signal(null), close: (reason) => open.request(false, reason), props }
+      const menu: Menu_ = { open, sheet: is, path, level: 0, sub: signal(null), close: (reason) => (because(why, reason), open.request(false, reason)), props, why }
       const items = () => scroller(MenuContext.Provider({ value: menu, get children() { return props.children } }))
       const cancel = () => (untracked(path).length ? path.update((p) => p.slice(0, -1)) : dismiss('cancel'))
       const lived = (there: () => boolean) => lifecycle(there, () => props.onOpen?.(), () => props.onClose?.())
@@ -172,8 +180,22 @@ export function Submenu(props: Props) {
   const request = (next: boolean, reason: Reason) => {
     if (untracked(open) === next) return
     props.onOpenChange?.({ open: next, reason })
-    if (untracked(given) === undefined) put(next)
+    if (untracked(given) !== undefined) return
+    if (!next) {
+      told = true
+      because(menu.why, reason)
+    }
+    put(next)
   }
+  // 跟着外面的菜单一起关掉时也要通知。
+  let [was, told] = [false, false]
+  effect(() => {
+    const now = open()
+    const { reason } = menu.why
+    if (was && !now && !told && reason) untracked(() => props.onOpenChange?.({ open: false, reason }))
+    was = now
+    told = false
+  })
   if (menu.sheet) effect(() => {
     const want = given()
     if (want !== undefined) untracked(() => put(want))

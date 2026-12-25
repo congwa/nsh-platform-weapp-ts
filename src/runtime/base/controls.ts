@@ -193,7 +193,7 @@ export function Tabs(props: Props) {
 
 type PageItem = number | [number, number]
 /** 总显示第一页、最后一页和当前页附近；省略的一段是 `[起, 止)`。 */
-function pageItems(page: number, totalPages: number, visiblePages = 7): PageItem[] {
+function pageItems(page: number, totalPages: number, visiblePages = 5): PageItem[] {
   const total = Math.max(1, totalPages)
   const current = Math.min(total, Math.max(1, page))
   if (total <= 1) return []

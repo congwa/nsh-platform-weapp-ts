@@ -7,7 +7,10 @@ import { parseQuery } from './url.ts'
 export class FormData {
   private list: [string, any][] = []
   private value(value: any, name?: string) {
-    if (!(value instanceof Blob)) return String(value)
+    if (!(value instanceof Blob)) {
+      if (name !== undefined) throw new TypeError('FormData: 有文件名时，内容要是 Blob')
+      return String(value)
+    }
     return value instanceof File && name === undefined ? value : new File([value], name ?? 'blob', { type: value.type })
   }
   append(key: string, value: any, name?: string) { this.list.push([String(key), this.value(value, name)]) }
@@ -21,11 +24,12 @@ export class FormData {
     this.list = this.list.filter(([k], i) => k !== key || i === at)
     this.list[at] = [key, this.value(value, name)]
   }
-  forEach(run: (value: any, key: string, parent: FormData) => void) { for (const [k, v] of this.list) run(v, k, this) }
-  *entries(): IterableIterator<[string, any]> { yield* this.list }
-  *keys() { for (const [k] of this.list) yield k }
-  *values() { for (const [, v] of this.list) yield v }
+  forEach(run: (value: any, key: string, parent: FormData) => void) { for (const [k, v] of this) run(v, k, this) }
+  *entries(): IterableIterator<[string, any]> { for (let i = 0; i < this.list.length; i++) yield this.list[i] }
+  *keys() { for (const [k] of this) yield k }
+  *values() { for (const [, v] of this) yield v }
   [Symbol.iterator]() { return this.entries() }
+  get [Symbol.toStringTag]() { return 'FormData' }
   /** `fetch` 的请求体：[内容, 类型]。 */
   _multipart(): [Uint8Array, string] {
     const boundary = `----nsh${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`

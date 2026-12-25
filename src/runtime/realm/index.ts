@@ -61,7 +61,7 @@ function clone(value: any, seen = new Map()) {
   const keep = (copy) => (seen.set(value, copy), copy)
   if (value instanceof Date) return keep(new Date(value.getTime()))
   if (value instanceof RegExp) return keep(new RegExp(value.source, value.flags))
-  if (value instanceof ArrayBuffer) return keep(value.slice(0))
+  if (Object.prototype.toString.call(value) === '[object ArrayBuffer]') return keep(value.slice(0))
   if (ArrayBuffer.isView(value)) return keep(new (value.constructor as any)(net.bufferOf(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))))
   if (value instanceof Map) {
     const copy = keep(new Map())
@@ -92,6 +92,9 @@ export class CustomEvent extends events.Event {
   constructor(type: string, init: any = {}) {
     super(type, init)
     this.detail = init?.detail ?? null
+  }
+  get [Symbol.toStringTag]() {
+    return 'CustomEvent'
   }
 }
 export { FormData } from './form.ts'

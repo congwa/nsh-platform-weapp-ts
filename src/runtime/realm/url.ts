@@ -17,6 +17,9 @@ function escape(text, unsafe) {
   return out
 }
 
+/** `mailto:` 这类没有层级的地址：空格留着。 */
+const escapeOpaque = (text) => text.split(' ').map((part) => escape(part, '')).join(' ')
+
 const unescape = (text) => (text.includes('%') ? utf8Decode(percentDecode(text)) : text)
 
 const formEncode = (text) => escape(String(text), '!"#$%&\'()+,/:;<=>?@[\\]^`{|}~').replace(/%20/g, '+')
@@ -29,14 +32,21 @@ const parseQuery = (text): [string, string][] =>
     return at < 0 ? [formDecode(part), ''] : [formDecode(part.slice(0, at)), formDecode(part.slice(at + 1))]
   })
 
+/** `[名字, 值]`，必须正好两项。 */
+export function pairOf(pair: any): [string, string] {
+  const items = typeof pair === 'object' && pair && typeof pair[Symbol.iterator] === 'function' ? [...pair] : []
+  if (items.length !== 2) throw new TypeError('每一项要是 [名字, 值]')
+  return [String(items[0]), String(items[1])]
+}
+
 class URLSearchParams {
   [key: string]: any
   constructor(init: any = '') {
     this._list = []
     this._changed = null
-    if (typeof init === 'string') this._parse(init)
-    else if (init && typeof init[Symbol.iterator] === 'function') for (const [k, v] of init) this._list.push([String(k), String(v)])
-    else if (init) for (const k of Object.keys(init)) this._list.push([k, String(init[k])])
+    if (typeof init !== 'object' || !init) this._parse(String(init))
+    else if (typeof init[Symbol.iterator] === 'function') for (const pair of init) this._list.push(pairOf(pair))
+    else for (const k of Object.keys(init)) this._list.push([k, String(init[k])])
   }
   _parse(text) {
     this._list = parseQuery(text.replace(/^\?/, ''))
@@ -79,22 +89,26 @@ class URLSearchParams {
     this._update()
   }
   forEach(f, self) {
-    for (const [k, v] of [...this._list]) f.call(self, v, k, this)
+    for (const [k, v] of this) f.call(self, v, k, this)
   }
-  *entries() {
-    for (const e of this._list) yield [e[0], e[1]]
+  // 按位置走：遍历途中的增删马上看得到。
+  *entries(): IterableIterator<[string, string]> {
+    for (let i = 0; i < this._list.length; i++) yield [this._list[i][0], this._list[i][1]]
   }
   *keys() {
-    for (const e of this._list) yield e[0]
+    for (const [k] of this) yield k
   }
   *values() {
-    for (const e of this._list) yield e[1]
+    for (const [, v] of this) yield v
   }
   [Symbol.iterator]() {
     return this.entries()
   }
   toString() {
     return this._list.map(([k, v]) => `${formEncode(k)}=${formEncode(v)}`).join('&')
+  }
+  get [Symbol.toStringTag]() {
+    return 'URLSearchParams'
   }
 }
 
@@ -163,11 +177,41 @@ function ipv4(host) {
   const value = numbers.reduce((sum, n, i) => sum + n * 256 ** (3 - i), last)
   return [24, 16, 8, 0].map((shift) => Math.floor(value / 2 ** shift) % 256).join('.')
 }
+/** `[…]` 里的 IPv6 地址，写成最短的形式。不合法时返回 null。 */
+function ipv6(text: string): string | null {
+  const four = /^(.*:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text)
+  if (four) {
+    const [a, b, c, d] = four.slice(2).map(Number)
+    if ([a, b, c, d].some((n) => n > 255)) return null
+    text = four[1] + (a * 256 + b).toString(16) + ':' + (c * 256 + d).toString(16)
+  }
+  const halves = text.split('::')
+  if (halves.length > 2) return null
+  const [left, right] = [halves[0], halves[1] ?? ''].map((half) => (half ? half.split(':') : []))
+  const missing = 8 - left.length - right.length
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return null
+  const all = [...left, ...Array(missing).fill('0'), ...right]
+  if (!all.every((part) => /^[\da-f]{1,4}$/i.test(part))) return null
+  const short = all.map((part) => parseInt(part, 16).toString(16))
+  // 最长的一串 0（至少两个）写成 `::`。
+  let [from, size] = [-1, 1]
+  for (let i = 0; i < 8; i++) {
+    let end = i
+    while (end < 8 && short[end] === '0') end++
+    if (end - i > size) [from, size] = [i, end - i]
+    if (end > i) i = end
+  }
+  return from < 0 ? short.join(':') : `${short.slice(0, from).join(':')}::${short.slice(from + size).join(':')}`
+}
 /** http(s) 这类地址的主机：小写、Punycode、IPv4。不合法时返回 null。 */
 function hostOf(text: string): string | null {
   const plain = unescape(text).normalize('NFKC').toLowerCase().replace(/[\u3002\u00ad]/g, (c) => (c === '\u3002' ? '.' : ''))
-  const host = plain.startsWith('[') ? plain : plain.split('.').map(punycode).join('.')
-  return !host || /[\0-\x20"#%/<>?@\\^`{|}\x7f]/.test(host) || (!plain.startsWith('[') && /[:[\]]/.test(host)) ? null : ipv4(host)
+  if (plain.startsWith('[')) {
+    const address = plain.endsWith(']') ? ipv6(plain.slice(1, -1)) : null
+    return address === null ? null : `[${address}]`
+  }
+  const host = plain.split('.').map(punycode).join('.')
+  return !host || /[\0-\x20"#%/:<>?@[\\\]^`{|}\x7f]/.test(host) ? null : ipv4(host)
 }
 
 const USER_UNSAFE = '/:;=@[\\]^|"#<>?`{}'
@@ -209,10 +253,12 @@ function parse(input: any, base?: any): any {
     search = escape(text.slice(at), ' "\'<>')
     text = text.slice(0, at)
   }
-  if (hash === '#') hash = ''
-  if (search === '?') search = ''
-  if (scheme) {
-    const protocol = scheme[1].toLowerCase()
+  const b = base === undefined ? null : base instanceof URL ? base._parts : parse(base)
+  const protocol = scheme && scheme[1].toLowerCase()
+  if (scheme && b && special(protocol) && protocol === b.protocol && !/^[/\\]{2}/.test(text.slice(scheme[1].length))) {
+    // `http:x` 和基准同一种 scheme：按相对地址算。
+    text = text.slice(scheme[1].length)
+  } else if (scheme) {
     let rest = text.slice(scheme[1].length)
     if (special(protocol)) {
       rest = rest.replace(/\\/g, '/')
@@ -225,11 +271,10 @@ function parse(input: any, base?: any): any {
       const path = slash < 0 ? (special(protocol) ? '/' : '') : rest.slice(slash)
       return { protocol, ...parseHost(authority, protocol, input), slashes: true, pathname: normalizePath(escape(path, PATH_UNSAFE)), search, hash }
     }
-    const pathname = rest.startsWith('/') ? normalizePath(escape(rest, PATH_UNSAFE)) : escape(rest, '')
+    const pathname = rest.startsWith('/') ? normalizePath(escape(rest, PATH_UNSAFE)) : escapeOpaque(rest)
     return { protocol, username: '', password: '', hostname: '', port: '', slashes: false, pathname, search, hash }
   }
-  if (base === undefined) throw invalid(input)
-  const b = base instanceof URL ? base._parts : parse(base)
+  if (!b) throw invalid(input)
   if (!b.slashes && !b.pathname.startsWith('/')) {
     if (text || search || !hash) throw invalid(input)
     return { ...b, hash }
@@ -271,7 +316,8 @@ class URL {
   get href() {
     const p = this._parts
     const auth = p.username || p.password ? `${p.username}${p.password ? ':' + p.password : ''}@` : ''
-    return `${p.protocol}${p.slashes ? '//' : ''}${auth}${this.host}${p.pathname}${p.search}${p.hash}`
+    // 没有主机而路径以 `//` 开头：加 `/.`，不然会被当成主机。
+    return `${p.protocol}${p.slashes ? '//' : p.pathname.startsWith('//') ? '/.' : ''}${auth}${this.host}${p.pathname}${p.search}${p.hash}`
   }
   set href(value) {
     this._parts = parse(value)
@@ -279,6 +325,7 @@ class URL {
   }
   get origin() {
     const p = this._parts
+    if (p.protocol === 'blob:') return /^https?:/i.test(p.pathname) && URL.canParse(p.pathname) ? new URL(p.pathname).origin : 'null'
     return special(p.protocol) && p.protocol !== 'file:' ? `${p.protocol}//${this.host}` : 'null'
   }
   get host() {
@@ -287,9 +334,12 @@ class URL {
   }
   /** 写不合法的主机时不变，和浏览器一样。没有写端口时留着原来的。 */
   _setHost(value, whole) {
-    const { protocol, port } = this._parts
-    const text = String(value).replace(special(protocol) ? /[/?#\\][^]*$/ : /[/?#][^]*$/, '')
+    const { protocol, port, slashes } = this._parts
+    if (!slashes) return
+    let text = String(value).replace(special(protocol) ? /[/?#\\][^]*$/ : /[/?#][^]*$/, '')
     if (text.includes('@')) return
+    // 端口取到第一个不是数字的字符为止。
+    text = text.replace(/^(\[[^\]]*\]|[^:]*)(?::(\d*)[^]*)?$/, (_, host, digits) => host + (digits ? ':' + digits : ''))
     try {
       const next = parseHost(text, protocol, value)
       Object.assign(this._parts, { hostname: next.hostname, port: whole && next.given ? next.port : port })
@@ -304,19 +354,29 @@ class URL {
     return this._parts.protocol
   }
   set protocol(value) {
-    const next = String(value).replace(/:?$/, ':').toLowerCase()
-    if (special(next) === special(this._parts.protocol)) this._parts.protocol = next
+    const p = this._parts
+    const next = /^[a-z][a-z\d+.-]*(?=:|$)/i.exec(String(value))?.[0].toLowerCase() + ':'
+    if (next === 'undefined:' || special(next) !== special(p.protocol)) return
+    if ((next === 'file:' && (p.username || p.password || p.port)) || (p.protocol === 'file:' && !p.hostname)) return
+    p.protocol = next
+    if (p.port === PORTS[next]) p.port = ''
   }
   get username() {
     return this._parts.username
   }
+  /** 没有主机的地址和 `file:` 不能有用户名、密码和端口。 */
+  get _bare() {
+    return !this._parts.hostname || this._parts.protocol === 'file:'
+  }
   set username(value) {
+    if (this._bare) return
     this._parts.username = escape(String(value), USER_UNSAFE)
   }
   get password() {
     return this._parts.password
   }
   set password(value) {
+    if (this._bare) return
     this._parts.password = escape(String(value), USER_UNSAFE)
   }
   get hostname() {
@@ -329,35 +389,45 @@ class URL {
     return this._parts.port
   }
   set port(value) {
-    const port = String(value)
-    if (/^\d*$/.test(port)) this._parts.port = port === PORTS[this._parts.protocol] ? '' : port
+    const text = String(value)
+    const digits = /^\d*/.exec(text)[0]
+    if (this._bare || (text && !digits) || Number(digits) > 65535) return
+    const port = digits && String(Number(digits))
+    this._parts.port = port === PORTS[this._parts.protocol] ? '' : port
   }
   get pathname() {
     return this._parts.pathname
   }
   set pathname(value) {
-    this._parts.pathname = normalizePath(escape(String(value).replace(/^(?!\/)/, '/'), PATH_UNSAFE))
+    const p = this._parts
+    if (!p.slashes && !p.pathname.startsWith('/')) return
+    const path = special(p.protocol) ? String(value).replace(/\\/g, '/') : String(value)
+    p.pathname = normalizePath(escape(path.replace(/^(?!\/)/, '/'), PATH_UNSAFE))
   }
+  // 只有一个 `?` 或 `#` 时，`href` 里留着，这里是空的。
   get search() {
-    return this._parts.search
+    return this._parts.search === '?' ? '' : this._parts.search
   }
   set search(value) {
     const text = String(value).replace(/^\?/, '')
-    this._parts.search = text ? '?' + escape(text, ' "\'<>#') : ''
+    this._parts.search = String(value) ? '?' + escape(text, ' "\'<>#') : ''
     this.searchParams._parse(this._parts.search)
   }
   get hash() {
-    return this._parts.hash
+    return this._parts.hash === '#' ? '' : this._parts.hash
   }
   set hash(value) {
     const text = String(value).replace(/^#/, '')
-    this._parts.hash = text ? '#' + escape(text, ' "<>`') : ''
+    this._parts.hash = String(value) ? '#' + escape(text, ' "<>`') : ''
   }
   toString() {
     return this.href
   }
   toJSON() {
     return this.href
+  }
+  get [Symbol.toStringTag]() {
+    return 'URL'
   }
 }
 

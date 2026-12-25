@@ -46,7 +46,7 @@ export function decodeText(bytes: Uint8Array, encoding: string = 'utf8'): string
 export class Buffer extends Uint8Array {
   static from(value: any, encoding?: any, length?: number): any {
     if (typeof value === 'string') return Buffer.wrap(encodeText(value, encoding))
-    if (value instanceof ArrayBuffer) return new Buffer(value, encoding, length)
+    if (Object.prototype.toString.call(value) === '[object ArrayBuffer]') return new Buffer(value, encoding, length)
     if (value && value.type === 'Buffer' && Array.isArray(value.data)) return Buffer.wrap(Uint8Array.from(value.data))
     return Buffer.wrap(ArrayBuffer.isView(value) ? bytesOf(value).slice() : Uint8Array.from(value as any))
   }

@@ -1,5 +1,7 @@
 // UTF-8、base64：小程序逻辑层没有 TextEncoder / TextDecoder / atob / btoa。
 // utf8 部分参照 nsh-platform-miniprogram（Apache-2.0，见 NOTICE）。
+import { DOMException } from './events.ts'
+
 const CHUNK = 0x2000
 
 /** `fatal`：遇到不合法的字节就抛错，否则每一段换成一个 U+FFFD。 */
@@ -201,14 +203,14 @@ function base64Encode(bytes) {
 
 function base64Decode(text) {
   const s = String(text).replace(/[\t\n\f\r ]+/g, '').replace(/={1,2}$/, '')
-  if (s.length % 4 === 1) throw new Error('InvalidCharacterError: the string is not correctly encoded')
+  if (s.length % 4 === 1) throw new DOMException('the string is not correctly encoded', 'InvalidCharacterError')
   const out = new Uint8Array(Math.floor((s.length * 3) / 4))
   let n = 0
   let bits = 0
   let count = 0
   for (const c of s) {
     const v = B64_VALUES.get(c)
-    if (v === undefined) throw new Error('InvalidCharacterError: the string is not correctly encoded')
+    if (v === undefined) throw new DOMException('the string is not correctly encoded', 'InvalidCharacterError')
     bits = (bits << 6) | v
     count += 6
     if (count >= 8) {
@@ -248,7 +250,7 @@ const btoa = (text) => {
   const bytes = new Uint8Array(s.length)
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i)
-    if (c > 255) throw new Error('InvalidCharacterError: the string contains characters outside of the Latin1 range')
+    if (c > 255) throw new DOMException('the string contains characters outside of the Latin1 range', 'InvalidCharacterError')
     bytes[i] = c
   }
   return base64Encode(bytes)

@@ -247,3 +247,85 @@ test('gunzip：接在一起的几段都解开', () => {
   assert.deepEqual(Buffer.from(gunzipSync(Buffer.concat([...parts, Buffer.alloc(3)]))), nodeGunzip(Buffer.concat(parts)))
   assert.throws(() => gunzipSync(Buffer.concat(parts).subarray(0, -4)))
 })
+
+test('事件：派发中去掉的监听不再调用，一个出错不影响其余的，捕获的先调用', (t) => {
+  const { Event, EventTarget } = r as any
+  const target = new EventTarget()
+  const log: string[] = []
+  const gone = () => log.push('去掉的')
+  const reported: any[] = []
+  t.mock.method(globalThis, 'setTimeout', (f: any) => void reported.push(f))
+  target.addEventListener('x', () => {
+    log.push('一')
+    target.removeEventListener('x', gone)
+    throw new Error('监听里的错误')
+  })
+  target.addEventListener('x', gone)
+  target.addEventListener('x', (e: any) => (log.push('二'), e.preventDefault()))
+  target.addEventListener('x', () => log.push('捕获'), true)
+  target.addEventListener('x', (e: any) => e.preventDefault(), { passive: true })
+  const event = new Event('x', { cancelable: true })
+  assert.equal(target.dispatchEvent(event), false)
+  assert.deepEqual(log, ['捕获', '一', '二'])
+  assert.deepEqual([event.currentTarget, event.eventPhase], [null, 0])
+  // 错误单独报出来。
+  assert.equal(reported.length, 1)
+  assert.throws(reported[0], /监听里的错误/)
+})
+
+test('取消：`onabort` 按设置的先后，`any` 在来源自己的监听之后', () => {
+  const { AbortController, AbortSignal } = r as any
+  const log: string[] = []
+  const c = new AbortController()
+  const any = AbortSignal.any([c.signal])
+  any.addEventListener('abort', () => log.push('any'))
+  c.signal.addEventListener('abort', () => log.push('监听'))
+  c.signal.onabort = () => log.push('onabort')
+  c.abort()
+  assert.deepEqual(log, ['监听', 'onabort', 'any'])
+  assert.deepEqual([any.reason.name, any.reason.code], ['AbortError', 20])
+})
+
+test('URL：同一种 scheme 的相对写法、IPv6、空的 ? 和 #、不能改的部分', () => {
+  const { URL } = r as any
+  assert.equal(new URL('http:x?q', 'http://a.com/b/c').href, 'http://a.com/b/x?q')
+  assert.equal(new URL('http://[1:0:0:2::]/').host, '[1:0:0:2::]')
+  assert.equal(new URL('http://[::ffff:1.2.3.4]/').host, '[::ffff:102:304]')
+  assert.equal(URL.canParse('http://[1::2::3]/'), false)
+  const u = new URL('https://a.com/p?#')
+  assert.deepEqual([u.href, u.search, u.hash], ['https://a.com/p?#', '', ''])
+  u.port = '90x'
+  u.port = '70000'
+  assert.equal(u.host, 'a.com:90')
+  const mail = new URL('mailto:a b')
+  mail.host = 'c'
+  mail.pathname = 'd'
+  assert.equal(mail.href, 'mailto:a b')
+  assert.equal(new URL('blob:https://a.com/1').origin, 'https://a.com')
+})
+
+test('Request、Response、Headers：不合规定的值报错，和浏览器一样', async () => {
+  const { Blob, Headers, Request, Response } = r as any
+  for (const make of [
+    () => new Headers([['a', '中']]), () => new Headers([['a']]), () => new Response('', { status: 99 }), () => new Response('x', { status: 204 }), () => Response.json(undefined),
+    () => new Request('相对地址'), () => new Request('http://a.com', { method: 'trace' }), () => new Request('http://u:p@a.com'), () => new Blob('文字' as any),
+  ]) assert.throws(make)
+  const first = new Request('http://A.com/中', { method: 'post', body: 'x' })
+  assert.deepEqual([first.url, first.method, first.signal.aborted], ['http://a.com/%E4%B8%AD', 'POST', false])
+  // 交给新的请求以后，原来的算读过了；`clone()` 不算。
+  assert.equal(await first.clone().text(), 'x')
+  assert.equal(first.bodyUsed, false)
+  assert.equal(await new Request(first).text(), 'x')
+  assert.equal(first.bodyUsed, true)
+})
+
+test('fetch：服务器的响应头里有没编码的中文、状态码少见时照收；# 后面的不发出去', async () => {
+  let sent = ''
+  const request = createFetch({ request(o: any) {
+    sent = o.url
+    setTimeout(() => o.success({ statusCode: 999, header: { 'X-Name': '文件', '坏 名字': '1' }, data: new Uint8Array([97]).buffer }))
+  } } as any, () => null)
+  const answer = await request('https://a.com/x#frag')
+  assert.deepEqual([sent, answer.status, answer.headers.get('x-name'), await answer.text()], ['https://a.com/x', 999, '文件', 'a'])
+  assert.equal(answer.url, 'https://a.com/x')
+})

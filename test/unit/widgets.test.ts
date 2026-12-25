@@ -4,7 +4,9 @@ import { beforeEach, test } from 'node:test'
 import './setup.ts'
 import { ColorPicker, ColorSlider } from '../../src/runtime/base/color.ts'
 import { DockArea } from '../../src/runtime/base/dock/index.ts'
+import { Pagination } from '../../src/runtime/base/controls.ts'
 import { OtpInput } from '../../src/runtime/base/fields.ts'
+import { Command } from '../../src/runtime/base/listbox.ts'
 import { part } from '../../src/runtime/base/parts.ts'
 import { DataTable } from '../../src/runtime/base/table.ts'
 import { emit, Node, walk } from '../../src/runtime/core/node.ts'
@@ -277,4 +279,23 @@ test('pointerEvents：box-none 里面照常，box-only 里面不接，none 里�
   outer.set(undefined)
   await sleep(5)
   assert.deepEqual(seen(), { deep: '', plain: '', on: 'auto', off: 'none', leaf: 'auto', inner: 'none', outer: '' })
+})
+
+test('分页：默认最多显示 5 页，两端各补齐', () => {
+  const page = signal(1)
+  const shown: any[] = []
+  show(() => Pagination({ get page() { return page() }, totalPages: 12, renderItem: (item: any) => (shown.push([item.kind, item.page]), null) } as any))
+  const pages = () => shown.splice(0).filter(([kind]) => kind === 'page').map(([, n]) => n)
+  assert.deepEqual(pages(), [1, 2, 3, 4, 12])
+})
+
+test('命令面板：一开始点亮第一项就通知；点选另一项时不移动点亮的位置', async () => {
+  const log: any[] = []
+  const items = [{ id: 'a', label: 'A', disabled: true }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }]
+  show(() => Command({ items, onHighlightChange: (e: any) => log.push(e.highlighted), onSelect: (e: any) => log.push('选 ' + e.id) } as any))
+  assert.deepEqual(log, ['b'])
+  const rows = find(page, (n) => n.props.role === 'option')
+  assert.equal(rows.length, 3)
+  emit(rows[2], 'onPress', {})
+  assert.deepEqual(log, ['b', '选 c'])
 })

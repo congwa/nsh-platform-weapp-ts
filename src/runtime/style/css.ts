@@ -235,6 +235,8 @@ export function toCss(sheet: Sheet, env: Env, text = false): string {
     out.push(`${kebab(key)}:${value}`)
   }
   if (sheet.display === 'flex' && sheet.flexDirection === undefined) put('flexDirection', 'row')
+  // 默认的 `align-content` 是给换行的 flex 用的；网格的行撑满容器。
+  if (sheet.display === 'grid' && sheet.alignContent === undefined) put('alignContent', 'stretch')
   for (const key in sheet) {
     if (SKIP.has(key)) continue
     const value = read(sheet[key])
