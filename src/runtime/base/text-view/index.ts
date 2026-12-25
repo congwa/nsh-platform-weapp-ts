@@ -29,7 +29,7 @@ interface Place { depth: number; task: { next: number }; last: () => boolean; be
 /** 数学轴在基线上方多高，公式上下多留多少，单位是字号。 */
 const [AXIS, OVERSHOOT] = [0.25, 0.05]
 const same = (a: any, b: any) => a === b || JSON.stringify(a) === JSON.stringify(b)
-const NO_MODIFIERS = { alt: false, ctrl: false, meta: false, shift: false }
+const NO_MODIFIERS = { shift: false, control: false, alt: false, platform: false }
 const beforeOf = (b: Block | undefined): Before => (!b ? 'nothing' : b.type === 'heading' ? 'heading' : 'block')
 const muted = () => token('muted-foreground')
 const edge = () => faded(token('foreground'), 0.15)

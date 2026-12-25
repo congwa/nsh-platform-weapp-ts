@@ -322,6 +322,7 @@ defineCommands('scroll', {
 })
 
 type Alignment = 'start' | 'center' | 'end' | 'nearest'
+const ALIGNMENTS = ['start', 'center', 'end', 'nearest']
 /** 一边露在外面多少，滚多少能对齐。 */
 function gap(align: Alignment, start: number, size: number, view: number): number {
   const end = start + size - view
@@ -335,6 +336,7 @@ function gap(align: Alignment, start: number, size: number, view: number): numbe
 const DRAWN_MS = 50
 /** 从里到外滚动外围的滚动区，让 `node` 露出来。 */
 function reveal(node: Node, { vertical = 'start', horizontal: across = 'nearest', animated = true }: { vertical?: Alignment; horizontal?: Alignment; animated?: boolean } = {}) {
+  for (const align of [vertical, across]) if (!ALIGNMENTS.includes(align)) throw new TypeError(`reveal: 没有对齐方式 ${align}`)
   setTimeout(async () => {
     const outer: Node[] = []
     for (let n = node.parent; n; n = n.parent) if (n.tag === 'scroll' && n.own) outer.push(n)

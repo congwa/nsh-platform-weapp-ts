@@ -18,6 +18,7 @@ const now = () => Date.now()
 
 export class AnimatedNode implements Live {
   inputs: AnimatedNode[]
+  private clamps?: DiffClamp[]
   constructor(inputs: AnimatedNode[] = []) {
     this.inputs = inputs
   }
@@ -36,7 +37,13 @@ export class AnimatedNode implements Live {
     return new Interpolation(this, config)
   }
   diffClamp(min: Operand, max: Operand, options?: { snap?: boolean }): AnimatedNode {
-    return new DiffClamp(this, min, max, !!options?.snap)
+    // 同样的参数得到同一个节点：它有自己的累计值，重画时不能从头来。
+    const made = (this.clamps ||= [])
+    const known = made.find((c) => c.min === min && c.max === max && c.snap === !!options?.snap)
+    if (known) return known
+    const next = new DiffClamp(this, min, max, !!options?.snap)
+    made.push(next)
+    return next
   }
   add(b: Operand): AnimatedNode { return new MathNode('add', this, b) }
   sub(b: Operand): AnimatedNode { return new MathNode('sub', this, b) }

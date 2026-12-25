@@ -4,9 +4,6 @@ import { base64Decode } from '../realm/encoding.ts'
 import { Blob } from '../realm/fetch.ts'
 import { createPainter, createPictures } from './painter.ts'
 
-export class CanvasRenderingContext2D {}
-export class CanvasGradient {}
-
 export class OffscreenCanvas {
   readonly width: number
   readonly height: number

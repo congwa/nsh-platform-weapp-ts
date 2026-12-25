@@ -135,6 +135,43 @@ export function embeddedSource(uri: string, ink?: Ink): string {
   return embedded.get(uri)
 }
 
+/** 字体文件里写的字体名（`name` 表的 16、1 号）。压缩过的 woff 读不出来。 */
+export function familyIn(source: string | Uint8Array): string | null {
+  const bytes = typeof source !== 'string' ? source : /^https?:/i.test(source) ? null : assets.read(source)
+  if (!bytes || bytes.length < 12) return null
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const tag = view.getUint32(0)
+  if (tag !== 0x00010000 && tag !== 0x4f54544f && tag !== 0x74727565) return null
+  try {
+    for (let i = 0; i < view.getUint16(4); i++) {
+      const entry = 12 + i * 16
+      if (view.getUint32(entry) !== 0x6e616d65) continue
+      const at = view.getUint32(entry + 8)
+      const names = at + view.getUint16(at + 4)
+      let best: [number, string] | null = null
+      for (let j = 0; j < view.getUint16(at + 2); j++) {
+        const record = at + 6 + j * 12
+        const platform = view.getUint16(record)
+        const id = view.getUint16(record + 6)
+        if (id !== 1 && id !== 16) continue
+        // 16 号（整个字体族）优先，其次英文名。
+        const rank = (id === 16 ? 4 : 0) + (platform === 3 ? (view.getUint16(record + 4) === 0x409 ? 3 : 1) : 2)
+        if (best && best[0] >= rank) continue
+        const start = names + view.getUint16(record + 10)
+        const length = view.getUint16(record + 8)
+        let text = ''
+        if (platform === 1) for (let k = 0; k < length; k++) text += String.fromCharCode(view.getUint8(start + k))
+        else for (let k = 0; k + 1 < length; k += 2) text += String.fromCharCode(view.getUint16(start + k))
+        best = [rank, text]
+      }
+      return best && best[1]
+    }
+  } catch {
+    // 长度对不上：不是完整的字体文件。
+  }
+  return null
+}
+
 /** 注册字体。返回字体名。 */
 const families = new Set<string>()
 export function loadFont(family: string, source: string | Uint8Array, desc?: any): Promise<string> {
@@ -146,6 +183,7 @@ export function loadFont(family: string, source: string | Uint8Array, desc?: any
   else {
     const bytes = typeof source === 'string' ? assets.read(source) : source
     if (!bytes) return Promise.reject(new Error(`没有字体文件 ${source}`))
+    if (bytes.length < 12) return Promise.reject(new Error('不是字体文件'))
     const magic = String.fromCharCode(...bytes.subarray(0, 4))
     const type = magic === 'wOFF' ? 'woff' : magic === 'wOF2' ? 'woff2' : magic === 'OTTO' ? 'otf' : 'ttf'
     url = `data:font/${type};base64,${base64Encode(bytes)}`

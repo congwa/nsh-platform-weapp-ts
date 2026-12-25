@@ -2,7 +2,7 @@
 // 先展开成只有长写属性的表（`Sheet`），类名、`style`、状态样式依次覆盖，最后写成一段内联样式。
 // 变换、阴影、滤镜、渐变由几个工具类拼成一个 CSS 属性，在表里分开放，写出时再合并。
 
-import { formatColor, parseColor, splitTop } from './color.ts'
+import { formatColor, parseColor, splitTop, withAlpha } from './color.ts'
 import { length, substitute, tokenText } from './theme.ts'
 
 /** 样式依赖的环境。 */
@@ -15,6 +15,8 @@ export interface Env {
   fontScale: number
   /** `env()` 的值。 */
   insets: Record<string, number>
+  /** 浮层离窗口边至少多远（`setSnapToWindowMargin`）。 */
+  snapMargin: number
 }
 
 export type Sheet = Record<string, any>
@@ -62,7 +64,7 @@ export const paint = (value: any, env: Env): string => {
 /** 一段 CSS 里的 `var()`、`oklch()`、`color-mix()` 换成算好的颜色。 */
 export function resolveColors(text: string, env: Env): string {
   if (!text.includes('(')) return text
-  let out = substitute(text, (name) => tokenText(name, env.dark)).replace(/\bin (?:ok)?(?:lab|lch|srgb|srgb-linear|hsl|xyz)(?: \w+ hue)?,\s*/g, '')
+  let out = substitute(text, (name) => tokenText(name, env.dark)).replace(/(color-mix\(\s*)?\bin (?:ok)?(?:lab|lch|srgb|srgb-linear|hsl|xyz)(?: \w+ hue)?,\s*/g, (all, mix) => (mix ? all : ''))
   for (const name of ['color-mix(', 'oklch(', 'oklab(']) {
     for (let at = out.indexOf(name); at >= 0; at = out.indexOf(name, at + 1)) {
       let level = 0
@@ -134,6 +136,13 @@ export function setStyle(sheet: Sheet, key: string, value: any, env: Env) {
       sheet.sy = value === 'none' ? 1 : (y ?? x)
       return
     }
+    // `transform` 和 `translate`、`rotate`、`scale` 是各自独立的属性。
+    case 'transform':
+      sheet.rx = sheet.ry = sheet.rz = sheet.kx = sheet.ky = undefined
+      break
+    case 'textShadow':
+      sheet.textShadowColor = undefined
+      break
     case 'boxShadow':
       sheet.boxShadow = value
       sheet.shadow = sheet.ring = sheet.insetRing = sheet.insetShadow = undefined
@@ -172,9 +181,10 @@ function transformOf(sheet: Sheet): string {
     const axis = typeof value === 'string' && /^([xyz])\s+(.+)$/.exec(value)
     out.push(axis ? `rotate${axis[1].toUpperCase()}(${degrees(axis[2])}deg)` : `rotate(${+degrees(value).toFixed(3)}deg)`)
   }
+  if (sheet.sx !== undefined || sheet.sy !== undefined) out.push(`scale(${factor(sheet.sx ?? 1)},${factor(sheet.sy ?? 1)})`)
   if (sheet.rx !== undefined) out.push(`rotateX(${sheet.rx}deg)`)
   if (sheet.ry !== undefined) out.push(`rotateY(${sheet.ry}deg)`)
-  if (sheet.sx !== undefined || sheet.sy !== undefined) out.push(`scale(${factor(sheet.sx ?? 1)},${factor(sheet.sy ?? 1)})`)
+  if (sheet.rz !== undefined) out.push(`rotate(${sheet.rz}deg)`)
   if (sheet.kx !== undefined) out.push(`skewX(${sheet.kx}deg)`)
   if (sheet.ky !== undefined) out.push(`skewY(${sheet.ky}deg)`)
   const own = sheet.transform
@@ -189,15 +199,29 @@ function transformOf(sheet: Sheet): string {
   return out.join(' ')
 }
 
+/** 每一层阴影的颜色换掉。 */
+export const mapLayers = (layers: string, color: (now: string) => string) =>
+  splitTop(layers).map((layer) => {
+    let now = ''
+    const rest = splitTop(layer, ' ').filter((x) => !((x === 'currentColor' || parseColor(x)) && (now = x)))
+    return [...rest, color(now || 'currentColor')].join(' ')
+  }).join(',')
+/** 颜色的透明度再乘上 `alpha`。 */
+export const fade = (color: string, alpha: number): string => {
+  if (alpha >= 1) return color
+  const made = parseColor(color)
+  return made ? formatColor(withAlpha(made, alpha)) : `color-mix(in srgb,${color} ${+(alpha * 100).toFixed(2)}%,transparent)`
+}
+
 function shadowsOf(sheet: Sheet, env: Env): string {
-  const recolor = (layers: string, color?: string) => (color ? splitTop(layers).map((l) => l.replace(/(?:rgba?|hsla?)\([^)]*\)|#[0-9a-f]+$/i, color)).join(',') : layers)
+  const recolor = (layers: string, color?: string, alpha = 1) => (color ? mapLayers(layers, () => fade(color, alpha)) : layers)
   const out: string[] = []
-  if (sheet.insetShadow) out.push(recolor(sheet.insetShadow, sheet.insetShadowColor))
+  if (sheet.insetShadow) out.push(recolor(sheet.insetShadow, sheet.insetShadowColor, sheet.insetShadowAlpha))
   if (sheet.insetRing) out.push(`inset 0 0 0 ${sheet.insetRing}px ${sheet.insetRingColor || 'currentColor'}`)
   const offset = sheet.ringOffset || 0
   if (offset && sheet.ring) out.push(`0 0 0 ${offset}px ${sheet.ringOffsetColor || '#fff'}`)
   if (sheet.ring) out.push(`${sheet.ringInset ? 'inset ' : ''}0 0 0 ${sheet.ring + offset}px ${sheet.ringColor || 'currentColor'}`)
-  if (sheet.shadow) out.push(recolor(sheet.shadow, sheet.shadowColor))
+  if (sheet.shadow) out.push(recolor(sheet.shadow, sheet.shadowColor, sheet.shadowAlpha))
   if (sheet.boxShadow) out.push(shadowText(sheet.boxShadow, env))
   return out.filter(Boolean).join(',')
 }
@@ -212,14 +236,23 @@ export function gradientOf(sheet: Sheet): string {
 }
 
 const TRANSITIONS: Record<string, string> = {
+  shadow: 'box-shadow', shape: 'border-radius', translate: 'transform', scale: 'transform', rotate: 'transform',
   colors: 'color,background-color,border-color,outline-color,text-decoration-color,fill,stroke',
   default: 'color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,opacity,box-shadow,transform,-webkit-backdrop-filter,backdrop-filter,filter',
 }
 const kebab = (key: string) => key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())
 const easing = (v: string) => (String(v).startsWith('spring(') ? 'cubic-bezier(.22,1.2,.36,1)' : v)
+/** `spring(刚度,阻尼,质量)` 停下来要多久：不看 `duration`。 */
+const springTime = (v: any): number | null => {
+  const m = /^spring\(([\d.]+)[,\s]+([\d.]+)(?:[,\s]+([\d.]+))?\)$/.exec(String(v))
+  if (!m) return null
+  const [k, c, mass] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 1)]
+  const [w, d] = [Math.sqrt(k / mass), c / (2 * mass)]
+  return Math.round((Math.log(1000) / (d > w ? d - Math.sqrt(d * d - w * w) : d)) * 1000)
+}
 
 const SKIP = new Set([
-  'tx', 'ty', 'sx', 'sy', 'rx', 'ry', 'kx', 'ky', 'rotate', 'transform', 'shadow', 'boxShadow', 'insetShadow', 'insetShadowColor', 'ring', 'ringColor', 'ringInset', 'ringOffset', 'ringOffsetColor', 'insetRing', 'insetRingColor', 'shadowColor',
+  'tx', 'ty', 'sx', 'sy', 'rx', 'ry', 'rz', 'kx', 'ky', 'leading', 'spaceImportant', 'shadowAlpha', 'insetShadowAlpha', 'textShadowColor', 'textShadowAlpha', 'dropShadowColor', 'dropShadowAlpha', 'rotate', 'transform', 'shadow', 'boxShadow', 'insetShadow', 'insetShadowColor', 'ring', 'ringColor', 'ringInset', 'ringOffset', 'ringOffsetColor', 'insetRing', 'insetRingColor', 'shadowColor',
   'gradient', 'from', 'via', 'to', 'fromAt', 'viaAt', 'toAt', 'filters', 'backdrops', 'numberOfLines', 'textOverflow', 'noWrap', 'pointerEvents', 'userSelect', 'placeholderColor', 'caretColor', 'selectionColor', 'accentColor', 'tintColor', 'objectFit', 'objectPosition',
   'glassEffect', 'glassTintColor', 'borderCurve', 'fontSmoothing', 'cursor', 'textAlignVertical', 'animationFrameRate', 'spaceX', 'spaceY', 'divideX', 'divideY', 'spaceXReverse', 'spaceYReverse', 'divideColor', 'divideStyle', 'imageRendering',
   'transitionProperty', 'transitionDuration', 'transitionDelay', 'transitionTimingFunction', 'animationName', 'animationDuration', 'animationDelay', 'animationTimingFunction', 'animationIterationCount', 'fill', 'stroke', 'strokeWidth', 'strokeDasharray',
@@ -262,7 +295,7 @@ export function toCss(sheet: Sheet, env: Env, text = false): string {
         put('fontVariant', Array.isArray(value) ? value.join(' ') : value)
         break
       case 'textShadow':
-        put('textShadow', shadowText(value, env) || 'none')
+        put('textShadow', shadowText(sheet.textShadowColor && typeof value === 'string' ? mapLayers(value, () => fade(sheet.textShadowColor, sheet.textShadowAlpha ?? 1)) : value, env) || 'none')
         break
       case 'textAlign':
         if (value !== 'auto') put('textAlign', value)
@@ -295,12 +328,19 @@ export function toCss(sheet: Sheet, env: Env, text = false): string {
   if (shadow) put('boxShadow', shadow)
   const gradient = gradientOf(sheet)
   if (gradient) put('backgroundImage', gradient)
-  if (sheet.filters) put('filter', Object.values(sheet.filters).join(' '))
+  if (sheet.filters) {
+    const { drop, ...others } = sheet.filters
+    const color = sheet.dropShadowColor
+    // 投影排在别的滤镜后面，每层一个 `drop-shadow()`。
+    const drops = drop ? splitTop(color ? mapLayers(drop, () => fade(color, sheet.dropShadowAlpha ?? 1)) : drop).map((x) => `drop-shadow(${x})`) : []
+    const all = [...Object.values(others), ...drops]
+    if (all.length) put('filter', all.join(' '))
+  }
   if (sheet.backdrops) put('backdropFilter', Object.values(sheet.backdrops).join(' '))
   if (sheet.glassEffect && sheet.glassEffect !== 'none' && !sheet.backdrops && !sheet.backdropFilter) put('backdropFilter', 'blur(20px)')
   if (sheet.transitionProperty && sheet.transitionProperty !== 'none' && !env.reduceMotion) {
-    const names = String(sheet.transitionProperty).split(',').map((x) => TRANSITIONS[x.trim()] || (x.trim() === 'translate' || x.trim() === 'scale' || x.trim() === 'rotate' ? 'transform' : kebab(x.trim())))
-    out.push(`transition-property:${names.join(',')}`, `transition-duration:${ms(sheet.transitionDuration ?? 150)}`, `transition-timing-function:${easing(sheet.transitionTimingFunction ?? 'cubic-bezier(.4,0,.2,1)')}`)
+    const names = String(sheet.transitionProperty).split(',').map((x) => TRANSITIONS[x.trim()] || kebab(x.trim()))
+    out.push(`transition-property:${names.join(',')}`, `transition-duration:${ms(springTime(sheet.transitionTimingFunction) ?? sheet.transitionDuration ?? 150)}`, `transition-timing-function:${easing(sheet.transitionTimingFunction ?? 'cubic-bezier(.4,0,.2,1)')}`)
     if (sheet.transitionDelay) out.push(`transition-delay:${ms(sheet.transitionDelay)}`)
   }
   if (sheet.animationName && KEYFRAMES.has(sheet.animationName) && !env.reduceMotion) {

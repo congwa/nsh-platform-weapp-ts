@@ -5,8 +5,8 @@ export { mount } from '../core/rt.ts'
 export * from './device.ts'
 export { Canvas, gpuView, Image, nativeComponent, nativeModule, Overlay, ScreenEffect, ScreenTransition, Scroll, Shader, ShaderEffect, ShaderTransition, Text, Video, View, WebView } from './components.ts'
 export { List } from '../elements/list.ts'
-export { Path2D } from './painter.ts'
-export { CanvasGradient, CanvasRenderingContext2D, OffscreenCanvas } from './offscreen.ts'
+export { CanvasGradient, CanvasRenderingContext2D, Path2D } from './painter.ts'
+export { OffscreenCanvas } from './offscreen.ts'
 export { Animated, AnimatedNode, AnimatedValue, createAnimatedValue, createMotion, LayoutAnimation, motions } from '../motion/animated.ts'
 export { Easing } from '../motion/easing.ts'
 export { PanResponder } from '../input/responder.ts'
@@ -17,7 +17,7 @@ export { keymap } from './keymap.ts'
 
 import { dismissKeyboard } from '../elements/input.ts'
 import { guard, openDenied } from '../services/access.ts'
-import { loadFont } from '../services/assets.ts'
+import { familyIn, loadFont } from '../services/assets.ts'
 import * as device from '../services/device.ts'
 
 /** 平台自己的复制、粘贴不经过这里，不受应用的登记影响。 */
@@ -32,4 +32,4 @@ export const announce = (_message: string) => {}
 export const setAccessibilityFocus = (_node: any) => {}
 
 let fonts = 0
-export const registerFont = (source: string | Uint8Array) => loadFont(`nsh-font-${++fonts}`, source).then((family) => ({ family }))
+export const registerFont = (source: string | Uint8Array) => loadFont(familyIn(source) || `nsh-font-${++fonts}`, source).then((family) => ({ family }))

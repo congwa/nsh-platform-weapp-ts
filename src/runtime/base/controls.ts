@@ -24,7 +24,7 @@ export function Button(props: Props) {
     accessibilityState: () => {
       const app = props.accessibilityState || {}
       const expanded = props.expanded ?? app.expanded
-      return { ...app, selected: !!props.selected || !!app.selected, busy: !!props.busy || !!app.busy, ...(expanded == null ? {} : { expanded }) }
+      return { ...app, selected: !!props.selected || !!app.selected, busy: !!props.busy || !!app.busy, ...(expanded == null ? {} : { expanded }), ...(props.hasPopup == null ? {} : { hasPopup: !!props.hasPopup }) }
     },
     selectedStyle: () => props.selectedStyle,
     onPress: () => props.onPress?.(),
@@ -113,13 +113,13 @@ export function Checkbox(props: Props) {
   )
 }
 
-const RadioContext = context<{ invalid: () => boolean } | null>(null)
+const RadioContext = context<{ invalid: () => boolean; describedBy: () => any } | null>(null)
 export function Radio(props: Props) {
   const group = RadioContext()
   return host(
     props,
     {
-      role: 'radio',
+      role: 'radio', accessibilityDescribedBy: () => props.accessibilityDescribedBy ?? group?.describedBy(),
       accessibilityState: () => ({ checked: !!props.checked, selected: !!props.checked, invalid: !!props.invalid || !!group?.invalid() }),
       checkedStyle: () => props.checkedStyle,
       onPress: () => void (props.checked || props.onChange?.({ checked: true })),
@@ -127,13 +127,13 @@ export function Radio(props: Props) {
     texts(() => props.children),
   )
 }
-export const RadioGroup = (props: Props) => host(props, { role: 'radiogroup' }, RadioContext.Provider({ value: { invalid: () => !!props.invalid }, get children() { return props.children } }))
+export const RadioGroup = (props: Props) => host(props, { role: 'radiogroup', skip: { accessibilityDescribedBy: 1 } }, RadioContext.Provider({ value: { invalid: () => !!props.invalid, describedBy: () => props.accessibilityDescribedBy }, get children() { return props.children } }))
 
 export function Progress(props: Props) {
   const now = () => Math.min(100, Math.max(0, Number(props.value) || 0))
   return host(
     props,
-    { role: 'progressbar', accessibilityValue: () => ({ min: 0, max: 100, ...(props.indeterminate ? {} : { now: now() }) }) },
+    { role: 'progressbar', accessibilityValue: () => ({ min: 0, max: 100, ...(props.indeterminate ? {} : { now: now() }), ...props.accessibilityValue }) },
     part(look(props, 'track'), part({ ...look(props, 'indicator'), __base: () => (props.indeterminate ? {} : { width: `${now()}%` }) })),
     () => props.children,
   )

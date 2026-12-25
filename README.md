@@ -9,8 +9,8 @@
 | | `weapp-ts`（本项目） | `weapp` |
 | --- | --- | --- |
 | 排版和组件 | 微信排版，组件是 TypeScript | 官方引擎（wasm） |
-| 官方例子 tasks 的主包 | 0.27 MB | 1.49 MB |
-| 官方 gallery | 主包 1.72 MB，三个分包 | 超过限制，不能上传 |
+| 官方例子 tasks 的主包 | 0.29 MB | 1.49 MB |
+| 官方 gallery | 主包 1.75 MB，三个分包 | 超过限制，不能上传 |
 | 和官方的一致性 | 接口相同，行为按官方逐项核对，nsh 更新后要跟着改 | 组件就是官方的 |
 | Rust 应用 | 不支持 | 支持的范围见它的说明 |
 
@@ -140,10 +140,10 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 
 | 应用 | 代码 | 主包 | 分包 |
 | --- | --- | --- | --- |
-| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.21 MB | 0.28 MB | — |
-| [`test/apps/kit`](test/apps/kit) | 0.29 MB | 0.36 MB | 2 KB |
-| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.80 MB | 1.86 MB | — |
-| 官方 gallery（几乎用到全部组件） | 3.53 MB | 1.73 MB | 1.62 MB、0.62 MB、33 KB |
+| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.22 MB | 0.29 MB | — |
+| [`test/apps/kit`](test/apps/kit) | 0.30 MB | 0.37 MB | 2 KB |
+| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.80 MB | 1.88 MB | — |
+| 官方 gallery（几乎用到全部组件） | 3.54 MB | 1.75 MB | 1.62 MB、0.62 MB、33 KB |
 
 占得多的是：公式的字形 0.74 MB，富文本 0.32 MB，代码高亮。用到这些时把页面写成 `lazy`。
 
@@ -163,6 +163,9 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 | `DockArea` 的 `onPanelDropOutside` | 不触发 | 手机上没有窗口外面 |
 | 没有人用的无限循环动画 | 播完这一遍停下，再用上时接着播 | 小程序不知道值什么时候被回收 |
 | 本地通知、角标、图片写入剪贴板、屏幕取色 | 返回失败 | 微信没有接口 |
+| `NavPage` 的 `headerLeft`、`headerTitle`、`headerRight` | 在微信导航栏下面单独一行 | 微信的导航栏放不进别的内容 |
+| `headerStyle`、`headerClass` | 底色照用，文字只有黑、白 | `wx.setNavigationBarColor` 只收这两种文字颜色 |
+| `TabBar` 的系统图标名 | 不显示，要给 `<Icon svg={…} />` | 小程序没有系统图标 |
 | `onTextLayout`、`adjustsFontSizeToFit` | 不起作用 | 小程序量不到每一行文字 |
 | 普通文字和 `TextView` 的选中内容 | 能长按选择和复制，`selectedText()` 是空的，`onSelectionChange` 不触发 | 微信不告诉小程序选中了什么 |
 | 输入框的 `onCaretMove`、`onPaste`、`onCompositionChange` | 不触发 | 微信的输入框没有这些事件 |

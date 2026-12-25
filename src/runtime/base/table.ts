@@ -281,7 +281,7 @@ export function DataTable(props: Props) {
         ...holds(() => untracked(() => [row(), def()])),
       },
       drawn(render, () => (there() ? { row: row(), column: def(), key: String(defs()[def()].key), text: cellText(row(), def()), selected: chosen() || selection()?.row === row() } : undefined), () =>
-        part({ tag: 'text', __base: () => ({ numberOfLines: 1, minWidth: 0, width: '100%', textAlign: align() === 'start' ? 'left' : align() === 'end' ? 'right' : 'center' }) }, () => (there() ? cellText(row(), def()).replace(/\s*[\r\n]+\s*/g, ' ') : ''))),
+        part({ tag: 'text', __base: () => ({ numberOfLines: 1, minWidth: 0, width: '100%', textAlign: align() === 'start' ? 'left' : align() === 'end' ? 'right' : 'center' }) }, () => (there() ? cellText(row(), def()).replace(/\s*[\r\n\u2028\u2029]+\s*/g, ' ') : ''))),
     )
   }
   const inRange = (row: number) => {
@@ -640,10 +640,11 @@ export function DataTable(props: Props) {
     },
     selection: async () => {
       const s = untracked(selection)
-      return s && { row: s.row ?? null, column: s.column ?? null, range: s.range ?? null }
+      return s && { row: s.row ?? s.range?.start.row ?? null, column: s.column ?? s.range?.start.column ?? null, range: s.range ?? null }
     },
+    // 应用自己选的不再报给它。
     select(next?: Selection) {
-      select(next ?? null)
+      select(next ?? null, false)
       const row = next?.row ?? next?.range?.start.row
       if (typeof row !== 'number') return
       const h = untracked(rowHeight)

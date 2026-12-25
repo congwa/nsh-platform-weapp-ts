@@ -8,7 +8,7 @@ import { STATE } from '../style/tailwind.ts'
 import { AnimatedValue } from '../motion/animated.ts'
 import { pinched, zoomable } from './scroll.ts'
 import { measureAll } from '../services/measure.ts'
-import { dispatchTouch, grabs, hearsTouches, setBlock, type Phase, type Point } from './responder.ts'
+import { dispatchTouch, grabs, hearsTouches, setBlock, type Phase, type Point, holds } from './responder.ts'
 
 /** 按住这么久弹出菜单（`__hold`，不影响里面能点的）。 */
 const HOLD_MS = 400
@@ -95,6 +95,9 @@ interface Pair { node: Node; distance: number; angle: number; scale: number; rot
 const fingers = new Map<number, Finger>()
 let pair: Pair | null = null
 let last: Finger | null = null
+/** 抬手后多久以内的 tap 算是这根手指的。读屏软件的点击没有按下和抬手。 */
+const TAP_MS = 500
+let liftedAt = 0
 let lastTap: { node: Node; x: number; y: number; t: number; clicks: number } | null = null
 /** 冒泡会让外层组件再报一次同一个事件。 */
 let seen: Record<string, string> = {}
@@ -197,7 +200,7 @@ export const touches = {
   },
   tap(id: number, e: any) {
     if (again('tap', e)) return
-    const f = last
+    const f = now() - liftedAt < TAP_MS ? last : null
     last = null
     // 长按、拖动之后的 tap 不算点击。
     if (f && (f.longFired || f.mode || f.cancelled)) return
@@ -272,7 +275,7 @@ function waitHold(f: Finger) {
 
 /** 按下结束：状态复原，发 `onPressUp`。点击另由 `tap` 发。 */
 function release(f: Finger) {
-  for (const n of f.states) setStates(n, STATE.pressed, false)
+  for (const n of f.states) if (!holds(n)) setStates(n, STATE.pressed, false)
   f.states = []
   if (!f.pressed) return
   f.pressed = false
@@ -336,6 +339,7 @@ function lift(f: Finger, cancelled: boolean) {
   if (pair) endPair()
   else if (f.mode === 'pan') endPan(f, cancelled)
   last = f
+  liftedAt = now()
 }
 
 // 拖动 ----------------------------------------------------------------------

@@ -4,7 +4,7 @@ import { reduceMotion } from '../core/env.ts'
 import { whenPainted } from '../core/tree.ts'
 import { grab } from './grab.ts'
 import { clampTo, isNumber, likewise, normalize, numberText, parse, Range, stepped } from './numeric.ts'
-import { afterAnswer, api, bits, cleanup, computed, drawn, effect, FILL, h, host, look, NO_REF, part, show, signal, untracked, type Node, type Props } from './parts.ts'
+import { afterAnswer, api, bits, cleanup, computed, drawn, effect, FILL, h, host, look, NO_REF, part, show, signal, untracked, type Node, type Props, named, UNNAMED } from './parts.ts'
 
 type Thumb = 'start' | 'end'
 type Pair = [number, number]
@@ -87,7 +87,7 @@ export function Slider(props: Props) {
         class: () => `group ${props.thumbClass || ''}`, style: () => props.thumbStyle,
         __base: () => ({ position: 'absolute', translate: ['-50%', '-50%'], ...(vertical() ? { left: '50%', top: pct(1 - fraction(which)) } : { top: '50%', left: pct(fraction(which)) }) }),
         disabled, role: 'adjustable', 'data-dragging': () => dragging() === which || undefined,
-        accessibilityLabel: () => (which === 'start' ? props.startAccessibilityLabel ?? props.accessibilityLabel : props.accessibilityLabel),
+        ...named(props), accessibilityLabel: () => (which === 'start' ? props.startAccessibilityLabel ?? props.accessibilityLabel : props.accessibilityLabel),
         accessibilityValue: () => {
           const [r, v] = [range(), value()]
           const now = of(v, which)
@@ -119,7 +119,7 @@ export function Slider(props: Props) {
     },
     rail,
   )
-  const node = host(props, { skip: { ...NO_REF, accessibilityLabel: 1 }, disabled }, track, () => props.children)
+  const node = host(props, { skip: { ...NO_REF, ...UNNAMED }, disabled }, track, () => props.children)
   api(props, node, { focus() {} })
   return node
 }
@@ -188,7 +188,7 @@ export function NumberInput(props: Props) {
   let focused = false
   const field = part({
     tag: 'input', ...look(props, 'input'), value: text, placeholder: () => props.placeholder ?? '', keyboardType: () => ((bounds()[0] ?? -1) >= 0 ? 'decimal-pad' : 'default'),
-    readonly: frozen, disabled: () => !!props.disabled, accessibilityLabel: () => props.accessibilityLabel, accessibilityValue: () => ({ min: bounds()[0], max: bounds()[1], now: parse(normalize(text())), text: text() }),
+    readonly: frozen, role: 'spinbutton', disabled: () => !!props.disabled, ...named(props), accessibilityValue: () => ({ min: bounds()[0], max: bounds()[1], now: parse(normalize(text())), text: text() }),
     onChange: ({ value }: any) => {
       if (untracked(frozen)) return
       const normal = normalize(value)
@@ -215,7 +215,7 @@ export function NumberInput(props: Props) {
   }
   const [prefix, suffix] = [() => props.prefix, () => props.suffix]
   const node = host(
-    props, { skip: { ...NO_REF, accessibilityLabel: 1 }, disabled: () => !!props.disabled },
+    props, { skip: { ...NO_REF, ...UNNAMED }, disabled: () => !!props.disabled },
     show(() => props.controlsRight, () => [prefix, field, suffix, part({ ...look(props, 'controls'), __states: () => bits({ disabled: props.disabled }) }, button(true), button(false))], () => [button(false), prefix, field, suffix, button(true)]),
   )
   api(props, node, { focus: () => void (untracked(() => props.disabled) || field.focus()) })
@@ -293,7 +293,7 @@ export function OtpInput(props: Props) {
   cleanup(() => clearTimeout(timer))
   const field = keys(
     {
-      disabled, keyboardType: () => (props.validationType === 'alphanumeric' ? 'default' : 'number-pad'), accessibilityLabel: () => props.accessibilityLabel,
+      disabled, keyboardType: () => (props.validationType === 'alphanumeric' ? 'default' : 'number-pad'), ...named(props),
       onFocus: () => {
         focused.set(true)
         blink(500)
@@ -342,7 +342,7 @@ export function OtpInput(props: Props) {
     return out
   })
   const node = host(
-    props, { skip: { ...NO_REF, accessibilityLabel: 1 }, disabled },
+    props, { skip: { ...NO_REF, ...UNNAMED }, disabled },
     () => layout().map((cells) => part({ ...look(props, 'group'), accessibilityElementsHidden: true, __states: () => bits({ disabled: disabled() }) }, cells.map(cell))),
     field,
   )
@@ -482,7 +482,7 @@ export function timeParts({ props, precision, label, min, max }: TimeParts, time
     return editor.segments.map((s) => editor.label(s)).join('')
   }
   const field = keys(
-    { disabled, keyboardType: 'number-pad', accessibilityLabel: label, onFocus: () => focused.set(true), onBlur: () => { focused.set(false); if (!untracked(disabled)) edit((e) => e.hold()) } },
+    { disabled, keyboardType: 'number-pad', ...named(props), accessibilityLabel: label, onFocus: () => focused.set(true), onBlur: () => { focused.set(false); if (!untracked(disabled)) edit((e) => e.hold()) } },
     shown,
     (deleted, inserted) => {
       if (untracked(disabled)) return
@@ -519,7 +519,7 @@ export function TimeField(props: Props) {
   const own = signal(readTime(untracked(() => props.defaultValue)) ?? 0)
   const time = () => readTime(props.value) ?? own()
   return host(
-    props, { __base: { flexDirection: 'row' }, disabled: () => !!props.disabled, skip: { accessibilityLabel: 1 } },
+    props, { __base: { flexDirection: 'row' }, disabled: () => !!props.disabled, skip: UNNAMED },
     timeParts({ props, precision: () => props.precision ?? 'minute', label: () => props.accessibilityLabel, min: () => readTime(props.min), max: () => readTime(props.max) }, time, (t) => {
       if (untracked(() => props.value) == null) own.set(t)
       props.onChange?.({ value: writeTime(t, t % 60 !== 0) })

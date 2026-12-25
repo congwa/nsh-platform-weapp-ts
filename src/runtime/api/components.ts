@@ -54,5 +54,5 @@ export const gpuView = (name: string) => () => {
   return element('view')
 }
 export function nativeModule(specifier: string): any {
-  throw Object.assign(new Error(`小程序平台没有原生模块 ${specifier}：用 nsh/host 调用微信接口`), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' })
+  throw Object.assign(new ReferenceError(`小程序平台没有原生模块 ${specifier}：用 nsh/host 调用微信接口`), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' })
 }

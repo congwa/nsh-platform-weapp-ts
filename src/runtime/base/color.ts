@@ -122,6 +122,10 @@ export class Model {
     const [r, g, b, a] = this.rgba
     return formatColor([r, g, b, opaque ? 1 : a])
   }
+  /** 报给应用的写法：总带透明度。 */
+  get full() {
+    return this.hex.length === 7 ? `${this.hex}ff` : this.hex
+  }
   /** `#rrggbb`，不透明时省去透明度。 */
   get hex() {
     const [r, g, b, a] = this.rgba
@@ -188,7 +192,7 @@ export function ColorPicker(props: Props) {
     if (reported.length > 30) reported.shift()
     const back = read(formatted)
     reported.push(now.hex, ...(back && hexOf(back) !== now.hex ? [hexOf(back)] : []))
-    props[name]?.({ value: now.hex, formatted })
+    props[name]?.({ value: now.full, formatted })
   }
   const picker: Picker = {
     model, disabled: () => !!props.disabled,
@@ -364,7 +368,7 @@ export function ColorSwatch(props: Props) {
           picker.set(Model.of(color, untracked(picker.model)))
           picker.end()
         }
-        props.onPress?.({ color: hexOf(color) })
+        props.onPress?.({ color: Model.of(color).full })
       },
     },
     checkerboard(props, true),

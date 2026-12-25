@@ -2,7 +2,7 @@
 // 同级里后写的胜出；带变体的排在不带的后面，按变体的次序；`!` 最后。
 
 import { formatColor, parseColor, withAlpha } from './color.ts'
-import { applyStyle, setStyle, type Env, type Sheet } from './css.ts'
+import { applyStyle, fade, mapLayers, setStyle, type Env, type Sheet } from './css.ts'
 import { PALETTE, SHADES } from './palette.ts'
 import { length, tokenText, tokenValue } from './theme.ts'
 
@@ -48,7 +48,7 @@ const SHADOWS: Record<string, string> = {
   lg: '0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1)', xl: '0 20px 25px -5px rgba(0,0,0,.1),0 8px 10px -6px rgba(0,0,0,.1)', '2xl': '0 25px 50px -12px rgba(0,0,0,.25)', '': '0 1px 3px 0 rgba(0,0,0,.1),0 1px 2px -1px rgba(0,0,0,.1)',
 }
 const INSET_SHADOWS: Record<string, string> = { '2xs': 'inset 0 1px 0 rgba(0,0,0,.05)', xs: 'inset 0 1px 1px rgba(0,0,0,.05)', sm: 'inset 0 2px 4px rgba(0,0,0,.05)', '': 'inset 0 2px 4px rgba(0,0,0,.05)' }
-const DROP_SHADOWS: Record<string, string> = { xs: '0 1px 1px rgba(0,0,0,.05)', sm: '0 1px 2px rgba(0,0,0,.15)', md: '0 3px 3px rgba(0,0,0,.12)', lg: '0 4px 4px rgba(0,0,0,.15)', xl: '0 9px 7px rgba(0,0,0,.1)', '2xl': '0 25px 25px rgba(0,0,0,.15)', '': '0 1px 2px rgba(0,0,0,.1)' }
+const DROP_SHADOWS: Record<string, string> = { xs: '0 1px 1px rgba(0,0,0,.05)', sm: '0 1px 2px rgba(0,0,0,.15)', md: '0 3px 3px rgba(0,0,0,.12)', lg: '0 4px 4px rgba(0,0,0,.15)', xl: '0 9px 7px rgba(0,0,0,.1)', '2xl': '0 25px 25px rgba(0,0,0,.15)', '': '0 1px 2px rgba(0,0,0,.1),0 1px 1px rgba(0,0,0,.06)' }
 const TEXT_SHADOWS: Record<string, string> = { '2xs': '0 1px 0 rgba(0,0,0,.15)', xs: '0 1px 1px rgba(0,0,0,.2)', sm: '0 1px 0 rgba(0,0,0,.075),0 1px 1px rgba(0,0,0,.075),0 2px 2px rgba(0,0,0,.075)', md: '0 1px 1px rgba(0,0,0,.1),0 1px 2px rgba(0,0,0,.1),0 2px 4px rgba(0,0,0,.1)', lg: '0 1px 2px rgba(0,0,0,.1),0 3px 2px rgba(0,0,0,.1),0 4px 8px rgba(0,0,0,.1)' }
 const BLUR: Record<string, number> = { xs: 4, sm: 8, '': 8, md: 12, lg: 16, xl: 24, '2xl': 40, '3xl': 64, none: 0 }
 const EASE: Record<string, number[]> = { linear: [0, 0, 1, 1], in: [0.4, 0, 1, 1], out: [0, 0, 0.2, 1], 'in-out': [0.4, 0, 0.2, 1] }
@@ -90,7 +90,7 @@ function color(text: string): ColorOf | null {
   const name = slash ? slash[1] : text
   const raw = slash?.[2].replace(/[[\]]/g, '')
   const alpha = raw === undefined ? 1 : raw.endsWith('%') ? parseFloat(raw) / 100 : slash[2][0] === '[' ? parseFloat(raw) : parseFloat(raw) / 100
-  if (name === 'current') return () => (alpha === 1 ? 'currentColor' : `color-mix(in srgb,currentColor ${alpha * 100}%,transparent)`)
+  if (name === 'current' || /^\[(?:color:)?currentColor\]$/i.test(name)) return () => (alpha === 1 ? 'currentColor' : `color-mix(in srgb,currentColor ${alpha * 100}%,transparent)`)
   if (name === 'transparent') return () => 'transparent'
   let source: (env: Env) => string | undefined
   const arbitrary = /^\[(?:color:)?(.+)\]$/.exec(name)
@@ -170,6 +170,24 @@ function sizing(text: string, axis: 'w' | 'h'): Value | null {
 
 // 工具类 -------------------------------------------------------------------
 
+/** 末尾的 `/20`、`/[0.2]`：[前面的, 透明度]。 */
+function modifier(text: string): [string, number | null] {
+  const m = /^(.+)\/(?:(\d+(?:\.\d+)?)|\[([\d.]+)(%?)\])$/s.exec(text)
+  return m ? [m[1], m[2] !== undefined ? Number(m[2]) / 100 : Number(m[3]) / (m[4] ? 100 : 1)] : [text, null]
+}
+/** `[...]` 里的文字原样，`var()` 留到写 CSS 时再换。 */
+const raw = (text: string): string | null => /^\[(?:image:)?(.+)\]$/s.exec(text)?.[1].replace(/\\_/g, '\0').replace(/_/g, ' ').replace(/\0/g, '_') ?? null
+/**
+ * 阴影：`-md`、`-md/20`、`-red-500/50`、`-[…]`。颜色和尺寸分开存，先后随意。
+ * @returns 尺寸时给出各层和透明度，颜色时给出颜色
+ */
+function shadow(rest: string, sizes: (key: string) => string | undefined): { layers: string; alpha: number | null } | ColorOf | null {
+  const [body, alpha] = modifier(rest)
+  const own = sizes(body) ?? (color(rest) ? undefined : raw(body))
+  if (own === undefined || own === null) return color(rest)
+  return { layers: alpha === null ? own : mapLayers(own, (c) => fade(c.replace(/^rgba\((.*),[^,]*\)$/, 'rgb($1)'), alpha)), alpha }
+}
+
 type Apply = (sheet: Sheet, env: Env) => void
 const set = (style: Record<string, any>): Apply => (sheet, env) => applyStyle(sheet, style, env)
 const each = (keys: string[], v: Value | null): Apply | null => (v === null ? null : (sheet, env) => { const x = resolveIn(v, env); for (const k of keys) setStyle(sheet, k, x, env) })
@@ -228,7 +246,7 @@ const KEYWORDS = new Map<string, Apply>([
   ['outline-solid', set({ outlineStyle: 'solid' })], ['outline-dashed', set({ outlineStyle: 'dashed' })], ['outline-dotted', set({ outlineStyle: 'dotted' })], ['outline-none', set({ outlineStyle: 'none' })], ['outline-hidden', set({ outlineStyle: 'none' })],
   ['ring-inset', (s) => { s.ringInset = true }], ['shadow-none', (s) => { s.shadow = undefined; s.boxShadow = undefined }], ['inset-shadow-none', (s) => { s.insetShadow = undefined }], ['text-shadow-none', set({ textShadow: 'none' })],
   ['filter-none', (s) => { s.filters = undefined }], ['backdrop-filter-none', (s) => { s.backdrops = undefined }],
-  ['transform-none', (s) => { for (const k of ['tx', 'ty', 'sx', 'sy', 'rotate', 'rx', 'ry', 'kx', 'ky', 'transform']) s[k] = undefined }], ['translate-none', set({ translate: 'none' })], ['scale-none', set({ scale: 'none' })], ['rotate-none', set({ rotate: 'none' })],
+  ['transform-none', (s) => { for (const k of ['rx', 'ry', 'rz', 'kx', 'ky', 'transform']) s[k] = undefined }], ['translate-none', set({ translate: 'none' })], ['scale-none', set({ scale: 'none' })], ['rotate-none', set({ rotate: 'none' })],
   ['bg-clip-text', set({ backgroundClip: 'text' })], ['bg-clip-border', set({ backgroundClip: 'border-box' })], ['backface-hidden', set({ backfaceVisibility: 'hidden' })], ['backface-visible', set({ backfaceVisibility: 'visible' })],
   ...['transform', 'transform-gpu', 'transform-cpu', 'transform-flat', 'appearance-none', 'isolate', 'isolation-auto', 'filter', 'backdrop-filter', 'will-change-auto', 'will-change-transform', 'will-change-scroll', 'will-change-contents'].map((x) => [x, NOTHING] as const),
   ['transition', set({ transitionProperty: 'default' })], ['transition-all', set({ transitionProperty: 'all' })], ['transition-colors', set({ transitionProperty: 'colors' })], ['transition-opacity', set({ transitionProperty: 'opacity' })], ['transition-shadow', set({ transitionProperty: 'boxShadow' })], ['transition-transform', set({ transitionProperty: 'transform' })], ['transition-none', set({ transitionProperty: 'none' })],
@@ -257,6 +275,8 @@ const RADII: Record<string, string[]> = {
 const EDGES: Record<string, string[]> = { '': ['Top', 'Right', 'Bottom', 'Left'], x: ['Left', 'Right'], y: ['Top', 'Bottom'], t: ['Top'], r: ['Right'], b: ['Bottom'], l: ['Left'], s: ['Start'], e: ['End'] }
 const BLENDS = new Set(['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity', 'plus-darker', 'plus-lighter'])
 
+/** 数字，或 `px`（1 点）。 */
+const pixels = (text: string): number | null => (text === 'px' ? 1 : number(text))
 const number = (text: string): number | null => (/^\d+(\.\d+)?$/.test(text) ? Number(text) : null)
 const radius = (step: string): Value | null => {
   if (step === 'none') return 0
@@ -288,11 +308,13 @@ function fontSize(text: string): Apply | null {
   } else if (/^\[(length:|[\d.]|calc)|^\(length:/.test(name)) size = arbitrary(name)
   if (size === null) return null
   const leading = line ? lineHeight(line) : null
+  if (line && !leading) return null
   return (sheet, env) => {
     const px = resolveIn(size, env)
     sheet.fontSize = px
     if (leading) leading(sheet, env)
-    else if (height) sheet.lineHeight = height(env, Number(px)) ?? sheet.lineHeight
+    // 写了 `leading-*` 就用它的，不论先后。
+    else if (height && sheet.leading === undefined) sheet.lineHeight = height(env, Number(px)) ?? sheet.lineHeight
   }
 }
 function lineHeight(text: string): Apply | null {
@@ -317,6 +339,12 @@ function track(text: string): string | null {
 function utility(name: string): Apply | null {
   const known = KEYWORDS.get(name)
   if (known) return known
+  const property = /^\[(font-feature|font-variation)-settings:(.+)\]$/.exec(name)
+  if (property) {
+    const v = raw(`[${property[2]}]`)
+    const good = property[1] === 'font-feature' ? /^(normal$|["'])/ : /^(normal|(["'])\w{4}\2 -?[\d.]+(\s*,\s*(["'])\w{4}\4 -?[\d.]+)*)$/
+    return good.test(v) ? set({ [property[1] === 'font-feature' ? 'fontFeatureSettings' : 'fontVariationSettings']: v }) : null
+  }
   const sign = name[0] === '-' ? -1 : 1
   const text = sign < 0 ? name.slice(1) : name
   // 前缀从长到短试：`gap-x-2` 先认 `gap-x`。
@@ -346,8 +374,8 @@ function prefixed(prefix: string, rest: string, sign: number): Apply | null {
     case 'bg': {
       const c = color(rest)
       if (c) return (sheet, env) => { sheet.backgroundColor = c(env) }
-      const v = arbitrary(rest)
-      return typeof v === 'string' && /gradient\(/.test(v) ? set({ backgroundImage: v }) : null
+      const v = raw(rest)
+      return v && /^(repeating-)?(linear|radial|conic)-gradient\(.*\)$/s.test(v) ? set({ backgroundImage: v }) : null
     }
     case 'bg-linear': case 'bg-conic': {
       const n = turn(rest, sign)
@@ -360,7 +388,11 @@ function prefixed(prefix: string, rest: string, sign: number): Apply | null {
       return tint([prefix], color(rest))
     }
     case 'text': return fontSize(rest) || tint(['color'], color(rest))
-    case 'text-shadow': { const v = TEXT_SHADOWS[rest] ?? arbitrary(rest); return typeof v === 'string' ? set({ textShadow: v }) : null }
+    case 'text-shadow': {
+      const v = shadow(rest, (key) => TEXT_SHADOWS[key])
+      return v && (typeof v === 'function' ? (s, env) => { s.textShadowColor = v(env) } : (s) => { s.textShadow = v.layers; s.textShadowAlpha = v.alpha ?? 1 })
+    }
+    case 'font-features': { const v = raw(rest); return v && /^(normal$|["'])/.test(v) ? set({ fontFeatureSettings: v }) : null }
     case 'font': {
       const weight = scale<number>('fontWeight', rest, WEIGHTS)
       if (weight !== undefined) return set({ fontWeight: weight })
@@ -370,15 +402,15 @@ function prefixed(prefix: string, rest: string, sign: number): Apply | null {
       const v = arbitrary(rest)
       return v === null ? null : (sheet, env) => { const x = resolveIn(v, env); sheet[typeof x === 'number' ? 'fontWeight' : 'fontFamily'] = x }
     }
-    case 'leading': return lineHeight(rest)
+    case 'leading': { const own = lineHeight(rest); return own && ((sheet, env) => { own(sheet, env); sheet.leading = true }) }
     case 'tracking': {
       const n = scale<number>('tracking', rest, TRACKING)
       if (n !== undefined) return set({ letterSpacing: n === 0 ? 0 : `${n * sign}em` })
       return each(['letterSpacing'], arbitrary(rest))
     }
     case 'line-clamp': { const n = number(rest) ?? arbitrary(rest); return typeof n === 'number' ? set({ numberOfLines: n }) : null }
-    case 'decoration': { const n = number(rest); return n !== null ? set({ textDecorationThickness: n }) : tint(['textDecorationColor'], color(rest)) }
-    case 'underline-offset': { const n = number(rest); return n !== null ? set({ textUnderlineOffset: n * sign }) : each(['textUnderlineOffset'], arbitrary(rest)) }
+    case 'decoration': { const n = pixels(rest); return n !== null ? set({ textDecorationThickness: n }) : tint(['textDecorationColor'], color(rest)) }
+    case 'underline-offset': { const n = pixels(rest); return n !== null ? set({ textUnderlineOffset: n * sign }) : each(['textUnderlineOffset'], arbitrary(rest)) }
     case 'align': return each(['verticalAlign'], arbitrary(rest))
     case 'flex': { const n = number(rest) ?? arbitrary(rest); return n === null || typeof n === 'function' ? null : set({ flex: FRACTION.test(rest) ? `1 1 ${spacing(rest)}` : n }) }
     case 'grow': case 'shrink': { const n = number(rest) ?? arbitrary(rest); return n === null ? null : each([prefix === 'grow' ? 'flexGrow' : 'flexShrink'], n) }
@@ -397,32 +429,34 @@ function prefixed(prefix: string, rest: string, sign: number): Apply | null {
     case 'object': { const v = arbitrary(rest); return typeof v === 'string' ? set({ objectPosition: v }) : null }
     case 'origin': { const v = arbitrary(rest); return typeof v === 'string' ? set({ transformOrigin: v }) : null }
     case 'tint': return tint(['tintColor'], color(rest))
-    case 'fill': case 'stroke': { if (rest === 'none') return set({ [prefix]: 'none' }); const n = prefix === 'stroke' ? number(rest) : null; return n !== null ? set({ strokeWidth: n }) : tint([prefix], color(rest)) }
+    case 'fill': case 'stroke': { if (rest === 'none') return set({ [prefix]: 'none' }); const n = prefix === 'stroke' ? number(rest) ?? (/^\[(length:|number:|[\d.])/.test(rest) ? arbitrary(rest) : null) : null; return n !== null ? each(['strokeWidth'], n) : tint([prefix], color(rest)) }
     case 'accent': return tint(['accentColor'], color(rest))
     case 'caret': return tint(['caretColor'], color(rest))
     case 'cursor': return NOTHING
     case 'outline': {
-      const n = rest === '' ? 1 : number(rest) ?? (/^\[(length:|[\d.])/.test(rest) ? arbitrary(rest) : null)
+      const n = rest === '' ? 1 : pixels(rest) ?? (/^\[(length:|[\d.])/.test(rest) ? arbitrary(rest) : null)
       return n !== null ? each(['outlineWidth'], n) : tint(['outlineColor'], color(rest))
     }
-    case 'outline-offset': { const n = number(rest); return n !== null ? set({ outlineOffset: n * sign }) : each(['outlineOffset'], arbitrary(rest)) }
+    case 'outline-offset': { const n = pixels(rest); return n !== null ? set({ outlineOffset: n * sign }) : each(['outlineOffset'], arbitrary(rest)) }
     case 'ring': case 'inset-ring': {
       const key = prefix === 'ring' ? 'ring' : 'insetRing'
-      const n = rest === '' ? 1 : number(rest) ?? (/^\[(length:|[\d.])|^\(length:/.test(rest) ? arbitrary(rest) : null)
+      const n = rest === '' ? 1 : number(rest) ?? (/^\[(length:|[\d.])|^\((length|number):/.test(rest) ? arbitrary(rest) : null)
       return n !== null ? (sheet, env) => { sheet[key] = Number(resolveIn(n, env)) } : tint([`${key}Color`], color(rest))
     }
-    case 'ring-offset': { const n = number(rest); return n !== null ? (s) => { s.ringOffset = n } : tint(['ringOffsetColor'], color(rest)) }
+    case 'ring-offset': { const n = number(rest) ?? (/^\((length|number):|^\[(length:|[\d.])/.test(rest) ? arbitrary(rest) : null); return n !== null ? (s, env) => { s.ringOffset = Number(resolveIn(n, env)) } : tint(['ringOffsetColor'], color(rest)) }
     case 'shadow': case 'inset-shadow': {
       const inset = prefix === 'inset-shadow'
-      const v = scale<string>(inset ? 'insetShadow' : 'shadow', rest, inset ? INSET_SHADOWS : SHADOWS)
-      if (v !== undefined) return (s) => { s[inset ? 'insetShadow' : 'shadow'] = v; if (!inset) s.boxShadow = undefined }
-      const c = color(rest)
-      if (c) return tint([inset ? 'insetShadowColor' : 'shadowColor'], c)
-      const own = arbitrary(rest)
-      return typeof own === 'string' ? (s) => { s[inset ? 'insetShadow' : 'shadow'] = inset && !own.startsWith('inset') ? `inset ${own}` : own } : null
+      const key = inset ? 'insetShadow' : 'shadow'
+      const v = shadow(rest, (name) => scale<string>(key, name, inset ? INSET_SHADOWS : SHADOWS))
+      if (!v) return null
+      if (typeof v === 'function') return tint([`${key}Color`], v)
+      const layers = inset && !v.layers.startsWith('inset') ? `inset ${v.layers}` : v.layers
+      return (s) => { s[key] = layers; s[`${key}Alpha`] = v.alpha ?? 1; if (!inset) s.boxShadow = undefined }
     }
     case 'duration': case 'delay': { const n = rest === 'initial' ? 0 : time(rest); return n === null ? null : set({ [prefix === 'duration' ? 'transitionDuration' : 'transitionDelay']: n }) }
     case 'ease': {
+      const spring = /^spring-\[([\d.]+),([\d.]+)(?:,([\d.]+))?\]$/.exec(rest)
+      if (spring) return Number(spring[1]) && Number(spring[2]) ? set({ transitionTimingFunction: `spring(${spring.slice(1).filter(Boolean)})` }) : null
       const curve = scale<number[]>('ease', rest, EASE)
       const v = curve ? `cubic-bezier(${curve})` : arbitrary(rest)
       return typeof v === 'string' ? set({ transitionTimingFunction: v }) : null
@@ -432,25 +466,33 @@ function prefixed(prefix: string, rest: string, sign: number): Apply | null {
     case 'translate': { const v = spacing(rest, sign); return v === null ? null : (s, env) => { s.tx = s.ty = resolveIn(v, env) } }
     case 'translate-x': case 'translate-y': { const v = spacing(rest, sign); return v === null ? null : (s, env) => { s[prefix === 'translate-x' ? 'tx' : 'ty'] = resolveIn(v, env) } }
     case 'scale': case 'scale-x': case 'scale-y': {
-      const variable = /^\((?:number:)?--([\w-]+)\)$/.exec(rest)
+      const variable = /^\((?:number:)?--([\w-]+)\)$/.exec(rest) || /^\[(?:number:)?var\(--([\w-]+)\)\]$/.exec(rest)
       const n = percent(rest)
       if (n === null && !variable) return null
       return (s, env) => { const x = variable ? Number(tokenValue(variable[1], env.dark) ?? 1) : n * sign; if (prefix !== 'scale-y') s.sx = x; if (prefix !== 'scale-x') s.sy = x }
     }
     case 'rotate': { const n = turn(rest, sign); return n === null ? null : (s) => { s.rotate = n } }
-    case 'rotate-x': case 'rotate-y': { const n = turn(rest, sign); return n === null ? null : (s) => { s[prefix === 'rotate-x' ? 'rx' : 'ry'] = n } }
+    case 'rotate-x': case 'rotate-y': case 'rotate-z': { const n = turn(rest, sign); return n === null ? null : (s) => { s[`r${prefix.at(-1)}`] = n } }
     case 'skew': { const n = turn(rest, sign); return n === null ? null : (s) => { s.kx = s.ky = n } }
     case 'skew-x': case 'skew-y': { const n = turn(rest, sign); return n === null ? null : (s) => { s[prefix === 'skew-x' ? 'kx' : 'ky'] = n } }
-    case 'perspective': { const n = scale<number>('perspective', rest, PERSPECTIVE) ?? arbitrary(rest); return n === null ? null : each(['perspective'], n) }
+    case 'perspective': { const n = rest === 'none' ? 'none' : scale<number>('perspective', rest, PERSPECTIVE) ?? arbitrary(rest); return n === null ? null : each(['perspective'], n) }
     case 'blur': case 'backdrop-blur': {
       const n = scale<number>('blur', rest, BLUR) ?? arbitrary(rest)
       return typeof n === 'number' ? filter(prefix === 'blur' ? 'filters' : 'backdrops', 'blur', `blur(${n}px)`) : null
     }
-    case 'drop-shadow': { const v = scale<string>('dropShadow', rest, DROP_SHADOWS) ?? arbitrary(rest); return typeof v === 'string' ? (v === 'none' ? NOTHING : filter('filters', 'drop', `drop-shadow(${v})`)) : null }
+    case 'drop-shadow': {
+      if (rest === 'none') return filter('filters', 'drop', '')
+      const v = shadow(rest, (key) => scale<string>('dropShadow', key, DROP_SHADOWS))
+      if (!v) return null
+      if (typeof v === 'function') return tint(['dropShadowColor'], v)
+      const put = filter('filters', 'drop', v.layers)
+      return (s, env) => { put(s, env); s.dropShadowAlpha = v.alpha ?? 1 }
+    }
+    case 'will-change': return raw(rest) ? NOTHING : null
     case 'space-x': case 'space-y': { const v = spacing(rest, sign); return v === null ? null : each([prefix === 'space-x' ? 'spaceX' : 'spaceY'], v) }
     case 'divide-x': case 'divide-y': { const n = rest === '' ? 1 : number(rest); return n === null ? null : set({ [prefix === 'divide-x' ? 'divideX' : 'divideY']: n }) }
     case 'divide': return ['solid', 'dashed', 'dotted'].includes(rest) ? set({ divideStyle: rest }) : tint(['divideColor'], color(rest))
-    case 'mask': case 'clip': { const v = arbitrary(rest); return typeof v === 'string' ? set({ [prefix === 'mask' ? 'maskImage' : 'clipPath']: v }) : null }
+    case 'mask': case 'clip': { const v = raw(rest); return v ? set({ [prefix === 'mask' ? 'maskImage' : 'clipPath']: v }) : null }
   }
   const effect = /^(backdrop-)?(brightness|contrast|grayscale|hue-rotate|invert|opacity|saturate|sepia)$/.exec(prefix)
   if (effect) {
@@ -578,6 +620,10 @@ export function parseClasses(text: string): Rules {
         if (placeholder && only.color) sheet.placeholderColor = only.color
         if (selection && only.backgroundColor) sheet.selectionColor = only.backgroundColor
       }
+    }
+    if (important && /^-?space-/.test(name)) {
+      const inner = apply
+      apply = (sheet, env) => { inner(sheet, env); sheet.spaceImportant = true }
     }
     const orders = found.map((v) => v.order).sort((a, b) => b - a)
     // 最高的变体先比，相同再比下一个；多一个变体的排在后面。

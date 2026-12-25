@@ -297,7 +297,7 @@ function view(props: Props, session: RichEditorSession): Node {
   let toldSize = ''
   effect(() => {
     if (!size().height) return
-    const event = { offset: { x: 0, y: scrollY() }, contentSize: { width: size().width, height: Math.max(size().height, tall()) }, size: size() }
+    const event = { offset: { x: 0, y: scrollY() }, contentSize: { width: size().width, height: tall() }, size: size() }
     const [key, extent] = [JSON.stringify(event), JSON.stringify(event.contentSize)]
     untracked(() => {
       if (key !== toldScroll) props.onScroll?.(event)

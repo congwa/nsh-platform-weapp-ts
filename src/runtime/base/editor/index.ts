@@ -58,11 +58,22 @@ export function Editor(props: Props): Node {
     m.autoIndent = props.autoIndent ?? true
     untracked(() => bump(textRev))
   })
+  let known: string | null | undefined
+  const take = (value: string | null | undefined) => {
+    known = value
+    if (value != null && lf(value) !== m.text) act(() => m.replaceAll(lf(value)), { quiet: true })
+  }
   effect(() => {
     const value = props.value
-    if (value == null) return
-    untracked(() => lf(value) !== m.text && act(() => m.replaceAll(lf(value)), { quiet: true }))
+    untracked(() => take(value))
   })
+  /** 应用在同一次操作里先换文本、再调用方法：先把新文本装上。 */
+  const caughtUp = <T extends Record<string, any>>(methods: T): T =>
+    Object.fromEntries(Object.entries(methods).map(([name, run]) => [name, (...args: any[]) => {
+      const value = once(() => props.value)
+      if (value !== known) untracked(() => take(value))
+      return run(...args)
+    }])) as T
 
   /** 隐藏输入框里的字对不上光标前的文字时，清空它。 */
   const keys = sink()
@@ -967,7 +978,7 @@ export function Editor(props: Props): Node {
   let toldScroll = ''
   effect(() => {
     if (!view().height || !props.onScroll) return
-    const event = { offset: { x: scrollX(), y: scrollY() }, contentSize: { width: view().width + (props.softWrap ? 0 : Math.max(0, widest() + 4 - room())), height: Math.max(view().height, extent()) }, size: view() }
+    const event = { offset: { x: scrollX(), y: scrollY() }, contentSize: { width: view().width + (props.softWrap ? 0 : Math.max(0, widest() + 4 - room())), height: extent() }, size: view() }
     const key = JSON.stringify(event)
     if (key === toldScroll) return
     toldScroll = key
@@ -983,7 +994,7 @@ export function Editor(props: Props): Node {
   const onLine = (method: string, go: (line: number) => void) => (line: number) => void (lineOk(method, line) && go(line))
   const read = <T>(fn: () => T) => async () => untracked(fn)
   const editsOf = (list: { range: Range; text: string }[]): Edit[] => (list || []).map((e) => ({ from: spot(e.range.start), to: spot(e.range.end), text: lf(e.text) }))
-  api(props, root, {
+  api(props, root, caughtUp({
     focus, blur: () => field?.blur(),
     value: read(() => m.text),
     setValue: (text: string) => void act(() => m.replaceAll(lf(text)), { follow: false }),
@@ -1066,6 +1077,6 @@ export function Editor(props: Props): Node {
       link = null
       bump(markRev)
     },
-  })
+  }))
   return root
 }

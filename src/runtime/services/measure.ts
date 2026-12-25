@@ -1,7 +1,7 @@
 // 量节点的位置和大小：微信只提供异步的 `SelectorQuery`。
 
 import { batch } from '../core/reactive.ts'
-import { afterCommit, containerChanged, locateHost, observed, onResize, revision, type Host } from '../core/tree.ts'
+import { afterCommit, containerChanged, locateHost, observed, onResize, revision, whenPainted, type Host } from '../core/tree.ts'
 import { defineCommands, elementOf, emit, type Node, type Rect } from '../core/node.ts'
 
 const TIMEOUT_MS = 500
@@ -60,6 +60,8 @@ function inParent(node: Node): Bounds {
 export const pageBounds = (node: Node): Bounds => boundsOf(node.rect || { left: 0, top: 0, width: 0, height: 0 })
 
 export async function measure(node: Node): Promise<{ bounds: Bounds; pagePosition: { x: number; y: number } } | null> {
+  // `ref` 里就量，还没有画过：等这次更新画出来。
+  if (!node.rect) await new Promise<void>((done) => (node.mounted ? whenPainted(done) : setTimeout(() => whenPainted(done), 0)))
   await measureAll(node.parent ? [node, node.parent] : [node])
   if (!node.rect) return null
   return { bounds: inParent(node), pagePosition: { x: node.rect.left, y: node.rect.top } }

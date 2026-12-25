@@ -3,7 +3,14 @@
 import { batch, cleanup, computed, effect, renderEffect, signal, untracked, type Accessor, type Signal } from '../core/reactive.ts'
 import { Node } from '../core/node.ts'
 import { bindProp, cond, each, element, insert, insertInto, prop, spread } from '../core/rt.ts'
-import { reduceMotion, windowSize } from '../core/env.ts'
+import { reduceMotion, safeArea, windowSize } from '../core/env.ts'
+import { config } from '../services/config.ts'
+import { colorScheme } from '../core/env.ts'
+import { env } from '../core/tree.ts'
+import { hexColor, parseColor } from '../style/color.ts'
+import { applyStyle, resolveColors, type Sheet } from '../style/css.ts'
+import { applyRules, parseClasses } from '../style/tailwind.ts'
+import { themeVersion } from '../style/theme.ts'
 import { Animated, createAnimatedValue } from '../motion/animated.ts'
 import { showTitle } from '../services/host.ts'
 
@@ -91,20 +98,74 @@ export function NavPage(props: any): Node {
       untracked(showTitle)
     })
   }
-  const slots = [['left', 'headerLeft'], ['right', 'headerRight'], ['title', 'headerTitle'], ['header', 'header']].map(([slot, key]) =>
-    computed(() => {
-      const content = props[key]
-      if (content === null || content === undefined || content === false) return null
-      return untracked(() => {
-        const item = element('headeritem')
-        prop(item, 'headerSlot', slot)
-        insertInto(item, typeof content === 'function' && !(content instanceof Node) ? () => content() : content)
-        return item
-      })
-    }),
-  )
-  insert(node, [...slots, () => props.children])
+  renderEffect(() => {
+    const look = props.headerStyle || props.headerClass ? barLook(props) : null
+    node.props.barColors = look
+    untracked(showTitle)
+  })
+  const fill = (into: Node, content: any) => insertInto(into, typeof content === 'function' && !(content instanceof Node) ? () => content() : content)
+  const header = computed(() => {
+    const content = props.header
+    if (!given(content)) return null
+    return untracked(() => {
+      const item = element('headeritem')
+      fill(item, content)
+      return item
+    })
+  })
+  insert(node, [headerBar(props, fill), header, () => props.children])
   return node
+}
+
+/** 微信的导航栏只有两样能改：底色，和黑或白的文字。 */
+function barLook({ headerStyle, headerClass }: any): [string, string] | null {
+  themeVersion()
+  colorScheme()
+  const sheet: Sheet = {}
+  const rules = parseClasses(typeof headerClass === 'string' ? headerClass : '')
+  const scope = { env, states: 0, place: 0, data: null, group: () => null, container: () => null }
+  applyRules(sheet, rules, scope, false)
+  if (headerStyle) applyStyle(sheet, headerStyle, env)
+  applyRules(sheet, rules, scope, true)
+  const read = (value: any) => (typeof value === 'string' ? parseColor(resolveColors(value, env)) : null)
+  const back = read(sheet.backgroundColor)
+  const front = read(sheet.color)
+  if (!back && !front) return null
+  const paper = back || (env.dark ? [17, 17, 17, 1] : [255, 255, 255, 1])
+  const light = ([r, g, b]: number[]) => r * 0.299 + g * 0.587 + b * 0.114 > 150
+  // 给了底色时按底色选，保证看得清。
+  return [(back || !front ? !light(paper) : light(front)) ? '#ffffff' : '#000000', hexColor(paper as any).slice(0, 7)]
+}
+
+const given = (content: any) => content !== null && content !== undefined && content !== false
+/** 微信的导航栏放不进别的内容：`headerLeft`、`headerTitle`、`headerRight` 在它下面单独一行。 */
+function headerBar(props: any, fill: (into: Node, content: any) => void) {
+  return cond(() => props.headerVisible !== false && ['headerLeft', 'headerTitle', 'headerRight'].some((key) => given(props[key])), () => {
+    const item = element('headeritem')
+    const top = () => (config.navigation === 'custom' ? safeArea().top : 0)
+    bindProp(item, 'style', () => ({ flexDirection: 'row', alignItems: 'center', columnGap: 8, minHeight: 44 + top(), paddingTop: top(), paddingHorizontal: 12, flexShrink: 0, backgroundColor: props.headerStyle?.backgroundColor }))
+    const side = (key: string, style: any, tint: () => any) => {
+      const view = element('view')
+      bindProp(view, 'style', () => ({ flexDirection: 'row', alignItems: 'center', minWidth: 0, color: tint(), ...style }))
+      insert(view, computed(() => {
+        const content = props[key]
+        if (!given(content)) return null
+        return untracked(() => {
+          const box = element('view')
+          fill(box, content)
+          return box
+        })
+      }))
+      return view
+    }
+    const tint = () => props.headerStyle?.tintColor ?? props.headerStyle?.color
+    insert(item, [
+      side('headerLeft', { flex: 1 }, tint),
+      side('headerTitle', { flexShrink: 1 }, () => props.headerStyle?.color),
+      side('headerRight', { flex: 1, justifyContent: 'flex-end' }, tint),
+    ])
+    return item
+  })
 }
 
 export function NavStack(props: any): Node {

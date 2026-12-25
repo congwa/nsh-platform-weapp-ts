@@ -108,7 +108,7 @@ const wx = (window.wx = {
   createVideoContext: (id) => ({ play: () => log.push(['video.play', id]), pause: () => log.push(['video.pause', id]), seek: (at) => log.push(['video.seek', id, at]), playbackRate() {} }),
   loadFontFace(o) {
     const face = new FontFace(o.family, o.source, o.desc || {})
-    face.load().then(() => (document.fonts.add(face), later(o, {})), (error) => (o.fail({ errMsg: String(error) }), o.complete()))
+    face.load().then(() => (document.fonts.add(face), later(o, {})), (error) => (o.fail({ errMsg: String(error) }), o.complete?.()))
   },
   getImageInfo(o) {
     const image = new Image()
@@ -117,6 +117,7 @@ const wx = (window.wx = {
     image.src = urlOf(o.src)
   },
   setNavigationBarTitle: ({ title }) => log.push(['title', title]),
+  setNavigationBarColor: ({ frontColor, backgroundColor }) => log.push(['bar', frontColor, backgroundColor]),
   hideKeyboard: () => document.activeElement && document.activeElement.blur(),
   setClipboardData: (o) => (log.push(['clipboard', o.data]), (window.clipboard = o.data), later(o, {})),
   getClipboardData: (o) => later(o, { data: window.clipboard || '' }),

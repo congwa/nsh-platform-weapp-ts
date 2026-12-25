@@ -6,7 +6,7 @@ import { chainOf, elementOf, setStateRule, type Data, type Node, walk } from './
 import { applyStyle, isLive, toCss, type Env, type Live, type Sheet } from '../style/css.ts'
 import { applyRules, DEPS, parseClasses, PLACE, STATE, type Rules, type Scope } from '../style/tailwind.ts'
 
-export const env: Env = { dark: false, width: 375, height: 667, rtl: false, reduceMotion: false, fontScale: 1, insets: {} }
+export const env: Env = { dark: false, width: 375, height: 667, rtl: false, reduceMotion: false, fontScale: 1, insets: {}, snapMargin: 0 }
 
 /** 应用的根节点。启动时设上。 */
 export let root: Node = null
@@ -23,6 +23,11 @@ const removed = new Set<Node>()
 
 /** 提交之前运行，可以再改树（列表定下显示哪些行、浮层归位）。 */
 export const beforeCommit: (() => void)[] = []
+/**
+ * 这些节点的子节点增减或换了先后：微信会把列表里的每个绑定重新设一遍。
+ * 视图层自己改过的值（正在输入的字）要跟着发，返回要重算的节点。
+ */
+export const reapplied: ((parents: Set<Node>) => Node[])[] = []
 /** 数据发出去、视图层画完之后运行。 */
 export const afterCommit: (() => void)[] = []
 
@@ -126,7 +131,7 @@ function placeOf(node: Node): number {
   return (at === 0 ? PLACE.first : 0) | (at === siblings.length - 1 ? PLACE.last : 0) | (at % 2 ? PLACE.even : PLACE.odd) | (siblings.length === 1 ? PLACE.only : 0)
 }
 
-function scopeOf(node: Node): Scope {
+function scopeOf(node: Node, env: Env): Scope {
   return {
     env,
     states: node.states,
@@ -144,12 +149,11 @@ function scopeOf(node: Node): Scope {
 }
 
 /** 上级的 `space-*`、`divide-*` 落在每个子节点上。 */
-function spacing(parent: Node, node: Node, sheet: Sheet) {
+function spacing(parent: Node, node: Node, sheet: Sheet, { rtl }: Env) {
   const p = parent.sheet
   if (p.spaceX === undefined && p.spaceY === undefined && p.divideX === undefined && p.divideY === undefined) return
   const siblings = parent.children.filter((c) => c.tag !== 'raw' && !c.away)
   if (siblings[siblings.length - 1] === node) return
-  const { rtl } = env
   if (p.spaceX !== undefined) sheet[!!p.spaceXReverse !== rtl ? 'marginLeft' : 'marginRight'] = p.spaceX
   if (p.spaceY !== undefined) sheet[p.spaceYReverse ? 'marginTop' : 'marginBottom'] = p.spaceY
   if (p.divideX !== undefined) sheet[rtl ? 'borderLeftWidth' : 'borderRightWidth'] = p.divideX
@@ -173,19 +177,38 @@ export function warnOnce(key: string, message: string) {
   console.warn(`[nsh] ${message}`)
 }
 
+/** 上级定下的方向：最近一个写了 `direction` 的，都没写时看系统语言。 */
+function rtlAbove(node: Node): boolean {
+  for (let n = node.parent; n; n = n.parent) {
+    const own = n.sheet?.direction
+    if (own === 'rtl' || own === 'ltr') return own === 'rtl'
+  }
+  return env.rtl
+}
+
 export function sheetOf(node: Node): Sheet {
+  const above = rtlAbove(node)
+  const sheet = computeSheet(node, above === env.rtl ? env : { ...env, rtl: above })
+  const own = sheet.direction
+  // `start`、`end` 按自己的方向算；自己改了方向就按新的再算一遍。
+  if ((own !== 'rtl' && own !== 'ltr') || (own === 'rtl') === above) return sheet
+  return computeSheet(node, { ...env, rtl: own === 'rtl' })
+}
+
+function computeSheet(node: Node, env: Env): Sheet {
   const element = elementOf(node)
   const sheet: Sheet = { ...element.base }
   if (node.away) inherit(node, sheet)
-  else if (node.parent) spacing(node.parent, node, sheet)
+  else if (node.parent && !node.parent.sheet.spaceImportant) spacing(node.parent, node, sheet, env)
   const { props } = node
   const text = classOf(node)
   const rules: Rules = (node.rules = parseClasses(text))
   for (const name of rules.unknown) warnOnce(`class:${name}`, `不认识的类名 ${name}`)
-  const scope = scopeOf(node)
+  const scope = scopeOf(node, env)
   if (props.__base) applyStyle(sheet, props.__base, env)
   if (rules.list.length) applyRules(sheet, rules, scope, false)
   if (props.style) applyStyle(sheet, props.style, env)
+  if (!node.away && node.parent?.sheet.spaceImportant) spacing(node.parent, node, sheet, env)
   if (rules.list.length) applyRules(sheet, rules, scope, true)
   for (const [name, state] of STATE_STYLES) {
     if (props[name] && node.states & state && (state === STATE.disabled || !(node.states & STATE.disabled))) applyStyle(sheet, props[name], env)
@@ -522,6 +545,9 @@ export function commit() {
       }
       refreshed.clear()
     }
+    const parents = new Set(patches.filter((p) => p.key === 'c' || /^o\b/.test(p.key)).map((p) => p.node))
+    if (parents.size) for (const hook of reapplied) for (const node of hook(parents)) if (node.mounted && node.data) update(node, patches)
+    refreshed.clear()
     send(patches)
   } finally {
     committing = false
@@ -547,8 +573,9 @@ function update(node: Node, patches: Patch[]) {
   for (const key of Object.keys(node.data)) if (!(key in next) && key !== 'c' && key !== 'o' && key !== 'x') patch(patches, node, key, null)
   const after = node.sheet
   if (before.color !== after.color) for (const child of node.children) walk(child, (n) => (n.sheet.color !== undefined ? false : void (n.own?.inherits && dirty.add(n))))
+  if (before.direction !== after.direction) for (const child of node.children) walk(child, (n) => void dirty.add(n))
   if (before.pointerEvents !== after.pointerEvents) for (const child of node.children) walk(child, (n) => void ((n.parent === node || n.sheet?.pointerEvents || boxed(n.parent)) && dirty.add(n)))
-  for (const key of ['spaceX', 'spaceY', 'divideX', 'divideY', 'divideColor']) {
+  for (const key of ['spaceX', 'spaceY', 'divideX', 'divideY', 'divideColor', 'spaceImportant']) {
     if (before[key] === after[key]) continue
     for (const child of node.children) dirty.add(child)
     break

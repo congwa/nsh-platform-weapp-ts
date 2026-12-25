@@ -40,6 +40,7 @@ export function installTheme(theme: ThemeFile | null) {
   apply(theme)
 }
 export function setTheme(theme: ThemeFile | null) {
+  if (theme) check(theme)
   apply(theme || base)
   themeVersion.update((n) => n + 1)
 }
@@ -47,6 +48,30 @@ export function setTheme(theme: ThemeFile | null) {
 export const tokenText = (name: string, isDark: boolean): string | undefined => {
   const value = (isDark ? dark : light)[name]
   return value === undefined ? undefined : String(value)
+}
+
+/** 有读不懂的值就拒绝整个主题，现在用的保持不变。 */
+function check(theme: ThemeFile) {
+  const plain = (v: any) => typeof v === 'object' && v !== null && !Array.isArray(v)
+  if (!plain(theme) || ('cssVars' in theme && !plain(theme.cssVars))) throw new TypeError('setTheme: cssVars 要是对象')
+  const bad: string[] = []
+  const sections = Object.entries<any>(theme.cssVars || {})
+  for (const [section, vars] of sections) {
+    if (!plain(vars)) throw new TypeError(`setTheme: cssVars.${section} 要是对象`)
+    const common: any = theme.cssVars.theme
+    const named = (name: string) => vars[name] ?? common?.[name] ?? tokenText(name, section === 'dark')
+    for (const [name, value] of Object.entries<any>(vars)) {
+      if (name === 'syntax') continue
+      if (typeof value !== 'string') {
+        if (typeof value !== 'number') bad.push(name)
+        continue
+      }
+      // 字体名、阴影这些原样留着；写成颜色或算式的要算得出来。
+      const text = value.trim()
+      if (/^(#|[a-z-]+\()/i.test(text) && !/^var\(/.test(text) && !parseColor(text, named) && length(substitute(text, named)) === null) bad.push(`${name}: ${value}`)
+    }
+  }
+  if (bad.length) throw new TypeError(`setTheme: 读不懂 ${bad.join('；')}`)
 }
 
 /** 令牌的值：颜色是 CSS 颜色，长度是点数，其余原样。 */
@@ -76,13 +101,12 @@ export function substitute(text: string, vars: (name: string) => string | undefi
 export function length(text: string, rem = 16): number | null {
   const plain = /^(-?[\d.]+(?:e-?\d+)?)(px|pt|rem|em)?$/.exec(text.trim())
   if (plain) return parseFloat(plain[1]) * (plain[2] === 'rem' || plain[2] === 'em' ? rem : 1)
-  const calc = /^calc\((.*)\)$/s.exec(text.trim())
-  return calc ? arithmetic(calc[1], rem) : null
+  return /^(calc|min|max|clamp)\(.*\)$/s.test(text.trim()) ? arithmetic(text.trim(), rem) : null
 }
 
-/** 只有数字、长度和四则运算的 `calc()`。 */
+/** 只有数字、长度的 `calc()`、`min()`、`max()`、`clamp()`。 */
 function arithmetic(text: string, rem: number): number | null {
-  const tokens = text.replace(/calc\(/g, '(').match(/-?[\d.]+(?:px|pt|rem|em)?|[()*/+-]/g)
+  const tokens = text.replace(/calc\(/g, '(').match(/-?[\d.]+(?:px|pt|rem|em)?|(?:min|max|clamp)\(|[()*/+,-]/g)
   if (!tokens || tokens.join('') !== text.replace(/calc\(/g, '(').replace(/\s+/g, '')) return null
   let i = 0
   const atom = (): number => {
@@ -91,6 +115,16 @@ function arithmetic(text: string, rem: number): number | null {
       const v = sum()
       i++
       return v
+    }
+    if (/^[a-z]+\($/.test(tokens[i] || '')) {
+      const name = tokens[i]
+      const list: number[] = []
+      do {
+        i++
+        list.push(sum())
+      } while (tokens[i] === ',')
+      if (tokens[i++] !== ')') return NaN
+      return name === 'min(' ? Math.min(...list) : name === 'max(' ? Math.max(...list) : list.length === 3 ? Math.max(list[0], Math.min(list[1], list[2])) : NaN
     }
     return length(tokens[i++] || '', rem) ?? NaN
   }

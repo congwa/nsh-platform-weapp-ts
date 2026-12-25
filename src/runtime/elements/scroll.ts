@@ -140,7 +140,9 @@ defineElement('scroll', {
     if (node.own.fills) touch(node)
   },
   placed(node) {
-    const { content }: Scroll = node.own
+    const { content: size, tall, list }: any = node.own
+    // 微信把不满一屏的内容也报成一屏高，列表要的是行加起来的高度。
+    const content = size && list && !node.props.horizontal && tall ? { width: size.width, height: tall } : size
     const key = content ? `${Math.round(content.width)},${Math.round(content.height)}` : ''
     if (key === node.own.sized) return
     node.own.sized = key

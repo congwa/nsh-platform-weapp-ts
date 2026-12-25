@@ -4,6 +4,7 @@ import { batch } from '../core/reactive.ts'
 import { readDataUrl } from '../realm/encoding.ts'
 import { mediaDenied, need } from './access.ts'
 import { assets, temp } from './assets.ts'
+import { between } from './check.ts'
 import { blobs } from './blobs.ts'
 
 /** 微信同时存在的音频实例有上限，短音效最多同时放这么多个。 */
@@ -49,13 +50,13 @@ function sourceOf(src: string | Uint8Array): { src: string; file?: string } {
   return { src: file, file }
 }
 
-const volumeOf = (v: any) => Math.min(1, Math.max(0, v ?? 1))
-const rateOf = (v: any) => Math.min(2, Math.max(0.5, v ?? 1))
+const volumeOf = (v: any) => between('`volume`', v, 0, 1, 1)
+const rateOf = (v: any) => between('`rate`', v, 0.5, 2, 1)
 function open(src: string, { volume = 1, rate = 1, loop = false }: any = {}) {
   const context = wx.createInnerAudioContext()
   context.src = src
-  context.volume = volumeOf(volume)
-  context.playbackRate = rateOf(rate)
+  context.volume = volume
+  context.playbackRate = rate
   context.loop = !!loop
   return context
 }
@@ -99,9 +100,10 @@ export class Sound {
   private source: { src: string; file?: string } | null = null
   duration = 0
   play(options?: any) {
+    const settings = { volume: volumeOf(options?.volume), rate: rateOf(options?.rate) }
     if (!this.source) return
     while (voices.length >= MAX_VOICES) endVoice(voices[0])
-    const voice = { owner: this as Sound, context: open(this.source.src, options || {}) }
+    const voice = { owner: this as Sound, context: open(this.source.src, settings) }
     voices.push(voice)
     voice.context.onEnded(() => endVoice(voice))
     voice.context.onError(() => endVoice(voice))
@@ -138,8 +140,8 @@ export class AudioPlayer {
 
   constructor(src: string, options: any = {}) {
     this.src = String(src)
+    this.settings = { volume: volumeOf(options?.volume), rate: rateOf(options?.rate), loop: !!options?.loop }
     granted(this.src)
-    this.settings = { volume: options?.volume ?? 1, rate: options?.rate ?? 1, loop: !!options?.loop }
     players.add(this)
   }
   on(event: string, listener: (e?: any) => void) {
@@ -226,12 +228,24 @@ export class AudioPlayer {
         this.waits.push({ resolve, reject })
         context.play()
       } catch (error) {
-        reject(error)
+        void this.fail(error).then(() => reject(error))
       }
     })
   }
+  /** 声音的地址有错，还没到播放就失败。 */
+  private async fail(error: any) {
+    if (this.closed) return
+    this.state = 'error'
+    // 等调用它的代码走完，后面才接上的监听也收得到。
+    await null
+    this.emit('error', { code: error.code || 'failed', message: error.message })
+  }
   preload() {
-    this.open()
+    try {
+      this.open()
+    } catch (error) {
+      void this.fail(error)
+    }
   }
   pause() {
     if (!this.wanted) return
@@ -243,6 +257,7 @@ export class AudioPlayer {
     this.context.pause()
   }
   seek(seconds: number) {
+    between('`seek` 的秒数', seconds, 0, Number.MAX_VALUE)
     this.open().seek(seconds)
     if (this.state === 'ended') this.state = 'paused'
     this.emit('progress', { currentTime: seconds, duration: this.duration })

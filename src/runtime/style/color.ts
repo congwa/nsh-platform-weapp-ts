@@ -163,4 +163,6 @@ export function formatColor([r, g, b, a]: Rgba): string {
   if (a >= 1) return '#' + [r, g, b].map((v) => round(v).toString(16).padStart(2, '0')).join('')
   return `rgba(${round(r)},${round(g)},${round(b)},${+a.toFixed(3)})`
 }
+/** `#rrggbbaa`。 */
+export const hexColor = ([r, g, b, a]: Rgba) => '#' + [r, g, b, a * 255].map((v) => round(v).toString(16).padStart(2, '0')).join('')
 export const withAlpha = (color: Rgba, alpha: number): Rgba => [color[0], color[1], color[2], color[3] * alpha]

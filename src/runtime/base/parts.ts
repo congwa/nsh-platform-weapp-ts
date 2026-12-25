@@ -40,7 +40,7 @@ export function host(props: Props, own: Props, ...children: any[]): Node {
   const { tag, skip, ...rest } = own
   const given: Record<string, any> = { ...skip }
   // 组件算好的无障碍状态和禁用不让应用的原样盖掉。
-  for (const name of ['accessibilityState', 'disabled', 'accessibilityLabel', 'accessibilityValue', 'role']) if (name in rest) given[name] = 1
+  for (const name of ['accessibilityState', 'disabled', 'accessibilityLabel', 'accessibilityValue', 'accessibilityDescribedBy', 'role']) if (name in rest) given[name] = 1
   dress(node, rest)
   spread(node, props, given, HOST)
   put(node, children)
@@ -64,6 +64,10 @@ export function part(own: Props, ...children: any[]): Node {
   return node
 }
 
+/** 接收焦点的部件替整个组件报名字和说明；根视图用 `UNNAMED` 不再重复。 */
+export const UNNAMED = { accessibilityLabel: 1, accessibilityDescribedBy: 1, accessibilityDescription: 1, accessibilityHint: 1 }
+export const named = (props: Props): Props => Object.fromEntries(Object.keys(UNNAMED).map((name) => [name, () => props[name]]))
+
 /** 投到部件上的状态。 */
 export const bits = (flags: { checked?: any; indeterminate?: any; disabled?: any; selected?: any; expanded?: any; focused?: any; pressed?: any }) => {
   let out = 0
@@ -79,6 +83,9 @@ function wrap(value: any): any {
   if (typeof value === 'function') return () => wrap(value())
   return value
 }
+
+/** 应用写在触发器上的状态（`busy`、`invalid`），组件自己的加在后面。 */
+export const ownState = (n: Node) => ({ ...(n.props.accessibilityState as object) })
 
 /** 应用给的元素（触发器、按钮）上加自己的处理函数。 */
 export function wire(slot: () => any, own: (node: Node) => Props) {

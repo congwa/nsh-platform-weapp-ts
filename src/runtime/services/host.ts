@@ -8,7 +8,11 @@
 import { allowsHost, denied } from './access.ts'
 import { address, emitter } from './device.ts'
 import { promisify } from './config.ts'
-import { frontTitle } from './pages.ts'
+import { frontBar, topPage } from './pages.ts'
+import { config as settings } from './config.ts'
+import { env } from '../core/tree.ts'
+import { untracked } from '../core/reactive.ts'
+import { systemDark } from '../core/env.ts'
 
 /** 没有回调的接口：直接取返回值。其余的等回调，漏掉一个就永远等不到。 */
 const SYNC = new RegExp(
@@ -72,6 +76,20 @@ export function setTitle(next: string | null) {
 }
 export const showTitle = () => {
   // 屏自己的标题优先。
-  const now = frontTitle() ?? title
+  const bar = frontBar()
+  const now = bar.title ?? title
   if (now !== null && wx.setNavigationBarTitle) wx.setNavigationBarTitle({ title: now, fail() {} })
+  colorBar(bar.colors)
+}
+/** 改过颜色的页面：换回默认时要写回去。 */
+const colored = new WeakMap<object, string>()
+function colorBar(colors: [string, string] | null) {
+  const page = topPage()?.page
+  if (!page || settings.navigation === 'custom' || !wx.setNavigationBarColor) return
+  const [frontColor, backgroundColor] = colors || (env.dark ? ['#ffffff', '#111111'] : ['#000000', '#ffffff'])
+  const key = `${frontColor}${backgroundColor}`
+  // 没有自定颜色、深浅又和系统一致时，由微信按主题画。
+  if (!colors && env.dark === untracked(systemDark) ? !colored.has(page) : colored.get(page) === key) return
+  colored.set(page, key)
+  wx.setNavigationBarColor({ frontColor, backgroundColor, fail() {} })
 }

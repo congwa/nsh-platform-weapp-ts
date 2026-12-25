@@ -5,7 +5,7 @@ import { List } from '../elements/list.ts'
 import { measureAll } from '../services/measure.ts'
 import { mainOffset, scrollTo } from '../input/scroll.ts'
 import { dropdown, openState, triggerRef, type Reason } from './popup.ts'
-import { afterAnswer, api, bits, computed, drawn, effect, h, host, look, NO_REF, part, show, signal, untracked, valueOf, wire, type Accessor, type Node, type Props } from './parts.ts'
+import { afterAnswer, api, bits, computed, drawn, effect, h, host, look, NO_REF, part, show, signal, untracked, valueOf, ownState, wire, type Accessor, type Node, type Props, named, UNNAMED } from './parts.ts'
 import { each } from '../core/rt.ts'
 
 /** 不分大小写比较用。 */
@@ -152,12 +152,13 @@ export function Select(props: Props) {
   const ref = triggerRef()
   const title = () => items().find((i) => i.key === value())?.label
   return host(
-    props, {},
+    props, { skip: UNNAMED },
     wire(() => props.trigger, (n) => {
       ref.node.set(n)
+      const state = ownState(n)
       return {
-        ...ref.own, disabled: () => !enabled(), role: 'combobox', accessibilityLabel: () => props.accessibilityLabel, __expanded: () => shown(),
-        accessibilityState: () => ({ expanded: shown(), hasPopup: true, disabled: !enabled() }), accessibilityValue: () => ({ text: title() ?? props.placeholder }),
+        ...ref.own, disabled: () => !enabled(), role: 'combobox', ...named(props), __expanded: () => shown(),
+        accessibilityState: () => ({ ...state, ...props.accessibilityState, expanded: shown(), hasPopup: true, disabled: !enabled() }), accessibilityValue: () => ({ text: title() ?? props.placeholder }),
         onPress: () => open.request(!untracked(shown), 'triggerPress'),
       }
     }),
@@ -254,11 +255,11 @@ export function Combobox(props: Props) {
   let replaced = ''
   const toggle = () => open.request(!untracked(shown), 'triggerPress')
   const node = host(
-    props, { skip: NO_REF, __base: { flexDirection: 'row' }, disabled: () => !enabled(), ...ref.own },
+    props, { skip: { ...NO_REF, ...UNNAMED }, __base: { flexDirection: 'row' }, disabled: () => !enabled(), ...ref.own },
     () => props.prefix,
     (field = part({
       tag: 'input', ...look(props, 'input'), value: text, placeholder: () => props.placeholder ?? '', autoFocus: () => !!props.autoFocus, disabled: () => !enabled(), role: 'combobox', testID: () => props.inputTestID,
-      accessibilityLabel: () => props.accessibilityLabel, accessibilityState: () => ({ expanded: shown(), hasPopup: true }), selectTextOnFocus: () => !props.multiple,
+      ...named(props), accessibilityState: () => ({ ...props.accessibilityState, expanded: shown(), hasPopup: true }), accessibilityValue: () => ({ text: items().filter((i) => value().includes(i.key)).map((i) => i.label).join(', ') }), selectTextOnFocus: () => !props.multiple,
       onFocus: () => {
         const app = quiet
         quiet = false

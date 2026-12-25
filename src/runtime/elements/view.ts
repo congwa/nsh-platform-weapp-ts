@@ -1,28 +1,57 @@
 // `view` 和 `text`。
 
-import { defineElement, listens, type Data, type Node } from '../core/node.ts'
-import { env, isText, onUnmount, warnOnce } from '../core/tree.ts'
+import { defineElement, listens, Node, type Data } from '../core/node.ts'
+import { beforeCommit, env, isText, onUnmount, touch, warnOnce } from '../core/tree.ts'
 import { gestureOf, movers } from '../input/touch.ts'
 import { STATE } from '../style/tailwind.ts'
 
 const ROLES: Record<string, string> = { button: 'button', link: 'link', image: 'img', imagebutton: 'button', header: 'heading', checkbox: 'checkbox', radio: 'radio', switch: 'switch', adjustable: 'slider', search: 'searchbox', textbox: 'textbox', combobox: 'combobox', menu: 'menu', menuitem: 'menuitem', progressbar: 'progressbar', tab: 'tab', tablist: 'tablist', list: 'list', listitem: 'listitem', alert: 'alert', status: 'status', dialog: 'dialog', alertdialog: 'alertdialog', option: 'option', listbox: 'listbox', tree: 'tree', treeitem: 'treeitem', grid: 'grid', row: 'row', cell: 'gridcell', tooltip: 'tooltip', toolbar: 'toolbar', separator: 'separator' }
 
+/** 子树里的文字。 */
+const wordsIn = (node: Node): string =>
+  node.tag === 'raw' ? String(node.props.text ?? '') : node.props.accessibilityLabel || node.children.map(wordsIn).filter((x) => x.trim()).join(isText(node) ? '' : ' ')
+
+/** 带说明的元素和已经发出去的读法：说明引用的文字变了要重发。 */
+const described = new Map<Node, string>()
+onUnmount.push((node) => void described.delete(node))
+beforeCommit.push(() => {
+  for (const [node, was] of described) if (labelOf(node) !== was) touch(node)
+})
+
+/**
+ * 读出来的名字。小程序没有单独的说明和取值文字，依次接在名字后面；
+ * 有说明、没有名字的用里面的文字。
+ */
+export function labelOf(node: Node): string {
+  const { accessibilityLabel, accessibilityValue, accessibilityDescribedBy: by, accessibilityDescription, accessibilityHint, placeholder } = node.props
+  const more = [(by instanceof Node && by.mounted && wordsIn(by)) || accessibilityDescription, accessibilityHint].filter(Boolean)
+  // 输入框里写着的、`aria-valuenow` 里有的，不用再读一遍。
+  const said = node.tag === 'input' ? node.own?.typed : accessibilityValue?.now
+  const value = accessibilityValue?.text === String(said) ? '' : accessibilityValue?.text
+  const name = [accessibilityLabel, value].filter(Boolean)
+  const label = [...(name.length || !more.length ? name : [wordsIn(node) || placeholder]), ...more].filter(Boolean).join('，')
+  if (by) described.set(node, label)
+  else described.delete(node)
+  return label
+}
+
 /** 无障碍属性；没有时返回 null，用不带这些属性的模板。 */
 function aria(node: Node): Data | null {
   const p = node.props
-  if (!p.role && !p.accessibilityLabel && !p.accessibilityElementsHidden && !p.accessibilityState && p.importantForAccessibility === undefined && !p.accessibilityValue && p.__expanded === undefined) return null
+  if (!p.role && !p.accessibilityLabel && !p.accessibilityElementsHidden && !p.accessibilityState && p.importantForAccessibility === undefined && !p.accessibilityValue && p.__expanded === undefined && !p.accessibilityDescription && !p.accessibilityDescribedBy && !p.accessibilityHint) return null
   const s = node.states
   const flag = (bit: number) => (s & bit ? 'true' : 'false')
   const state = p.accessibilityState || {}
   const v = p.accessibilityValue
   return {
-    r: ROLES[p.role] || (p.role && p.role !== 'none' ? p.role : ''),
-    l: p.accessibilityLabel || v?.text || '',
+    r: ROLES[p.role] || (p.role && p.role !== 'none' ? p.role : node.tag === 'image' && p.accessibilityLabel ? 'img' : ''),
+    l: labelOf(node),
     h: !!p.accessibilityElementsHidden || p.importantForAccessibility === 'no-hide-descendants',
     c: 'checked' in state ? (s & STATE.indeterminate ? 'mixed' : flag(STATE.checked)) : '',
     d: !!p.disabled || !!state.disabled,
     s: 'selected' in state ? flag(STATE.selected) : '',
     e: p.__expanded !== undefined ? String(!!p.__expanded) : 'expanded' in state && state.expanded != null ? flag(STATE.expanded) : '',
+    p: !!state.hasPopup,
     n: v?.now ?? '',
     m: v?.min ?? '',
     x: v?.max ?? '',
@@ -46,17 +75,15 @@ export function common(node: Node, out: Data) {
   if (g === 2) out.g = true
   const q = slopOf(node)
   if (q) out.q = q
+  const y = aria(node)
+  if (y) out.y = y
 }
 
 defineElement('view', {
   kind: 'v',
   describe(node, out) {
     common(node, out)
-    const y = aria(node)
-    if (y) {
-      out.k = 'a'
-      out.y = y
-    }
+    if (out.y) out.k = 'a'
   },
 })
 
@@ -87,13 +114,7 @@ defineElement('text', {
     if (p.allowFontScaling === false || p.maxFontSizeMultiplier > 0) out.s += scaleLimit(node, fontSize, sheet.lineHeight)
     if (listens(node, 'onTextLayout')) warnOnce('onTextLayout', '小程序量不到每一行文字，onTextLayout 不会触发')
     if (p.adjustsFontSizeToFit) warnOnce('adjustsFontSizeToFit', '小程序平台不支持 adjustsFontSizeToFit')
-    if (p.role || p.accessibilityLabel || p.accessibilityElementsHidden) {
-      const y = aria(node)
-      if (y) {
-        out.y = y
-        if (out.k === 't') out.k = 'A'
-      }
-    }
+    if (out.y && out.k === 't') out.k = 'A'
   },
 })
 

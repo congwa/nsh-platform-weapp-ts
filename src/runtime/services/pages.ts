@@ -222,22 +222,25 @@ export function syncPages() {
   const moves = movers.size > 0
   if (top.moves !== moves) data.m = top.moves = moves
   if (Object.keys(data).length) push(top.page, data)
-  const title = frontTitle()
-  if (title !== titled) topChanged()
-  titled = title
+  const { title, colors } = frontBar()
+  const bar = `${title}|${colors}|${env.dark}`
+  if (bar !== shownBar) topChanged()
+  shownBar = bar
   reconcile()
 }
-let titled: string | null = null
-/** 用户看到的那一屏的 `title`。 */
-export function frontTitle(): string | null {
+let shownBar = ''
+/** 用户看到的那一屏的 `title`，和标题栏的颜色 `[文字, 底色]`。 */
+export function frontBar(): { title: string | null; colors: [string, string] | null } {
   let node = deep[deep.length - 1] || topPage()?.node
-  let found: string | null = null
+  let title: string | null = null
+  let colors: [string, string] | null = null
   while (node) {
-    if (node.props.title != null) found = String(node.props.title)
+    if (node.props.title != null) title = String(node.props.title)
+    if (node.props.barColors) colors = node.props.barColors
     const inside = [...stacks].filter((s) => s.own?.screens?.length && !screenOf(s.own.screens[s.own.screens.length - 1]).paged && s !== node && contains(node, s) && chainOf(s.parent).find((n) => n.tag === 'screen' || n === root) === node)
     node = inside[0]?.own.screens.slice(-1)[0]
   }
-  return found
+  return { title, colors }
 }
 
 export function attachPage(page: Page, id: number | null) {

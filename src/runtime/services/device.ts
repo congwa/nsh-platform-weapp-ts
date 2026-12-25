@@ -6,6 +6,7 @@ import { bytesOf } from '../realm/encoding.ts'
 import { File } from '../realm/fetch.ts'
 import { allows, guard, mediaDenied, need, openDenied, refused } from './access.ts'
 import { imageSource, typeOf } from './assets.ts'
+import { between, oneOf, range, type } from './check.ts'
 import { config, promisify, unavailable } from './config.ts'
 
 type Listener = (payload?: any) => void
@@ -80,18 +81,26 @@ async function pickedImage(path: string, options: any) {
   const type = info.type && info.type !== 'unknown' ? `image/${info.type}` : typeOf(path)
   return { file: new File([await readFile(path)], path.split('/').pop(), { type }), size: { width: info.width, height: info.height } }
 }
-const limitOf = (o: any, max: number) => (o.multiple ? Math.min(max, Math.max(1, o.limit || max)) : 1)
+const limitOf = (o: any, max: number) => {
+  const limit = between('`limit`', o.limit, 1, Infinity, max)
+  return o.multiple ? Math.min(max, limit) : 1
+}
 export const Picker = /* @__PURE__ */ guard('picker', {
-  pickImages: (options: any) => {
+  pickImages: async (options: any) => {
     const o = options || {}
+    between('`maxDimension`', o.maxDimension, 1, Infinity, 1)
+    between('`quality`', o.quality, 0, 1, 1)
+    oneOf('`format`', o.format, ['compatible', 'current'], 'compatible')
     return promisify('chooseMedia', { count: limitOf(o, 20), mediaType: ['image'], sizeType: o.format === 'current' ? ['original'] : ['original', 'compressed'] })
       .then((res) => Promise.all(res.tempFiles.map((f: any) => pickedImage(f.tempFilePath, o))))
       .catch(cancelled)
   },
   /** 微信只能从聊天记录里选文件。 */
-  pickFiles: (options: any) => {
+  pickFiles: async (options: any) => {
     const o = options || {}
-    const extension = (o.filters || []).flatMap((f: any) => f.extensions).map((x: string) => x.replace(/^\./, ''))
+    between('`maxSize`', o.maxSize, 0, Infinity, 0)
+    if ((o.filters || []).some((f: any) => !f?.extensions?.length)) throw range('`filters` 的每一项至少要有一个 `extensions`')
+    const extension = (o.filters || []).flatMap((f: any) => f.extensions).map((x: string) => x.replace(/^\*?\./, '').toLowerCase())
     return promisify('chooseMessageFile', { count: limitOf(o, 100), type: extension.length ? 'file' : 'all', ...(extension.length ? { extension } : {}) })
       .then((res) => Promise.all(res.tempFiles.map(async (f: any) => {
         const type = typeOf(f.name)
@@ -174,23 +183,33 @@ export const UrlScheme = {
     return off
   },
   url: () => address.current,
-  setUrl: (url: string) => void (address.current = String(url)),
+  setUrl(url: string, options?: any) {
+    if (typeof url !== 'string' || /[\s\0-\x1f\x7f]/.test(url)) throw type('UrlScheme.setUrl：地址要是没有空白和控制字符的字符串')
+    if (url.length > 8192) throw type('UrlScheme.setUrl：地址最长 8192 个字节')
+    oneOf('UrlScheme.setUrl 的 `history`', options?.history, ['replace', 'push'], 'replace')
+    address.current = url
+  },
 }
 
 const notifications = {
   permission: () => Promise.resolve('unavailable'),
   requestPermission: () => Promise.resolve('unavailable'),
-  show() {
+  async show(options: any) {
+    if (!options?.id || !options.title) throw range('Notifications.show：`id` 和 `title` 不能是空的')
     warnOnce('notify', '小程序没有本地通知：用订阅消息，通过 host.call("wx.requestSubscribeMessage") 申请')
-    return Promise.resolve(false)
+    return false
   },
   close: () => Promise.resolve(),
   closeAll: () => Promise.resolve(),
-  setBadge: () => Promise.resolve(),
+  async setBadge(count: number) {
+    if (!Number.isInteger(count) || count < 0) throw range(`Notifications.setBadge：数量要是不小于 0 的整数，给的是 ${count}`)
+  },
 }
 export const Notifications = /* @__PURE__ */ Object.assign(/* @__PURE__ */ guard('notifications', notifications), {
-  on() {
+  on(event: string, listener: unknown) {
     need('notifications')
+    oneOf('Notifications.on 的事件', event, ['press'])
+    if (typeof listener !== 'function') throw type('Notifications.on：要给函数')
     return () => {}
   },
 })
@@ -201,22 +220,27 @@ export const MediaSession = {
   get metadata() { return metadata },
   set metadata(value) {
     need('mediaSession')
-    metadata = value
+    if (value != null && typeof value?.title !== 'string') throw type('MediaSession.metadata 要有 `title`，或者是 null')
+    metadata = value ?? null
   },
   get playbackState() { return playbackState },
   set playbackState(value) {
     need('mediaSession')
-    playbackState = value
+    playbackState = oneOf('MediaSession.playbackState', value, ['none', 'playing', 'paused'])
   },
-  setActionHandler: () => need('mediaSession'),
+  setActionHandler(action: string, handler: unknown) {
+    need('mediaSession')
+    oneOf('MediaSession.setActionHandler 的动作', action, ['play', 'pause', 'stop'])
+    if (handler !== null && typeof handler !== 'function') throw type('MediaSession.setActionHandler：要给函数或 null')
+  },
 }
 export const Haptics = {
   selection: () => vibrate('light'),
-  impact: (style?: string) => vibrate(({ heavy: 'heavy', rigid: 'heavy', medium: 'medium' } as any)[style] || 'light'),
-  notification: (kind?: string) => vibrate(kind === 'success' ? 'light' : 'heavy'),
+  impact: (style?: string) => vibrate({ light: 'light', soft: 'light', medium: 'medium', heavy: 'heavy', rigid: 'heavy' }[oneOf('Haptics.impact', style, ['light', 'medium', 'heavy', 'soft', 'rigid'], 'medium')]),
+  notification: (kind?: string) => vibrate(oneOf('Haptics.notification', kind, ['success', 'warning', 'error'], 'success') === 'success' ? 'light' : 'heavy'),
 }
 const vibrate = (type: string) => void wx.vibrateShort?.({ type, fail() {} })
 export const AppSettings = {
   available: () => Promise.resolve(allows('application') && typeof wx.openSetting === 'function'),
-  open: () => !allows('application') ? Promise.reject(refused('application')) : promisify('openSetting').then(() => ({ opened: true }), () => ({ opened: false })),
+  open: () => !allows('application') ? Promise.reject(refused('application')) : typeof wx.openSetting !== 'function' ? Promise.reject(unavailable('打开设置')) : promisify('openSetting').then(() => ({ opened: true }), () => ({ opened: false })),
 }

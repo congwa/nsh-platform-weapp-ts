@@ -69,6 +69,9 @@ export class ListState {
   nearEnd = -1
   nearStart = true
   moved = false
+  /** 位置被用户或应用改过：靠近开头时才加载前一页。 */
+  approached = false
+  keeping = false
   started = false
 
   constructor(props: any) {
@@ -243,7 +246,8 @@ export class ListState {
           })
           const content = untracked(() => props.children(item, index))
           if (columns === 1 && 'separator' in props) {
-            const separator = computed(() => (index() < lengthOf(this.data()) - 1 ? untracked(() => slotOf(props.separator)) : null))
+            const inside = computed(() => index() < lengthOf(this.data()) - 1)
+            const separator = computed(() => (inside() ? untracked(() => slotOf(props.separator)) : null))
             insertInto(into, this.inverted ? [separator, content] : [content, separator])
           } else insertInto(into, content)
         }
@@ -352,7 +356,8 @@ export class ListState {
     const nodes = this.order.map((c) => c.node)
     if (nodes.length !== this.win.children.length || nodes.some((n, i) => n !== this.win.children[i])) place(this.win, nodes, [...this.win.children], null)
     this.started = true
-    this.report(start, vp)
+    if (!this.anchor && !this.pinned) this.settle()
+    this.report(start, vp, from, to)
   }
 
   // 保持位置 ----------------------------------------------------------------
@@ -383,9 +388,12 @@ export class ListState {
     if (!this.outside && this.at < 0) return
     const line = this.keys && this.columns === 1 ? this.cells.get(anchor.key)?.line : anchor.key
     if (line === undefined || line >= this.lines) return
+    // 停在最前面时，新加在前面的行要露出来；往前翻页的列表除外。
+    if (!this.outside && !this.inverted && this.at <= 0.5 && (line === 0 || !this.props.onLoadMoreAtStart)) return this.settle()
     const to = this.lead + this.layout()[line] - anchor.delta
     if (Math.abs(to - this.at) <= 0.5 || (this.outside && this.at < 0)) return
     if (this.scroll.gliding) return
+    this.keeping = true
     this.goTo(to, false)
   }
   /** 位置是用户或应用定的：记下现在看着哪一行。 */
@@ -415,6 +423,9 @@ export class ListState {
       this.moved = true
       this.pinned = null
     }
+    // 惯性、滚动条和应用要求的滚动也算离开过开头；`keep()` 只是补偿，不算。
+    if (moved > 1 && !this.keeping) this.approached = true
+    this.keeping = false
     const { threshold } = this
     if (threshold >= 0 && !this.inverted && !this.scroll.aim[2]) this.following = this.total - this.viewportSize - at <= threshold + 0.5
     if (!this.pinned) this.settle()
@@ -475,7 +486,7 @@ export class ListState {
 
   // 事件 --------------------------------------------------------------------
 
-  report(start: number, vp: number) {
+  report(start: number, vp: number, head: number, tail: number) {
     const { props, lines, count } = this
     if (!this.node.mounted || !this.node.rect) return
     const offsets = this.layout()
@@ -492,14 +503,13 @@ export class ListState {
     if (props.onLoadMoreAtStart) {
       const near = this.at <= (props.loadMoreAtStartThreshold ?? 1) * vp
       if (!near) this.nearStart = false
-      else if (!this.nearStart && this.moved) {
+      else if (!this.nearStart && this.approached) {
         this.nearStart = true
         later.push(() => this.props.onLoadMoreAtStart?.())
-      } else if (this.moved && this.nearStart && this.loadedAt !== count) later.push(() => this.props.onLoadMoreAtStart?.())
-      if (near && this.moved) this.loadedAt = count
+      } else if (this.approached && this.nearStart && this.loadedAt !== count) later.push(() => this.props.onLoadMoreAtStart?.())
+      if (near && this.approached) this.loadedAt = count
     }
-    if (props.onPrefetch && this.order.length) {
-      const [head, tail] = [this.order[0].line, this.order[this.order.length - 1].line]
+    if (props.onPrefetch && tail >= head) {
       const [from, to] = this.direction > 0 ? [tail + 1, Math.min(tail + PREFETCH, lines - 1)] : [Math.max(0, head - PREFETCH), head - 1]
       const [a, b] = [from * this.columns, Math.min(count, (to + 1) * this.columns) - 1]
       const was = this.prefetched

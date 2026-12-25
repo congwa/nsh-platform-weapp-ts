@@ -2,6 +2,8 @@
 
 import { batch, untracked } from '../core/reactive.ts'
 import { emit, type Node } from '../core/node.ts'
+import { setStates } from '../core/tree.ts'
+import { STATE } from '../style/tailwind.ts'
 
 const RAW = ['onTouchStart', 'onTouchMove', 'onTouchEnd', 'onTouchCancel']
 const RESPONDER = ['onStartShouldSetResponder', 'onMoveShouldSetResponder', 'onResponderGrant', 'onResponderReject', 'onResponderStart', 'onResponderMove', 'onResponderEnd', 'onResponderRelease', 'onResponderTerminate', 'onResponderTerminationRequest']
@@ -40,6 +42,13 @@ function follow(g: Gesture, e: any, reset: boolean) {
 }
 
 let responder: Node | null = null
+/** 拿着手势的节点一直是按下的样子，手指滑出去也不变，到松手为止。 */
+export const holds = (node: Node) => node === responder
+const press = (node: Node | null) => {
+  if (responder) setStates(responder, STATE.pressed, false)
+  responder = node
+  if (node) setStates(node, STATE.pressed, true)
+}
 let grants = 0
 const negotiation = still()
 let block: (node: Node | null, on: boolean) => void = () => {}
@@ -48,7 +57,7 @@ export const setBlock = (fn: typeof block) => void (block = fn)
 
 const release = () => {
   if (!responder) return
-  responder = null
+  press(null)
   block(null, false)
 }
 function takeOver(node: Node, event: any) {
@@ -59,7 +68,7 @@ function takeOver(node: Node, event: any) {
     }
     emit(responder, 'onResponderTerminate', event)
   }
-  responder = node
+  press(node)
   const grant = ++grants
   const on = emit(node, 'onResponderGrant', event) === true
   if (responder === node && grants === grant) block(node, on)

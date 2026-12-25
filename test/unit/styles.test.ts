@@ -1,0 +1,75 @@
+// 类名和 `style` 变成 CSS：阴影、变换、行高、颜色；接口的参数检查。
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import './setup.ts'
+import { keymap, shortcutLabel } from '../../src/runtime/api/keymap.ts'
+import { setTheme, token } from '../../src/runtime/api/device.ts'
+import { Animated, createAnimatedValue } from '../../src/runtime/motion/animated.ts'
+import { env } from '../../src/runtime/core/tree.ts'
+import { AudioPlayer } from '../../src/runtime/services/audio.ts'
+import { Haptics, MediaSession, Notifications, Picker, UrlScheme } from '../../src/runtime/services/device.ts'
+import { applyStyle, toCss, type Sheet } from '../../src/runtime/style/css.ts'
+import { applyRules, parseClasses } from '../../src/runtime/style/tailwind.ts'
+
+const scope = { env, states: 0, place: 0, data: null, group: () => null, container: () => null } as any
+/** 类名先生效，`style` 盖在上面。 */
+function css(classes: string, style?: any) {
+  const sheet: Sheet = {}
+  applyRules(sheet, parseClasses(classes), scope, false)
+  if (style) applyStyle(sheet, style, env)
+  return toCss(sheet, env)
+}
+
+test('样式：阴影的颜色和透明度分开写', () => {
+  assert.match(css('shadow-sm shadow-[#ff0000]/50'), /box-shadow:[^;]*(rgba\(255, ?0, ?0, ?0?\.5\)|#ff000080)/)
+  assert.notEqual(css('shadow-sm/20'), css('shadow-sm'))
+  assert.match(css('drop-shadow-md drop-shadow-[#00ff00]'), /filter:drop-shadow\(/)
+})
+test('样式：transform-none 留下类名写的位移；style 的 transform 只换掉三维和倾斜', () => {
+  assert.match(css('translate-x-2 transform-none'), /translate\w*\(8px/)
+  assert.match(css('translate-x-2 rotate-z-45', { transform: [{ scale: 2 }] }), /translate.*scale\(2/)
+})
+test('样式：leading 总是盖过 text-* 自带的行高；color-mix 留着插值空间', () => {
+  assert.match(css('leading-10 text-sm'), /line-height:40px/)
+  assert.match(css('text-sm leading-10'), /line-height:40px/)
+  assert.match(css('', { backgroundColor: 'color-mix(in srgb, currentColor 50%, transparent)' }), /color-mix\(in srgb,/)
+})
+test('主题：写错时报错，保留原来的；token 给 #rrggbbaa', () => {
+  setTheme({ cssVars: { light: { brand: '#138a5a' }, dark: { brand: '#138a5a' } } } as any)
+  assert.throws(() => setTheme({ cssVars: { light: { brand: '#zzz' } } } as any), TypeError)
+  assert.equal(token('brand'), '#138a5aff')
+})
+test('动画：参数一样的 diffClamp 是同一个节点', () => {
+  const value = createAnimatedValue(0)
+  assert.equal(Animated.diffClamp(value, 0, 50), Animated.diffClamp(value, 0, 50))
+})
+test('keymap：照官方的规则读按键', () => {
+  keymap.bind('meta+shift+K', 'app::Find')
+  assert.deepEqual(keymap.keystrokesFor('app::Find'), ['shift+cmd+k'])
+  keymap.bind('cmd+shift+k', null)
+  assert.deepEqual(keymap.keystrokesFor('app::Find'), [])
+  for (const bad of ['', 'mod+nonsense', 'mod+k mod+s', 'shift+?', 'mod+mod+k', 'constructor', 'f25', 'mod-k']) assert.throws(() => keymap.bind(bad, () => {}), TypeError, bad)
+  assert.throws(() => keymap.load([{ bindings: { 'cmd+1': 'a::B', 'cmd+oops': 'a::B' } }]), TypeError)
+  assert.deepEqual(keymap.keystrokesFor('a::B'), [])
+  assert.equal(shortcutLabel('mod+oops'), null)
+})
+test('系统接口：参数不对时报错', async () => {
+  assert.throws(() => new AudioPlayer('a.mp3', { volume: 2 }), RangeError)
+  assert.throws(() => Haptics.impact('loud'), TypeError)
+  assert.throws(() => UrlScheme.setUrl('a b'), TypeError)
+  assert.throws(() => UrlScheme.setUrl('app://a', { history: 'sideways' }), TypeError)
+  assert.throws(() => (MediaSession.playbackState = 'stopped'), TypeError)
+  assert.throws(() => MediaSession.setActionHandler('seekto', () => {}), TypeError)
+  await assert.rejects(Picker.pickImages({ multiple: true, limit: 0 }), RangeError)
+  await assert.rejects(Picker.pickFiles({ maxSize: -1 }), RangeError)
+  await assert.rejects(Notifications.setBadge(1.5), RangeError)
+  await assert.rejects(Notifications.show({ id: '', title: 'T' }), RangeError)
+})
+test('音频：地址有错时先报 error 事件，再拒绝', async () => {
+  const seen: string[] = []
+  const player = new AudioPlayer('missing.mp3')
+  player.on('error', () => seen.push('error'))
+  await player.play().catch(() => seen.push('rejected'))
+  assert.deepEqual(seen, ['error', 'rejected'])
+  assert.equal(player.state, 'error')
+})

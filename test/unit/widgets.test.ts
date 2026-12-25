@@ -11,7 +11,7 @@ import { part } from '../../src/runtime/base/parts.ts'
 import { DataTable } from '../../src/runtime/base/table.ts'
 import { emit, Node, walk } from '../../src/runtime/core/node.ts'
 import { root as ownerRoot, signal, untracked } from '../../src/runtime/core/reactive.ts'
-import { h, insert } from '../../src/runtime/core/rt.ts'
+import { bindProp, element, h, insert } from '../../src/runtime/core/rt.ts'
 import { commit, islands, live, mount, onWake, resetTree, setRoot } from '../../src/runtime/core/tree.ts'
 import { List } from '../../src/runtime/elements/list.ts'
 import { fields } from '../../src/runtime/elements/input.ts'
@@ -81,12 +81,11 @@ test('列表：只改内容不再报加载更多、预取和可见的行；换�
     await sleep(30)
   }
   assert.deepEqual(calls, before)
-  // 滚一点：只报新进来的行。
-  const [, last] = before.ahead[0]
+  // 滚走之后：报备好的行后面的那几行。
   list.own.offset.y = top = 900
   list.own.list.scrolled()
   await sleep(30)
-  assert.deepEqual([calls.ahead.length, calls.ahead[1][0]], [2, last + 1])
+  assert.deepEqual(calls.ahead, [[21, 26], [39, 44]])
   items.set([{ id: 100, liked: false }, ...items().slice(1)])
   await sleep(30)
   assert.deepEqual([calls.more, calls.ahead.length], [2, 3])
@@ -197,9 +196,9 @@ test('验证码：应用清空后再填同一个码、开头相同的码都收�
   const type = async (value: string, clear = true) => {
     fields.input(field, { value })
     if (!clear) return
-    await sleep(20)
+    await sleep(60)
     code.set('')
-    await sleep(20)
+    await sleep(60)
   }
   for (const value of ['123456', '123456', '123499', '1', '1']) await type(value)
   assert.deepEqual(seen, ['123456', '123456', '123499', '1', '1'])
@@ -298,4 +297,29 @@ test('命令面板：一开始点亮第一项就通知；点选另一项时不�
   assert.equal(rows.length, 3)
   emit(rows[2], 'onPress', {})
   assert.deepEqual(log, ['b', '选 c'])
+})
+
+test('正在输入：旁边的节点增减、输入框自己的样式变了，都不盖掉已经输入的字', async () => {
+  const wrong = signal(false)
+  let box!: Node
+  show(() => {
+    box = element('view')
+    const field = element('input')
+    bindProp(field, 'style', () => ({ color: wrong() ? '#ff0000' : '#000000' }))
+    insert(box, [field, () => (wrong() ? element('view') : null)])
+    return box
+  })
+  await sleep(5)
+  const [field] = find(box, (n) => n.tag === 'input')
+  const sent = () => (field.data as any).f.v
+  fields.input(field, { value: 'a' })
+  await sleep(5)
+  assert.equal(sent(), '')
+  wrong.set(true)
+  await sleep(5)
+  assert.equal(sent(), 'a')
+  fields.input(field, { value: 'ab' })
+  wrong.set(false)
+  await sleep(5)
+  assert.equal(sent(), 'ab')
 })

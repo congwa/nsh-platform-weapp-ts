@@ -2,7 +2,7 @@
 
 import { timeParts, readTime, writeTime } from './fields.ts'
 import { dropdown, openState, triggerRef, type Reason } from './popup.ts'
-import { computed, drawn, effect, h, host, look, part, show, signal, texts, untracked, wire, type Accessor, type Props } from './parts.ts'
+import { computed, drawn, effect, h, host, look, part, show, signal, texts, untracked, ownState, wire, type Accessor, type Props, named, UNNAMED } from './parts.ts'
 
 const DAY = 864e5
 const YEARS = 20
@@ -384,12 +384,13 @@ export function DatePicker(props: Props) {
   }
   const ref = triggerRef()
   return host(
-    props, { skip: { disabled: 1, accessibilityLabel: 1 } },
+    props, { skip: { disabled: 1, ...UNNAMED } },
     wire(() => props.trigger, (n) => {
       ref.node.set(n)
+      const state = ownState(n)
       return {
-        ...ref.own, role: 'combobox', accessibilityLabel: () => props.accessibilityLabel, disabled: () => !enabled(), __expanded: () => isOpen(),
-        accessibilityState: () => ({ expanded: isOpen(), hasPopup: true, disabled: !enabled() }), accessibilityValue: written,
+        ...ref.own, role: 'combobox', ...named(props), disabled: () => !enabled(), __expanded: () => isOpen(),
+        accessibilityState: () => ({ ...state, ...props.accessibilityState, expanded: isOpen(), hasPopup: true, disabled: !enabled() }), accessibilityValue: written,
         onPress: () => void (untracked(enabled) && open.request(!untracked(isOpen), 'triggerPress')),
       }
     }),

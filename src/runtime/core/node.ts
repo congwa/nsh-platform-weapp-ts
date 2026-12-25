@@ -69,8 +69,13 @@ export class Node {
   injectJavaScript() { command(this, 'injectJavaScript') }
   postMessage(data: string) { command(this, 'postMessage', data) }
   sendInput() { command(this, 'sendInput') }
-  load(options: any) { command(this, 'load', options) }
-  evaluate() {
+  load(options: any) {
+    for (const [name, value] of Object.entries(options?.headers || {})) if (!/^[!#$%&'*+.^\w`|~-]+$/.test(name) || /[\r\n\0]/.test(String(value))) throw new TypeError(`WebView load: 请求头 ${JSON.stringify(name)} 无效`)
+    command(this, 'load', options)
+  }
+  evaluate(code: string, { timeout }: { timeout?: number } = {}) {
+    if (typeof code !== 'string') return Promise.reject(new TypeError('WebView evaluate: 脚本要是字符串'))
+    if (timeout !== undefined && !(timeout > 0 && timeout < Infinity)) return Promise.reject(new RangeError(`WebView evaluate: timeout ${timeout} 无效`))
     return Promise.reject(Object.assign(new Error('小程序的 web-view 不能执行脚本'), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' }))
   }
 }

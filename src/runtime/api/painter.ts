@@ -136,6 +136,13 @@ export const canvasFont = (font: string) => {
 
 export interface Pictures { get(uri: string): any | null }
 
+/** 应用里 `cx instanceof CanvasRenderingContext2D` 用的类。 */
+export class CanvasRenderingContext2D {}
+const gradients = new WeakSet<object>()
+export class CanvasGradient {
+  static [Symbol.hasInstance](v: any) { return typeof v === 'object' && v !== null && gradients.has(v) }
+}
+
 /** @param heard 用到的动画值，变了要重画 */
 export function createPainter(canvas: any, ratio: number, pictures: Pictures, ink: () => string, heard?: Set<AnimatedNode>) {
   const cx = canvas.getContext('2d')
@@ -148,32 +155,52 @@ export function createPainter(canvas: any, ratio: number, pictures: Pictures, in
     if (typeof v !== 'string') return v
     return /currentcolor/i.test(v) ? ink() : resolveColors(v.includes('(') ? v : v, env)
   }
-  const shape = (path: Path2D) => {
+  // 画布自己的当前路径，和画它时坐标变换的编号。
+  let current: Command[] = []
+  let turn = 0
+  let turns = 0
+  let turned = 0
+  let mixed = false
+  const add = (c: Command) => {
+    if (!current.length) { turned = turn; mixed = false } else if (turned !== turn) mixed = true
+    current.push(c)
+    run(cx, c)
+  }
+  /** 小程序的画布不接受 `Path2D`：借当前路径来画，用完放回去。 */
+  const shape = <T>(path: Path2D, use: () => T): T => {
     cx.beginPath()
     for (const c of path.commands) {
       c.forEach(see)
       run(cx, c)
     }
+    const out = use()
+    if (!mixed && turned === turn) {
+      cx.beginPath()
+      for (const c of current) run(cx, c)
+    }
+    return out
   }
   /** `fill(path, rule)`、`fill(rule)`、`fill()`。 */
   const onPath = (name: string) => (path?: any, rule?: any) => {
-    if (path instanceof Path2D) shape(path)
-    else rule = path
-    if (rule) cx[name](rule)
-    else cx[name]()
+    const go = () => (rule ? cx[name](rule) : cx[name]())
+    if (path instanceof Path2D) return void shape(path, go)
+    rule = path
+    go()
   }
   const test = (name: string) => (...args: any[]) => {
-    if (args[0] instanceof Path2D) shape(args.shift())
+    const path = args[0] instanceof Path2D ? args.shift() : null
     const [x, y, ...rest] = args
-    return cx[name](x * ratio, y * ratio, ...rest)
+    const go = () => cx[name](x * ratio, y * ratio, ...rest)
+    return path ? shape(path, go) : go()
   }
   const gradient = (make: () => any, colorOf = (s: string) => paint(s)) => {
     const g = make()
+    gradients.add(g)
     const add = g.addColorStop.bind(g)
     g.addColorStop = (offset: number, color: string) => add(Math.min(1, Math.max(0, num(offset))), colorOf(color))
     return g
   }
-  const own: any = {
+  const own: any = Object.assign(Object.create(CanvasRenderingContext2D.prototype), {
     /** 组件库自己用：取数并记住用到的动画值。 */
     read: (v: any) => num(see(v)),
     canvas: { width: canvas.width / ratio, height: canvas.height / ratio },
@@ -204,9 +231,14 @@ export function createPainter(canvas: any, ratio: number, pictures: Pictures, in
       if (a.length <= 2) cx.drawImage(image, a[0] || 0, a[1] || 0, source?.size?.width ?? image.width / density, source?.size?.height ?? image.height / density)
       else cx.drawImage(image, ...(a as [number, number, number, number]))
     },
+  })
+  for (const name of PATH) own[name] = (...args: any[]) => add([name, ...args.map(see)])
+  own.beginPath = () => { current = []; cx.beginPath() }
+  for (const name of ['save', 'restore', 'fillRect', 'strokeRect', 'clearRect']) own[name] = (...args: any[]) => cx[name](...args.map((v) => num(see(v))))
+  for (const name of ['translate', 'scale', 'rotate', 'transform', 'setTransform', 'resetTransform']) {
+    const apply = own[name] || ((...args: any[]) => cx[name](...args.map((v) => num(see(v)))))
+    own[name] = (...args: any[]) => { turn = ++turns; apply(...args) }
   }
-  for (const name of PATH) own[name] = (...args: any[]) => run(cx, [name, ...args.map(see)])
-  for (const name of ['save', 'restore', 'beginPath', 'translate', 'scale', 'rotate', 'transform', 'fillRect', 'strokeRect', 'clearRect']) own[name] = (...args: any[]) => cx[name](...args.map((v) => num(see(v))))
   const kept: Record<string, any> = {}
   const define = (name: string, set: (v: any) => void, initial: any) => {
     kept[name] = initial
@@ -217,13 +249,17 @@ export function createPainter(canvas: any, ratio: number, pictures: Pictures, in
   for (const [name, initial] of Object.entries({ lineCap: 'butt', lineJoin: 'miter', globalCompositeOperation: 'source-over', textAlign: 'start', textBaseline: 'alphabetic', fontVariantNumeric: 'normal' })) define(name, (v) => (cx[name] = v), initial)
   define('font', (v) => (cx.font = canvasFont(v)), '10px sans-serif')
   const save = own.save
-  const stack: Record<string, any>[] = []
+  const stack: [Record<string, any>, number][] = []
   own.save = () => {
-    stack.push({ ...kept })
+    stack.push([{ ...kept }, turn])
     save()
   }
   own.restore = () => {
-    if (stack.length) Object.assign(kept, stack.pop())
+    const last = stack.pop()
+    if (last) {
+      Object.assign(kept, last[0])
+      turn = last[1]
+    }
     cx.restore()
   }
   cx.setTransform(ratio, 0, 0, ratio, 0, 0)

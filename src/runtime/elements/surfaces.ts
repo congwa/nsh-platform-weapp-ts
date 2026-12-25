@@ -51,9 +51,8 @@ defineElement('screen', {
     out.s = own.motion
   },
   children: (node) => {
-    const slot = (n: Node) => (n.tag === 'headeritem' ? n.props.headerSlot : 'content')
-    // 系统导航栏的插槽在小程序里没有地方放。
-    return [...node.children.filter((n) => slot(n) === 'header'), ...node.children.filter((n) => slot(n) === 'content')]
+    const head = (n: Node) => n.tag === 'headeritem'
+    return [...node.children.filter(head), ...node.children.filter((n) => !head(n))]
   },
 })
 defineElement('headeritem', { kind: 'v' })
@@ -92,7 +91,7 @@ defineElement('modal', {
 
 type Side = 'top' | 'bottom' | 'left' | 'right'
 interface Box { left: number; top: number; width: number; height: number }
-interface Floating { at: { left: number; top: number } | null; side: Side | null; key: string; fresh: any }
+interface Floating { at: { left: number; top: number } | null; side: Side | null; key: string; fresh: any; asked: any[] }
 
 const anchorOf = (node: Node): Node | null => (isNode(node.props.anchor) ? node.props.anchor : null)
 function anchorBox(node: Node): Box | null {
@@ -132,7 +131,7 @@ function position(node: Node) {
   if (!node.mounted || !node.rect || !anchor || !own) return
   const p = node.props
   const inset = untracked(safeArea)
-  const m = p.margin || 0
+  const m = p.margin ?? env.snapMargin
   const area = { left: inset.left + m, top: inset.top + m, width: env.width - inset.left - inset.right - 2 * m, height: env.height - inset.top - inset.bottom - 2 * m }
   const { left, top, side, available } = placeBox(anchor, node.rect, area, p.placement || 'bottom', p.align || 'center', p.offset || 0, env.rtl)
   const key = [left, top, side, node.rect.width, node.rect.height].join()
@@ -153,6 +152,8 @@ function position(node: Node) {
   batch(() => emit(node, 'onPosition', { placement: side, bounds: pageBounds(node), available }))
 }
 
+const PLACING = ['anchor', 'placement', 'align', 'offset', 'margin']
+const moved = new Set<Node>()
 const heard = new Map<Node, (() => void)[]>()
 async function follow(node: Node) {
   const anchor = anchorOf(node)
@@ -163,7 +164,11 @@ defineElement('overlay', {
   kind: 'v',
   away: true,
   describe(node, out, sheet) {
-    const own: Floating = (node.own ||= { at: null, side: null, key: '', fresh: null })
+    const own: Floating = (node.own ||= { at: null, side: null, key: '', fresh: null, asked: [] })
+    const asked = PLACING.map((name) => node.props[name])
+    // 只换了锚点或方位时，画面上没有别的变化，也要重新放。
+    if (asked.some((v, i) => v !== own.asked[i])) moved.add(node)
+    own.asked = asked
     common(node, out)
     sheet.position = 'fixed'
     sheet.zIndex ??= 10
@@ -198,9 +203,10 @@ defineElement('overlay', {
 })
 let followed = -1
 afterCommit.push(() => {
-  if (followed === revision) return
+  const all = followed !== revision
   followed = revision
-  for (const node of floats()) if (node.tag === 'overlay' && node.props.anchor) void follow(node)
+  for (const node of floats()) if (node.tag === 'overlay' && node.props.anchor && (all || moved.has(node))) void follow(node)
+  moved.clear()
 })
 
 /** 按在浮层、它的锚点和它里面的浮层以外。 */

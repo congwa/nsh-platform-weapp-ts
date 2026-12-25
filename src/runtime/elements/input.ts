@@ -2,17 +2,17 @@
 
 import { batch } from '../core/reactive.ts'
 import { chainOf, defineCommands, defineElement, emit, listens, type Node } from '../core/node.ts'
-import { env, setStates, touch, warnOnce, whenPainted } from '../core/tree.ts'
+import { env, reapplied, setStates, touch, warnOnce, whenPainted } from '../core/tree.ts'
 import { isLive, paint, toCss, type Sheet } from '../style/css.ts'
 import { config } from '../services/config.ts'
 import { STATE } from '../style/tailwind.ts'
-import { common } from './view.ts'
+import { common, labelOf } from './view.ts'
 
 const KEYBOARDS: Record<string, string> = { 'number-pad': 'number', numeric: 'digit', 'decimal-pad': 'digit', 'phone-pad': 'number' }
 const RETURN_KEYS: Record<string, string> = { done: 'done', go: 'go', next: 'next', search: 'search', send: 'send' }
 const FONT = ['color', 'fontSize', 'fontWeight', 'fontFamily', 'fontStyle', 'lineHeight', 'letterSpacing', 'textAlign', 'textTransform', 'fontFeatureSettings', 'fontVariant', 'direction']
 
-interface Field { typed: string; shown: string; focus: boolean; selection: [number, number] | null; caret: [number, number] | null }
+interface Field { typed: string; shown: string; focus: boolean; selection: [number, number] | null; caret: [number, number] | null; turning?: boolean }
 const valueOf = (node: Node) => (node.props.value === undefined ? undefined : String(node.props.value))
 const paintOf = (v: any) => paint(isLive(v) ? v.live() : v, env)
 
@@ -35,6 +35,7 @@ function fieldData(node: Node, sheet: Sheet): any {
     y: KEYBOARDS[p.keyboardType] || 'text',
     pw: !!p.masked,
     ph: p.placeholder || '',
+    al: labelOf(node) || p.placeholder || '',
     pc: sheet.placeholderColor ? `color:${paintOf(sheet.placeholderColor)}` : 'color:#8e8e93',
     mx: p.maxLength ?? -1,
     ro: !!p.readonly || !!p.disabled,
@@ -64,6 +65,9 @@ defineElement('input', {
     node.own ||= create(node)
     common(node, out)
     out.f = fieldData(node, sheet)
+    // 别的内容变了，`value` 会跟着重新设一遍：带上现在的字，不把正在输入的盖掉。
+    const old: any = (node.data as any)?.f
+    if (old && lags(node) && Object.keys(out.f).some((key) => key !== 'v' && out.f[key] !== old[key])) out.f.v = catchUp(node)
     if (listens(node, 'onCaretMove', 'onPaste', 'onCompositionChange')) warnOnce('inputEvents', '小程序的输入框不提供光标位置、粘贴和输入法组字事件：onCaretMove、onPaste、onCompositionChange 不会触发')
   },
   prop(node, name) {
@@ -80,6 +84,26 @@ defineElement('input', {
   },
 })
 
+/** 编辑时不回写输入的字，记在数据里的还是旧的。 */
+const lags = ({ own }: Node) => !!own && own.shown !== own.typed && !own.turning
+/** 发出去的字赶不上手速时，画完以后再补一次。 */
+function catchUp(node: Node): string {
+  whenPainted(() => {
+    if (!node.mounted || !lags(node)) return
+    catchUp(node)
+    touch(node)
+  })
+  return (node.own.shown = node.own.typed)
+}
+/** 最近输入过的输入框。 */
+let edited: Node | null = null
+reapplied.push((parents) => {
+  const node = edited
+  if (!node?.mounted || !lags(node) || !chainOf(node).some((n) => parents.has(n))) return []
+  catchUp(node)
+  return [node]
+})
+
 /** 让输入框显示 `text`。发过同一个值时 `setData` 不起作用，先发一次现在的内容。 */
 function show(node: Node, text: string) {
   const s: Field = node.own
@@ -88,8 +112,10 @@ function show(node: Node, text: string) {
   s.typed = text
   if (s.shown === text) {
     s.shown = typed
+    s.turning = true
     touch(node)
     whenPainted(() => {
+      s.turning = false
       s.shown = s.typed
       if (node.mounted) touch(node)
     })
@@ -125,6 +151,7 @@ export const fields = {
       }
       if (value === s.typed) return
       s.typed = value
+      edited = node
       emit(node, 'onChange', { value })
       if (typeof cursor === 'number') select(node, cursor, cursor)
     })

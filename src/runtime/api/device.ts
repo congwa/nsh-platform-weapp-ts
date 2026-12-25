@@ -2,9 +2,19 @@
 
 import { computed, context, signal } from '../core/reactive.ts'
 import * as environment from '../core/env.ts'
+import { env } from '../core/tree.ts'
+import { type } from '../services/check.ts'
 import { config } from '../services/config.ts'
+import { hexColor, parseColor } from '../style/color.ts'
 
-export { colorScheme, fontScale, keyboardFrame, lifecycle, locale, localeSettings, network, pixelRatio, reduceMotion, safeArea, setTheme, token, wakeCount, windowSize } from '../core/env.ts'
+export { colorScheme, fontScale, keyboardFrame, lifecycle, locale, localeSettings, network, pixelRatio, reduceMotion, safeArea, setTheme, wakeCount, windowSize } from '../core/env.ts'
+
+/** 主题令牌的值。颜色总是写成 `#rrggbbaa`。 */
+export function token(name: string) {
+  const value = environment.token(name)
+  const color = typeof value === 'string' ? parseColor(value) : null
+  return color ? hexColor(color) : value
+}
 
 export function setColorScheme(scheme: any) {
   if (!['light', 'dark', 'system'].includes(scheme)) throw new TypeError('setColorScheme: 要给 "light"、"dark" 或 "system"')
@@ -32,7 +42,10 @@ export const screenReaderEnabled = constant(false)
 export const shadersAvailable = constant(false)
 export const setFpsEnabled = (_on: boolean) => {}
 export const setFpsMode = (_mode: string) => {}
-export const setSnapToWindowMargin = (_points: number) => {}
+export function setSnapToWindowMargin(points: number) {
+  if (!(typeof points === 'number' && points >= 0 && points < Infinity)) throw type('setSnapToWindowMargin：要给不小于 0 的数')
+  env.snapMargin = points
+}
 
 export const platform = {
   /** 界面由微信的 WebView 画，所以 `os` 是 `web`；认小程序用 `name`。 */

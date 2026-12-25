@@ -1,51 +1,48 @@
-// `nsh/desktop`：小程序只有一个窗口。`isAvailable` 是 false；`<Window>` 直接显示里面的内容。
+// `nsh/desktop`：小程序没有窗口，和官方的手机平台一样：`isAvailable` 是 false，`<Window>` 打开时显示里面的内容。
 
-import { signal } from '../core/reactive.ts'
-import { insert, element, component } from '../core/rt.ts'
-import { windowSize } from '../core/env.ts'
+import { cleanup, renderEffect, signal, untracked } from '../core/reactive.ts'
+import { component } from '../core/rt.ts'
 import { unavailable } from '../services/config.ts'
 import { allows, refused } from '../services/access.ts'
 import { setTitle } from '../services/host.ts'
 import { showDialog } from '../services/dialogs.ts'
-import { renderEffect } from '../core/reactive.ts'
 
 export const isAvailable = false
 const never = () => () => {}
-const bounds = () => ({ origin: { x: 0, y: 0 }, size: windowSize() })
-const state = () => ({ mode: 'normal', minimized: false, visible: true, focused: true, bounds: bounds(), contentBounds: bounds(), placement: { mode: 'normal', bounds: bounds() }, display: null as any, scaleFactor: 1 })
 const nothing = () => {}
 const main = {
-  id: 'main', main: true, parent: null as any, state, titleBar: () => titleBar(),
+  id: 'main', main: true, parent: null as any, state: () => null as any, titleBar: () => titleBar(),
   set: (attributes: any) => void (attributes?.title !== undefined && setTitle(attributes.title)),
   show: nothing, hide: nothing, focus: nothing, close: nothing, minimize: nothing, restore: nothing, setMode: nothing, setBounds: nothing, setPlacement: nothing, center: nothing, requestAttention: nothing, on: never,
 }
-const opened = signal(false)
+/** 管标题的那个窗口：`main`，没有时是第一个。 */
+const titled = signal<any>(null)
+const isOpen = (props: any) => (props.open === undefined || props.open === null ? props.defaultOpen !== false : !!props.open)
 
 export const Window = Object.assign(
   (props: any) => {
-    if (props.id !== undefined && props.id !== 'main' && opened()) return null
-    opened.set(true)
+    const me = {}
+    untracked(() => (props.id === 'main' || !titled()) && titled.set(me))
+    cleanup(() => untracked(titled) === me && titled.set(null))
     if (typeof props.ref === 'function') props.ref(main)
-    if ('title' in props) renderEffect(() => void (props.title != null && setTitle(String(props.title))))
-    const box = element('view')
-    Object.assign(box.props, { style: { flex: 1 } })
-    insert(box, () => {
+    renderEffect(() => void (titled() === me && isOpen(props) && props.title != null && setTitle(String(props.title))))
+    return () => {
+      if (!isOpen(props)) return null
       const { children } = props
       return typeof children === 'function' ? component(children, {}) : children
-    })
-    return box
+    }
   },
   {
     open: () => {
       throw unavailable('打开窗口')
     },
-    get: (id: string) => (id === 'main' ? main : null),
+    get: (_id: string) => null as any,
   },
 )
 export const currentWindow = () => main
 export const windows = () => [main]
-export const focusedWindow = () => main
-export const windowState = state
+export const focusedWindow = () => null as any
+export const windowState = () => null as any
 export const titleBar = () => ({ height: 0, left: 0, right: 0 })
 export const displays = () => [] as any[]
 
