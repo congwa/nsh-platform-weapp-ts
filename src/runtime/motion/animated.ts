@@ -3,7 +3,7 @@
 // 绑定的样式随值线性变化）发一次 `setData`，由视图层自己播放。
 
 import { formatColor, parseColor, type Rgba } from '../style/color.ts'
-import { cssEasing, ease, reversed, type EasingValue } from './easing.ts'
+import { bezierCss, cssEasing, ease, reversed, type EasingValue } from './easing.ts'
 import { motions } from './presets.ts'
 import { isLive, type Live } from '../style/css.ts'
 import { pending, setEntering, setOnUse, touchMoved, transitions, users, whenPainted, afterCommit, live as liveNodes } from '../core/tree.ts'
@@ -935,7 +935,7 @@ export const LayoutAnimation = {
     const phase = config?.create
     const duration = phase?.duration ?? config?.duration ?? 300
     if (phase && !untracked(reduceMotion)) {
-      const curve = phase.bezier ? `cubic-bezier(${phase.bezier})` : LAYOUT_CSS[phase.type] || 'ease-in-out'
+      const curve = phase.bezier ? bezierCss(phase.bezier) : LAYOUT_CSS[phase.type] || 'ease-in-out'
       setEntering(`;animation:${phase.property === 'scaleXY' || phase.property === 'scale' ? 'nsh-grow' : 'nsh-appear'} ${duration}ms ${curve} ${phase.delay || 0}ms backwards`)
       const clear = () => {
         setEntering('')

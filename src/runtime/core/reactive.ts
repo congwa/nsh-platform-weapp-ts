@@ -38,6 +38,8 @@ interface Computation extends Source, Owner {
   kind: 0 | 1 | 2
   running: boolean
   ran: boolean
+  /** 上一次计算抛出的错误（只有 computed 记着）：读它的地方得到同一个错误。 */
+  failed: { error: unknown } | null
 }
 
 let owner: Owner | null = null
@@ -48,6 +50,8 @@ let renders: Computation[] = []
 let effects: Computation[] = []
 /** 每批结束时调用：把界面的变化发出去。 */
 let settled: (() => void) | null = null
+/** 清理函数抛出、又没有错误边界接住的错误：这一批结束时抛出。 */
+let loose: { error: unknown } | null = null
 
 export const onSettled = (fn: (() => void) | null) => void (settled = fn)
 export const signals = new WeakSet<Function>()
@@ -94,7 +98,16 @@ function release(node: Owner) {
   if (node.cleanups) {
     const list = node.cleanups
     node.cleanups = null
-    for (let i = list.length - 1; i >= 0; i--) run(null, null, list[i])
+    for (let i = list.length - 1; i >= 0; i--) {
+      try {
+        run(null, null, list[i])
+      } catch (error) {
+        // 其余的照常清理。
+        const boundary = lookup(BOUNDARY, node) as Signal<any>
+        if (!boundary) loose ||= { error }
+        else if (!caught.has(boundary)) caught.set(boundary, error)
+      }
+    }
   }
   const own = node as Computation
   if (own.sources) {
@@ -127,6 +140,7 @@ function recompute(node: Computation) {
   release(node)
   node.context = null
   node.state = CLEAN
+  node.failed = null
   node.running = true
   try {
     const next = run(node, node, () => node.fn(node.value))
@@ -134,11 +148,23 @@ function recompute(node: Computation) {
     if (node.kind || !node.ran || !same(node, next)) {
       node.ran = true
       node.value = next
-      if (node.observers) for (const o of node.observers) if (o.state === CHECK) o.state = DIRTY
+      changed(node)
     }
+  } catch (error) {
+    if (node.kind) throw error
+    // 失败的一次里建的东西不留；读它的地方要重算，才会看到错误。
+    const kids = node.children
+    node.children = null
+    if (kids) for (const child of [...kids].reverse()) dispose(child)
+    node.failed = { error }
+    changed(node)
   } finally {
     node.running = false
   }
+}
+
+function changed(node: Computation) {
+  if (node.observers) for (const o of node.observers) if (o.state === CHECK) o.state = DIRTY
 }
 
 /** 让它是最新的：来源真的变了才重算。 */
@@ -166,6 +192,7 @@ function flush() {
   try {
     while (renders.length || effects.length || caught.size) {
       if (++rounds > 1000) {
+        for (const node of [...renders, ...effects]) node.state = CLEAN
         renders = []
         effects = []
         throw new Error('效果互相触发，没有停下')
@@ -192,6 +219,8 @@ function flush() {
     depth--
     flushing = false
   }
+  failed ||= loose
+  loose = null
   settled?.()
   if (failed) throw failed.error
 }
@@ -216,19 +245,32 @@ export function signal<T>(value?: T, options?: SignalOptions): Signal<T> {
 }
 
 function computation(fn: (previous: any) => any, kind: 0 | 1 | 2, equals?: Equals): Computation {
-  const made = Object.assign(makeOwner(owner), { fn, kind, value: undefined, equals: equals ?? Object.is, observers: null, state: DIRTY, sources: null, running: false, ran: false }) as Computation
+  const made = Object.assign(makeOwner(owner), { fn, kind, value: undefined, equals: equals ?? Object.is, observers: null, state: DIRTY, sources: null, running: false, ran: false, failed: null }) as Computation
   return made
 }
 
 export function computed<T>(fn: (previous?: T) => T, options?: SignalOptions): Accessor<T> {
   const node = computation(guard(fn), 0, options?.equals)
   const read = () => {
+    const before = node.failed
     refresh(node)
+    // 失败了也要订阅，来源变了才会再来读。
     track(node)
+    if (before && node.failed === before && !listener) retry(node)
+    if (node.failed) throw node.failed.error
     return node.value as T
   }
   memos.add(read)
   return read
+}
+
+/** 在效果之外读一个失败的 computed：再算一次，成功了就通知读过它的地方。 */
+function retry(node: Computation) {
+  if (node.running || node.disposed) return
+  recompute(node)
+  if (node.failed || !node.observers) return
+  for (const o of [...node.observers]) mark(o, DIRTY)
+  if (!depth) flush()
 }
 
 export function renderEffect<T>(fn: (previous?: T) => T, initial?: T) {
@@ -277,7 +319,12 @@ export function cleanup(fn: () => void) {
 export function root<T>(fn: (dispose: () => void) => T): T {
   const made = makeOwner(null)
   made.parent = owner
-  return run(made, null, () => fn(() => dispose(made)))
+  return run(made, null, () =>
+    fn(() => {
+      dispose(made)
+      if (!depth && (loose || caught.size)) flush()
+    }),
+  )
 }
 
 // 上下文和错误边界 ----------------------------------------------------------
@@ -343,7 +390,11 @@ export function ErrorBoundary(props: { fallback: any; children?: any }) {
   const failed = signal<[unknown] | undefined>(undefined)
   return computed(() => {
     const state = failed()
-    if (state) return untracked(() => (typeof props.fallback === 'function' ? props.fallback(state[0], () => failed.set(undefined)) : props.fallback))
+    if (state) return untracked(() => {
+        // 只读一次：每读一次 JSX 属性就新建一份元素。
+        const fallback = props.fallback
+        return typeof fallback === 'function' ? fallback(state[0], () => failed.set(undefined)) : fallback
+      })
     return computed(() => {
       provide(BOUNDARY, failed)
       return untracked(() => memoize(props.children))
@@ -385,7 +436,8 @@ export function Loading(props: { fallback?: any; children?: any }) {
         return untracked(() => {
           if (!made) {
             made = true
-            fallback = typeof props.fallback === 'function' ? props.fallback() : props.fallback
+            const given = props.fallback
+            fallback = typeof given === 'function' ? given() : given
           }
           return fallback
         })
@@ -430,18 +482,20 @@ type Info = { signal: any; refetching: boolean }
 function load(sourced: boolean, source: any, fetcher: any, options: any, tracked: boolean) {
   if (typeof fetcher !== 'function') throw new TypeError('resource: the fetcher is not a function')
   const initial = options != null && 'initialValue' in Object(options)
-  const value = signal(initial ? options.initialValue : undefined, { equals: false })
+  const value = signal(initial ? options.initialValue : undefined)
   const error = signal<unknown>(undefined)
   const state = signal(initial ? 'ready' : 'unresolved')
   const trigger = signal(0)
   let loaded = initial
   let current = 0
+  let running = false
   let refetching = false
   let controller: any
   let letGo = initial ? undefined : holdLoading()
   if (letGo) cleanup(letGo)
   const settle = (id: number, ok: boolean, result: any) => {
     if (id !== current) return
+    running = false
     controller = undefined
     if (ok) loaded = true
     batch(() => {
@@ -459,14 +513,13 @@ function load(sourced: boolean, source: any, fetcher: any, options: any, tracked
       refetching = true
       trigger.update((n) => n + 1)
     },
+    /** 正在进行的加载不停，结束时换掉这个值。 */
     mutate(next: any) {
-      current++
       loaded = true
-      controller?.abort()
       batch(() => {
         value.set(next)
         error.set(undefined)
-        state.set('ready')
+        state.set(running ? 'refreshing' : 'ready')
       })
       letGo?.()
       return next
@@ -478,6 +531,7 @@ function load(sourced: boolean, source: any, fetcher: any, options: any, tracked
     const from: any = sourced ? (typeof key === 'function' ? key() : key) : undefined
     cleanup(() => {
       current++
+      running = false
       controller?.abort()
     })
     const again = refetching
@@ -488,6 +542,7 @@ function load(sourced: boolean, source: any, fetcher: any, options: any, tracked
       return
     }
     const id = ++current
+    running = true
     controller = new AbortController()
     const info: Info = { signal: controller.signal, refetching: again }
     untracked(() => state.set(loaded ? 'refreshing' : 'pending'))

@@ -220,22 +220,25 @@ export function each(source: () => any, render: (item: any, index: any) => any, 
     return untracked(() =>
       batch(() => {
         const next = new Map<any, Row[]>()
-        const outputs = items.map((value, i) => {
-          const k = key ? key(value, i) : value
-          const reused = rows.get(k)?.shift()
-          const row = reused || make(value, i)
-          if (reused) {
-            if (key && !Object.is(untracked(row.item), value)) row.item.set(value)
-            row.index.set(i)
-          }
-          if (!next.has(k)) next.set(k, [])
-          next.get(k).push(row)
-          return row.output
-        })
-        const old = rows
-        rows = next
-        for (const list of old.values()) for (const row of list) row.dispose()
-        return outputs
+        try {
+          return items.map((value, i) => {
+            const k = key ? key(value, i) : value
+            const reused = rows.get(k)?.shift()
+            const row = reused || make(value, i)
+            if (reused) {
+              if (key && !Object.is(untracked(row.item), value)) row.item.set(value)
+              row.index.set(i)
+            }
+            if (!next.has(k)) next.set(k, [])
+            next.get(k).push(row)
+            return row.output
+          })
+        } finally {
+          // 有一行抛错时也要做：已经排好的留下，其余的释放。
+          const old = rows
+          rows = next
+          for (const list of old.values()) for (const row of list) row.dispose()
+        }
       }),
     )
   }, { equals: false })

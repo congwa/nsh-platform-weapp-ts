@@ -7,7 +7,14 @@ export type EasingValue = string | number[] | { curve: Curve; param?: number; mo
 const NAMED: Record<string, number[]> = { ease: [0.25, 0.1, 0.25, 1], easeIn: [0.42, 0, 1, 1], easeOut: [0, 0, 0.58, 1], easeInOut: [0.42, 0, 0.58, 1] }
 const DEFAULTS: Record<string, number> = { poly: 2, elastic: 1, back: 1.70158 }
 
+const unit = (n: number) => Math.min(1, Math.max(0, n))
+
+/** 控制点的 x 限制在 0..1；超出时 CSS 会丢掉整条声明。 */
+export const bezierCss = ([x1, y1, x2, y2]: number[]) => `cubic-bezier(${[unit(x1), y1, unit(x2), y2].map((n) => +n.toFixed(4)).join(',')})`
+
 export function bezier(x1: number, y1: number, x2: number, y2: number, x: number): number {
+  x1 = unit(x1)
+  x2 = unit(x2)
   if (x <= 0) return 0
   if (x >= 1) return 1
   const at = (a: number, b: number, t: number) => ((1 - 3 * b + 3 * a) * t + (3 * b - 6 * a)) * t * t + 3 * a * t
@@ -90,7 +97,7 @@ export function reversed(easing: EasingValue): EasingValue {
 export function cssEasing(easing: EasingValue | undefined): string | null {
   if (easing === undefined || easing === 'linear') return 'linear'
   const points = typeof easing === 'string' ? NAMED[easing] : Array.isArray(easing) ? easing : null
-  return points ? `cubic-bezier(${points.map((n) => +n.toFixed(4)).join(',')})` : null
+  return points ? bezierCss(points) : null
 }
 
 const mode = (e: any, next: Mode): any => {
