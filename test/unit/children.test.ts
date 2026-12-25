@@ -1,0 +1,135 @@
+// 子节点的增删和挪动：只发变了的部分，视图层照着数据画出来的和节点树一致。
+import assert from 'node:assert/strict'
+import { beforeEach, test } from 'node:test'
+import './setup.ts'
+import { part } from '../../src/runtime/base/parts.ts'
+import { Node } from '../../src/runtime/core/node.ts'
+import { root as ownerRoot, signal, untracked, type Signal } from '../../src/runtime/core/reactive.ts'
+import { each, insert } from '../../src/runtime/core/rt.ts'
+import { adopt, commit, islands, LEVELS, mount, onWake, resetTree, setRoot, type Host } from '../../src/runtime/core/tree.ts'
+import '../../src/runtime/elements/view.ts'
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+let sent = 0
+/**
+ * 组件实例：收下数据；子节点到了第 `LEVELS` 层就交给下一个实例。
+ * 传给下一个实例的内容经过的路径（含每一层的先后）有变化时，把手上的内容再传一遍。
+ */
+class Instance implements Host {
+  data: any = {}
+  inner = new Map<number, Instance>()
+  setData(patch: Record<string, any>, done?: () => void) {
+    const text = JSON.stringify(patch)
+    sent += text.length
+    for (const [path, value] of Object.entries(JSON.parse(text))) {
+      const keys = path.replace(/\[(\d+)\]/g, '.$1').split('.')
+      const last = keys.pop()!
+      keys.reduce((at, key) => at[key], this.data)[last] = value
+    }
+    this.render(Object.keys(patch))
+    done?.()
+  }
+  render(changed: string[]) {
+    const next = new Map<number, Instance>()
+    const touches = (path: string) => changed.some((p) => p === path || p.startsWith(`${path}.`) || p.startsWith(`${path}[`) || path.startsWith(`${p}.`))
+    const visit = (n: any, level: number, path: string, again: boolean) => {
+      again ||= touches(`${path}.o`)
+      for (const key of n.o || []) {
+        const child = n.c[key]
+        assert.ok(child, `先后里有 ${key}，内容里没有`)
+        if (level < LEVELS) visit(child, level + 1, `${path}.c.${key}`, again)
+        else {
+          const old = this.inner.get(child.i)
+          const own = old || new Instance()
+          next.set(child.i, own)
+          if (old && !again && !touches(`${path}.c.${key}`)) continue
+          own.data.n = structuredClone(child)
+          own.render(['n'])
+          if (islands.get(child.i) !== own) queueMicrotask(() => adopt(child.i, own))
+        }
+      }
+    }
+    if (this.data.n) visit(this.data.n, 1, 'n', false)
+    this.inner = next
+  }
+  /** 画出来的样子。 */
+  shape(n = this.data.n, level = 1): any {
+    return [n.i, n.s, (n.o || []).map((key: string) => (level < LEVELS ? this.shape(n.c[key], level + 1) : this.inner.get(n.c[key].i)!.shape()))]
+  }
+}
+const expected = (node: Node): any => [node.id, node.data!.s, node.children.filter((c) => c.tag !== 'raw').map(expected)]
+
+let page: Node
+let screen: Instance
+onWake(() => queueMicrotask(commit))
+beforeEach(async () => {
+  await settle()
+  resetTree()
+  page = new Node('view')
+  setRoot(page)
+  screen = new Instance()
+  screen.data.n = JSON.parse(JSON.stringify(mount(page)))
+  islands.set(page.id, screen)
+})
+const check = () => assert.deepEqual(screen.shape(), expected(page))
+
+type Row = { id: number; width: Signal<number> }
+const row = (id: number): Row => ({ id, width: signal(id + 1) })
+/** 列表外面套 `depth` 层，每行里面还有两层。 */
+function list(rows: Signal<Row[]>, depth: number) {
+  let node: any = part({}, each(rows, (item: () => any) => part({ __live: () => ({ width: untracked<Row>(item).width() }) }, part({}, part({ __live: () => ({ height: untracked<Row>(item).width() }) }), () => (untracked<Row>(item).width() % 2 ? untracked(() => part({}, part({}))) : null))), (item: Row) => item.id))
+  for (let i = 0; i < depth; i++) node = part({}, node)
+  ownerRoot(() => insert(page, node))
+}
+
+test('子节点：前面加一行、删一行、倒过来，不重发其余的行', async () => {
+  const rows = signal(Array.from({ length: 500 }, (_, i) => row(i)))
+  ownerRoot(() => untracked(() => list(rows, 0)))
+  await settle()
+  check()
+  const all = JSON.stringify(screen.data).length
+  const cost = async (change: (list: Row[]) => Row[]) => {
+    sent = 0
+    rows.set(change(untracked(rows)))
+    await settle()
+    check()
+    return sent / all
+  }
+  assert.ok((await cost((l) => [row(1000), ...l])) < 0.08)
+  assert.ok((await cost((l) => l.filter((_, i) => i !== 250))) < 0.08)
+  assert.ok((await cost((l) => [...l].reverse())) < 0.08)
+  assert.ok((await cost((l) => [...l, row(1001)])) < 0.01)
+  // 去掉的不会一直占着。
+  await cost((l) => l.slice(0, 20))
+  const kept = screen.data.n.c[screen.data.n.o[0]].c
+  assert.equal(Object.keys(kept).length, 20)
+  await cost(() => [])
+  await cost(() => [row(1), row(2)])
+})
+
+for (const depth of [0, 5, 6, 7, 8, 9, 10, 17, 18, 19]) {
+  test(`子节点：套 ${depth} 层时随意改动，画出来的都对`, async () => {
+    let seed = 7 + depth
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    let id = 100
+    const rows = signal(Array.from({ length: 12 }, (_, i) => row(i)))
+    untracked(() => list(rows, depth))
+    await settle()
+    await settle()
+    check()
+    for (let i = 0; i < 40; i++) {
+      for (let k = random(3); k >= 0; k--) {
+        const now = untracked(rows)
+        const at = random(now.length + 1)
+        const kind = random(5)
+        // 只改内容的，改动只发给画着它的实例。
+        if (kind < 2 && now[at]) now[at].width.set(random(1000))
+        else if (kind === 2) rows.set([...now.slice(0, at), row(id++), ...now.slice(at)])
+        else if (kind === 3) rows.set(now.filter((_, j) => j !== at))
+        else rows.set([...now.slice(at), ...now.slice(0, at)])
+      }
+      await settle()
+      check()
+    }
+  })
+}

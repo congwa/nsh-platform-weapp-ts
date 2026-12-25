@@ -187,7 +187,7 @@ const own = (use: (node: Node, detail: any, e: any) => void) => (e: any) => {
 
 export const node = {
   options: { virtualHost: true, addGlobalClass: true, pureDataPattern: /^_/ },
-  properties: { n: { type: Object, value: { i: 0, k: '', s: '', c: [] as any[] } } },
+  properties: { n: { type: Object, value: { i: 0, k: '', s: '', c: {} as Record<string, any>, o: [] as string[] } } },
   observers: {
     'n.i'(this: any, id: number) {
       this.adopt(id)

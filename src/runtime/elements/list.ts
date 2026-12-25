@@ -1,7 +1,7 @@
 // `List`：只创建屏幕附近的行。
 //
 // 行放在普通的文档流里：没有创建的行由上下留白和间距补上，量到的高度比估计的准时改留白。
-// 离开屏幕的行先清空内容、留着高度，攒多了再一起去掉——去掉行要重发整个子节点数组。
+// 离开屏幕的行先清空内容、留着高度，攒多了再一起去掉——每次去掉都要重发一遍先后。
 
 import { batch, cleanup, computed, getOwner, renderEffect, root as rootOwner, runWithOwner, signal, untracked, type Owner, type Signal } from '../core/reactive.ts'
 import { chainOf, defineCommands, defineElement, isNode, Node } from '../core/node.ts'

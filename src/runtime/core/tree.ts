@@ -373,24 +373,35 @@ function plainText(node: Node): string | null {
 let onAway: (node: Node) => void = () => {}
 export const setOnAway = (fn: typeof onAway) => void (onAway = fn)
 
-function childData(node: Node): Data[] {
-  const out: Data[] = []
+/** 子节点的编号。 */
+const keyOf = (node: Node) => `n${node.id.toString(36)}`
+
+/** 要画的子节点，都已经有数据。 */
+function childNodes(node: Node): Node[] {
+  const out: Node[] = []
   for (const child of node.children) if (child.away && !child.mounted) onAway(child)
   const text = isText(node)
   for (const child of shown(node)) {
     if (child.tag === 'raw') {
       if (!text) continue
+      const x = wordsOf(child)
+      if (!child.mounted || child.data.x !== x) child.data = { i: child.id, k: 'x', x }
       child.mounted = true
       live.set(child.id, child)
-      out.push((child.data = { i: child.id, k: 'x', x: wordsOf(child) }))
-    } else if (child.mounted) out.push(child.data)
-    else {
+    } else if (!child.mounted) {
       const data = mount(child)
-      if (entering && node.data?.c.length) data.s += entering
-      out.push(data)
+      if (entering && node.data?.o?.length) data.s += entering
     }
+    out.push(child)
   }
   return out
+}
+
+/** 子节点分成两份：`c` 是编号 → 内容，`o` 是先后。增删、挪动时其余的不用重发。从来没有过子节点的两个都不带。 */
+function fill(data: Data, list: Node[]) {
+  data.c = {}
+  for (const child of list) data.c[keyOf(child)] = child.data
+  data.o = list.map(keyOf)
 }
 
 /** 第一次出现：算出整棵子树的数据。 */
@@ -401,10 +412,12 @@ export function mount(node: Node): Data {
   kids.delete(node)
   const data = (node.data = describe(node))
   const x = plainText(node)
-  data.x = x ?? ''
-  data.c = []
+  if (x !== null) data.x = x
   elementOf(node).attach?.(node)
-  if (x === null || !node.children.length) data.c = childData(node)
+  if (x === null || !node.children.length) {
+    const list = childNodes(node)
+    if (list.length) fill(data, list)
+  }
   else for (const child of node.children) child.mounted = false
   return data
 }
@@ -429,6 +442,8 @@ const stale = new Set<number>()
 
 /** 一个组件实例画这么多层，和 `src/cli/wxml.ts` 一致。 */
 export const LEVELS = 10
+/** 去掉的子节点留下的空位，最多比现有的多这么多。 */
+const MAX_GONE = 50
 
 interface Place { host: Host; path: string; level: number }
 function find(node: Node): Place | null {
@@ -445,8 +460,8 @@ function find(node: Node): Place | null {
     stale.add(node.id)
     return null
   }
-  const index = parent.data.c.indexOf(node.data)
-  return index < 0 ? null : { host: at.host, path: `${at.path}.c[${index}]`, level: inline ? at.level : at.level + 1 }
+  const key = keyOf(node)
+  return parent.data.c?.[key] === node.data ? { host: at.host, path: `${at.path}.c.${key}`, level: inline ? at.level : at.level + 1 } : null
 }
 const locate: Locate = find
 export const locateHost = (node: Node): Host | null => find(node)?.host || null
@@ -529,7 +544,7 @@ function update(node: Node, patches: Patch[]) {
   const next = describe(node)
   refreshed.add(node)
   for (const key of Object.keys(next)) patch(patches, node, key, next[key])
-  for (const key of Object.keys(node.data)) if (!(key in next) && key !== 'c' && key !== 'x') patch(patches, node, key, null)
+  for (const key of Object.keys(node.data)) if (!(key in next) && key !== 'c' && key !== 'o' && key !== 'x') patch(patches, node, key, null)
   const after = node.sheet
   if (before.color !== after.color) for (const child of node.children) walk(child, (n) => (n.sheet.color !== undefined ? false : void (n.own?.inherits && dirty.add(n))))
   if (before.pointerEvents !== after.pointerEvents) for (const child of node.children) walk(child, (n) => void ((n.parent === node || n.sheet?.pointerEvents || boxed(n.parent)) && dirty.add(n)))
@@ -544,28 +559,78 @@ function updateKids(node: Node, patches: Patch[]) {
   if (isText(node) || node.sheet.flexDirection === 'row') dirty.add(node)
   const x = plainText(node)
   if (x !== null && node.children.length) {
-    if (node.data.c.length) patch(patches, node, 'c', [])
+    clear(node, patches)
     patch(patches, node, 'x', x)
     return
   }
   if (node.data.x) patch(patches, node, 'x', '')
-  const old: Data[] = node.data.c
-  const next = childData(node)
+  const list = childNodes(node)
   // 子节点的先后变了，按位置定样式的要重算。
   if (node.sheet.spaceX !== undefined || node.sheet.spaceY !== undefined || node.sheet.divideX !== undefined || node.sheet.divideY !== undefined) for (const child of node.children) dirty.add(child)
   else for (const child of node.children) if (child.rules && child.rules.deps & DEPS.place) dirty.add(child)
-  if (old.length === next.length && old.every((d, i) => d === next[i])) return
-  node.data.c = next
-  if (old.length && old.length < next.length && old.every((d, i) => d === next[i])) {
-    for (let i = old.length; i < next.length; i++) patches.push({ node, key: `c[${i}]`, value: next[i] })
-  } else patches.push({ node, key: 'c', value: next })
+  if (!list.length) return clear(node, patches)
+  if (!node.data.o) return resend(node, list, patches)
+  const c: Record<string, Data | null> = node.data.c
+  const o: string[] = node.data.o
+  const next = list.map(keyOf)
+  const here = new Set(next)
+  for (const key of o) {
+    if (here.has(key)) continue
+    c[key] = null
+    patches.push({ node, key: `c.${key}`, value: null })
+  }
+  list.forEach((child, i) => {
+    if (c[next[i]] === child.data) return
+    c[next[i]] = child.data
+    patches.push({ node, key: `c.${next[i]}`, value: child.data })
+  })
+  // `setData` 不能删字段，去掉的留下 null：攒多了整个重发一次。
+  if (Object.keys(c).length > next.length * 2 + MAX_GONE) {
+    for (const key of Object.keys(c)) if (!c[key]) delete c[key]
+    patches.push({ node, key: 'c', value: c })
+  }
+  if (o.length === next.length && o.every((key, i) => key === next[i])) return
+  node.data.o = next
+  const added = next.length - o.length
+  if (added > 0 && added * 5 < next.length && o.every((key, i) => key === next[i])) for (let i = o.length; i < next.length; i++) patches.push({ node, key: `o[${i}]`, value: next[i] })
+  else patches.push({ node, key: 'o', value: next })
+}
+
+/** 子节点都没有了。 */
+function clear(node: Node, patches: Patch[]) {
+  if (node.data.o?.length) resend(node, [], patches)
+}
+function resend(node: Node, list: Node[], patches: Patch[]) {
+  fill(node.data, list)
+  patches.push({ node, key: 'c', value: node.data.c }, { node, key: 'o', value: node.data.o })
+}
+
+/**
+ * 由别的实例领走、领走后又变过的子树。改动只发给了那个实例，外面的实例里还是旧内容；
+ * 外面的先后变了时，微信可能把旧内容再传进去，所以要一起补发。
+ */
+const drifted = new Set<Node>()
+onUnmount.push((node) => void drifted.delete(node))
+function refresh(parent: Node, patches: Patch[]) {
+  for (const node of [...drifted]) {
+    if (!node.mounted || node.away || !node.parent) continue
+    // 中间隔着别的实例时，由那个实例的子树带上。
+    let n = node.parent
+    while (n !== parent && n.parent && !n.away && !islands.has(n.id)) n = n.parent
+    if (n !== parent || node.parent.data.c?.[keyOf(node)] !== node.data) continue
+    patches.push({ node: node.parent, key: `c.${keyOf(node)}`, value: node.data })
+  }
 }
 
 function send(patches: Patch[]) {
+  // 这一次要改的也算：内层先收到新内容，外层随后又会传旧的。
+  for (const { node: from } of patches) if (from.mounted) for (let n = from; n && !n.away; n = n.parent) if (n.parent && islands.has(n.id)) drifted.add(n)
+  if (drifted.size) for (const node of new Set(patches.filter((p) => p.key === 'o').map((p) => p.node))) refresh(node, patches)
   const resent = new Set<Node>()
   for (const p of patches) if (p.key === 'c') resent.add(p.node)
   const fresh = new Set<Data>()
-  for (const p of patches) if (p.key.startsWith('c[')) fresh.add(p.value)
+  for (const p of patches) if (p.key.startsWith('c.') && p.value) fresh.add(p.value)
+  if (drifted.size) for (const node of drifted) for (let n = node; n; n = n.parent) if (fresh.has(n.data) || (n !== node && resent.has(n))) { drifted.delete(node); break }
   const batches = new Map<Host, Record<string, any>>()
   const seen = new Map<Node, { host: Host; path: string } | null>()
   for (const { node, key, value } of patches) {
@@ -624,6 +689,7 @@ export function resetTree() {
   observed.clear()
   islands.clear()
   stale.clear()
+  drifted.clear()
   bound.clear()
   users.clear()
   transitions.clear()
