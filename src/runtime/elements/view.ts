@@ -87,6 +87,8 @@ defineElement('view', {
   },
 })
 
+const DOWN: Record<string, string> = { center: 'center', bottom: 'flex-end' }
+
 defineElement('text', {
   kind: 't',
   text: true,
@@ -103,10 +105,14 @@ defineElement('text', {
     }
     common(node, out)
     // 微信的 `<text>` 里只能放文字：混着别的元素时换成视图。
-    if (node.children.some((c) => c.tag !== 'raw' && !isText(c) && !c.away)) {
-      out.k = 'b'
-      if (sheet.userSelect === 'text' || node.props.selectable) out.z = true
-    } else if (sheet.userSelect === 'text' || node.props.selectable) out.k = 'T'
+    const mixed = node.children.some((c) => c.tag !== 'raw' && !isText(c) && !c.away)
+    const down = sheet.display === 'none' ? undefined : DOWN[sheet.textAlignVertical as string]
+    // 文字外面再包一层，才能在比它高的盒子里往下放。限了行数、混着别的元素时包不了，新的 WebView 用 `align-content` 也行。
+    const wrapped = down && !mixed && !sheet.numberOfLines
+    if (sheet.userSelect === 'text' || node.props.selectable) out.z = true
+    if (mixed) out.k = 'b'
+    else if (out.z || wrapped) out.k = 'T'
+    if (down) out.s += wrapped ? `display:flex;flex-direction:column;justify-content:${down};` : `align-content:${down};-webkit-box-pack:${down.replace('flex-', '')};`
     // 省略号要 `overflow: hidden`，它会让文字在矮的上级里被压扁。
     if (sheet.numberOfLines && sheet.minHeight === undefined && sheet.height === undefined) out.s += 'min-height:min-content;'
     const { fontSize } = sheet

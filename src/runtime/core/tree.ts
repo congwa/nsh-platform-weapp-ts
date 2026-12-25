@@ -319,7 +319,7 @@ function bind(node: Node, sheet: Sheet) {
 // 数据 ----------------------------------------------------------------------
 
 /** 正在用 CSS 过渡播放的动画：节点 → 属性 → `时长 曲线`。 */
-export const transitions = new Map<Node, Map<string, { css: string; run: object }>>()
+export const transitions = new Map<Node, Map<string, { css: string; pace: string; run: object }>>()
 /** 新出现的节点播放的进入动画（`LayoutAnimation`）。 */
 export let entering = ''
 export const setEntering = (css: string) => void (entering = css)

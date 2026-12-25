@@ -61,6 +61,10 @@ beforeEach(async () => {
 const painted = async () => {
   for (let i = 0; i < 4; i++) await new Promise<void>((done) => whenPainted(done))
 }
+/** 等测量、上报这一串零延时的回调跑完。按轮次算，进程停顿多久都一样。 */
+const settled = async () => {
+  for (let i = 0; i < 30; i++) await sleep()
+}
 const show = <T>(make: () => T) => ownerRoot(() => insert(page, untracked(make) as any))
 
 test('列表：只改内容不再报加载更多、预取和可见的行；换了行要再报', async () => {
@@ -80,21 +84,21 @@ test('列表：只改内容不再报加载更多、预取和可见的行；换�
     onViewableItemsChange: ({ viewableItems }: any) => void calls.seen.push(viewableItems.length),
     children: (item: any) => h('text', null, () => String(item().liked)),
   }) as Node))
-  await sleep(60)
+  await settled()
   const before = structuredClone(calls)
   assert.deepEqual([before.more, before.seen, before.ahead.length], [1, [8], 1])
   for (let i = 0; i < 3; i++) {
     items.set(items().map((item, k) => (k === i ? { ...item, liked: true } : item)))
-    await sleep(30)
+    await settled()
   }
   assert.deepEqual(calls, before)
   // 滚走之后：报备好的行后面的那几行。
   list.own.offset.y = top = 900
   list.own.list.scrolled()
-  await sleep(30)
+  await settled()
   assert.deepEqual(calls.ahead, [[21, 26], [39, 44]])
   items.set([{ id: 100, liked: false }, ...items().slice(1)])
-  await sleep(30)
+  await settled()
   assert.deepEqual([calls.more, calls.ahead.length], [2, 3])
 })
 
@@ -375,4 +379,67 @@ test('tooltip：只有 <Tooltip> 会画出来，文字和别的节点不占页�
   await sleep(5)
   assert.equal(plain.children.length, 0)
   assert.equal(tipped.children.length, 1)
+})
+
+test('textAlignVertical：文字包一层往下放；没写、藏起来的不包', async () => {
+  const make = (style: any, ...children: any[]) => h('text', { style: { height: 60, ...style } }, ...children)
+  const nodes = [make({ textAlignVertical: 'center' }, '字'), make({ textAlignVertical: 'top' }, '字'), make({ textAlignVertical: 'center', display: 'none' }, '字'), make({ textAlignVertical: 'bottom' }, '字', h('view'))]
+  show(() => nodes)
+  await sleep(5)
+  assert.deepEqual(nodes.map((n) => (n.data as any).k), ['T', 't', 't', 'b'])
+  assert.match((nodes[0].data as any).s, /display:flex;flex-direction:column;justify-content:center/)
+  assert.match((nodes[2].data as any).s, /display:none/)
+  assert.match((nodes[3].data as any).s, /align-content:flex-end/)
+})
+
+test('组合动画：每一步从上一步该结束的时刻算起，停顿、画得慢都不拖后', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  /** 时钟一次走 `ms` 毫秒：走得多就是进程停顿了这么久。 */
+  const jump = async (ms: number) => {
+    t.mock.timers.tick(ms)
+    await new Promise((done) => setImmediate(done))
+  }
+  const pass = async (ms: number) => {
+    for (let i = 0; i < ms; i++) await jump(1)
+  }
+  /** 从开始到结束用了多久。 */
+  const timed = (animation: any) => {
+    const began = Date.now()
+    const out = { took: 0, times: 0 }
+    void animation.start(() => ((out.took = Date.now() - began), out.times++))
+    return out
+  }
+  const quick = host.setData
+  try {
+    // 每次画都要 10 毫秒：第一遍等画出起点，后面每遍的过渡缩短，准时结束。
+    host.setData = (_: any, done: () => void) => void setTimeout(done, 10)
+    const [a, b] = [createAnimatedValue(0), createAnimatedValue(0)]
+    show(() => [h('view', { style: { opacity: a } }), h('view', { style: { opacity: b } })])
+    await pass(60)
+    const slow = timed(Animated.loop(Animated.timing(a, { toValue: 1, duration: 100, easing: 'linear' }), { iterations: 6 }))
+    await pass(900)
+    assert.equal(slow.times, 1)
+    assert.ok(slow.took >= 600 && slow.took <= 620, `用了 ${slow.took}`)
+
+    // 停顿 330 毫秒：100 毫秒一遍的循环整遍跳过，步子不乱。
+    const turns = timed(Animated.loop(Animated.sequence([Animated.delay(60), Animated.delay(40)]), { iterations: 5 }))
+    await pass(20)
+    await jump(330)
+    await pass(300)
+    assert.deepEqual(turns, { took: 500, times: 1 })
+
+    // 第二步带着第一步晚了的时间开始。
+    timed(Animated.sequence([Animated.delay(20), Animated.timing(b, { toValue: 1, duration: 200, easing: 'linear' })]))
+    await jump(120)
+    await pass(20)
+    assert.ok(Math.abs(b.current() - 0.6) < 0.1, `到了 ${b.current()}`)
+
+    // 不花时间的无限循环让出线程，停得下来。
+    const spin = Animated.loop(Animated.sequence([Animated.delay(0)]))
+    void spin.start()
+    await pass(40)
+    spin.stop()
+  } finally {
+    host.setData = quick
+  }
 })

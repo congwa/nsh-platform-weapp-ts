@@ -364,8 +364,13 @@ function driver(spec: Spec, from: number, velocity: number): (t: number) => Moti
   }
 }
 
-/** 停过的循环接着播时，还要跳过的毫秒。 */
-let skip = 0
+/** 组合动画的下一步该从什么时刻算起（上一步应该结束的时刻，会比现在早一点）；`null` 是从现在。只在两步交接时有值。 */
+let due: number | null = null
+function handOver(at: number, done: Finish) {
+  due = Math.min(at, now())
+  done(true)
+  due = null
+}
 const frames = new Set<Run>()
 let timer: any = null
 let lastPush = 0
@@ -424,28 +429,33 @@ class Run {
   now() {
     return this.step(now() - this.began).value
   }
-  start() {
+  /** `at` 是该开始的时刻（组合动画里上一步结束的时刻），没有就从现在算。 */
+  start(at: number | null) {
     const { duration = 300, delay = 0 } = this.spec
-    const total = (duration > 0 ? duration : 0) + (delay > 0 ? delay : 0)
-    if (this.spec.type === 'timing' && total <= skip) {
-      skip -= total
+    if (at !== null) this.began = at
+    if (this.spec.type === 'timing' && this.began + this.total() <= now()) {
       this.value.write(this.spec.to ?? this.from)
       this.end(true)
       return
     }
     const curve = this.spec.type === 'timing' && !this.spec.frameRate && duration >= 50 ? cssEasing(this.spec.easing ?? 'easeInOut') : null
-    if (!curve || delay > 0 || this.value.listeners.size || skip) {
-      this.began -= skip
-      skip = 0
+    if (!curve || delay > 0 || this.value.listeners.size) {
       this.play()
       return
     }
     // 先让视图层画出起点，过渡才有得可走。
     whenPainted(() => {
       if (this.value.run !== this || this.mode !== 'wait') return
-      this.began = now()
-      if (!this.transition(curve, duration)) this.play()
+      const t = now()
+      if (at === null) this.began = t
+      // 开始得晚了就缩短过渡，准时结束；只剩小半时逐帧播。
+      const left = this.began + duration - t
+      if (left < Math.max(50, duration / 2) || !this.transition(curve, duration, left)) this.play()
     })
+  }
+  total() {
+    const { duration = 300, delay = 0 } = this.spec
+    return (duration > 0 ? duration : 0) + (delay > 0 ? delay : 0)
   }
   /** 逐帧播放。 */
   play() {
@@ -453,7 +463,7 @@ class Run {
     frames.add(this)
     schedule()
   }
-  transition(curve: string, duration: number): boolean {
+  transition(curve: string, duration: number, left: number): boolean {
     const { value } = this
     const { to = 0 } = this.spec
     const found: [Node, string][] = []
@@ -469,10 +479,12 @@ class Run {
       }
     }
     if (!found.length || found.length > 50) return false
-    const css = `${duration}ms ${curve}`
+    const pace = `${duration} ${curve}`
+    let css = `${left}ms ${curve}`
     for (const [node, group] of found) {
       const other = transitions.get(node)?.get(group)
-      if (other && (other.css !== css || Math.abs((other.run as Run).began - this.began) > 8)) {
+      if (other && other.pace === pace && Math.abs((other.run as Run).began - this.began) <= 8) css = other.css
+      else if (other) {
         ;(other.run as Run).demote()
         return false
       }
@@ -480,7 +492,7 @@ class Run {
     }
     for (const [node, group] of found) {
       if (!transitions.has(node)) transitions.set(node, new Map())
-      transitions.get(node).set(group, { css, run: this })
+      transitions.get(node).set(group, { css, pace, run: this })
     }
     this.held = found
     this.mode = 'css'
@@ -490,7 +502,7 @@ class Run {
       this.release()
       value.write(to)
       batch(() => this.end(true))
-    }, duration)
+    }, left)
     return true
   }
   release() {
@@ -531,7 +543,8 @@ class Run {
     this.value.run = null
     frames.delete(this)
     if (finished) this.value.velocity = 0
-    this.finish(finished)
+    if (finished) handOver(this.spec.type === 'timing' ? this.began + this.total() : now(), this.finish)
+    else this.finish(false)
   }
 }
 
@@ -569,10 +582,12 @@ class Rest {
 }
 
 export function animate(value: AnimatedValue, spec: Spec, finish: Finish) {
+  const at = due
+  due = null
   value.run?.end(false)
   const run = new Run(value, spec, finish)
   value.run = run
-  run.start()
+  run.start(at)
 }
 const begin = (value: AnimatedValue, spec: Spec) => new Promise<{ finished: boolean }>((resolve) => animate(value, spec, (finished) => resolve({ finished })))
 
@@ -592,10 +607,13 @@ function composite(part: Part): Composite {
       return new Promise((resolve) => {
         running = (finished) => {
           running = null
+          due = null
           callback?.({ finished })
           resolve({ finished })
         }
+        due = null
         part.play((finished) => running?.(finished))
+        due = null
       })
     },
     stop() {
@@ -628,13 +646,12 @@ function wait(ms: number): Part {
   return {
     values: [],
     play(done) {
-      if (skip && skip >= ms) {
-        skip -= Math.max(0, ms)
-        done(true)
-        return
-      }
-      timer = setTimeout(() => batch(() => done(true)), Math.max(0, ms - skip))
-      skip = 0
+      const at = due
+      due = null
+      const end = (at ?? now()) + (ms > 0 ? ms : 0)
+      if (at !== null && end <= now()) handOver(end, done)
+      // 再长的时间 `setTimeout` 装不下，会立刻触发。
+      else if (end - now() < 2 ** 31) timer = setTimeout(() => batch(() => handOver(end, done)), end - now())
     },
     halt: () => clearTimeout(timer),
   }
@@ -679,14 +696,14 @@ function parallel(items: Part[], stopTogether: boolean): Part {
         return
       }
       const mine = (left = new Set(items))
-      const ahead = skip
-      let rest = skip
+      const at = due
+      let last = at ?? 0
       let ok = true
       for (const item of items) {
-        skip = ahead
+        due = at
         item.play((finished) => {
           if (!mine.delete(item)) return
-          rest = Math.min(rest, skip)
+          last = Math.max(last, due ?? now())
           if (!finished) {
             ok = false
             if (stopTogether) {
@@ -697,7 +714,7 @@ function parallel(items: Part[], stopTogether: boolean): Part {
           }
           if (!mine.size && left === mine) {
             left = new Set()
-            skip = rest
+            due = last
             done(ok)
           }
         })
@@ -723,24 +740,37 @@ function loop(item: Part, iterations: number, reset: boolean): Part {
           done(true)
           return
         }
+        const at = due
+        due = null
         if (reset && n) item.values.forEach((v, i) => v.set(origin[i]))
-        const began = now() - skip
+        const began = at ?? now()
+        due = at
         item.play((finished) => {
           if (on !== mine) return
-          if (!finished) done(false)
-          else if (iterations < 0 && item.values.every((v) => !v.run && !v.sinks.size && !v.listeners.size)) {
-            const [since, span] = [now(), Math.max(1, now() - began)]
+          if (!finished) {
+            done(false)
+            return
+          }
+          const end = due ?? now()
+          const span = end - began
+          if (iterations < 0 && item.values.every((v) => !v.run && !v.sinks.size && !v.listeners.size)) {
             rest = new Rest(item.values, (goOn) => {
               if (on !== mine) return
               if (!goOn) return done(false)
-              skip = (now() - since) % span
+              due = now() - ((now() - end) % Math.max(1, span))
               next(n + 1)
-              skip = 0
+              due = null
             })
+            due = null
           }
           // 不花时间的动画无限循环时，让出线程。
-          else if (now() - began < 1) setTimeout(() => on === mine && next(n + 1), 16)
-          else next(n + 1)
+          else if (span < 1) setTimeout(() => on === mine && next(n + 1), 16)
+          else {
+            // 停顿了好几遍的时间：整遍跳过，不一遍一遍补。
+            const missed = Math.min(Math.floor((now() - end) / span), iterations < 0 ? Infinity : iterations - n - 1)
+            due = end + missed * span
+            next(n + 1 + missed)
+          }
         })
       }
       next(0)

@@ -28,6 +28,14 @@ const HOME = (() => {
 const RUNTIME = path.join(HOME, 'src/runtime')
 const SHELL = path.join(HOME, 'src/shell')
 
+/** 只写了 `viewBox` 的 SVG 补上宽高：WebView 不拿它当图片的大小，会按 150×150 显示。 */
+export function sizedSvg(svg: string): string {
+  const [tag] = /<svg\b[^>]*>/i.exec(svg) || ['']
+  const [, , , width, height] = /\sviewBox\s*=\s*["']\s*(\S+?)[\s,]+(\S+?)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["']/.exec(tag) || []
+  if (!(Number(width) > 0 && Number(height) > 0) || /\s(width|height)\s*=/.test(tag)) return svg
+  return svg.replace(tag, () => tag.replace(/^<svg/i, (name) => `${name} width="${width}" height="${height}"`))
+}
+
 /** 微信上传时会打包的素材类型；其余的压成 `.br`，运行时用 `readCompressedFile` 读。 */
 const PACKED = /\.(png|jpe?g|gif|svg|json|cer|mp3|aac|m4a|mp4|wav|ogg|silk|wasm|br|cert)$/i
 
@@ -138,7 +146,8 @@ export async function writeProject(app: App, { out, appid = null, development = 
     const names = existsSync(folder) ? await walk(folder) : []
     await Promise.all(
       names.map(async (name) => {
-        const bytes = await readFile(path.join(folder, name))
+        const raw = await readFile(path.join(folder, name))
+        const bytes = /\.svg$/i.test(name) ? Buffer.from(sizedSvg(raw.toString())) : raw
         // 文件名换成内容的摘要：微信对路径里的中文和特殊字符支持不一致。
         const plain = PACKED.test(name)
         const at = `assets/${createHash('sha256').update(name).update(bytes).digest('hex').slice(0, 16)}${path.extname(name).toLowerCase()}${plain ? '' : '.br'}`

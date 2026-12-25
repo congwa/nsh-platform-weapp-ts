@@ -9,7 +9,7 @@ import { ignored, parse } from '../../src/cli/main.ts'
 import { readApp } from '../../src/cli/config.ts'
 import { openCommand } from '../../src/cli/devtools.ts'
 import { PACK_LIMIT, placeChunks } from '../../src/cli/packs.ts'
-import { commit, readRecord } from '../../src/cli/project.ts'
+import { commit, readRecord, sizedSvg } from '../../src/cli/project.ts'
 import { propertiesIn, runsOf } from '../../src/cli/unicode.ts'
 import { regexp } from '../../src/runtime/realm/regexp.ts'
 
@@ -132,4 +132,9 @@ test('正则：`\\p{…}` 不留字面量，不认识它的引擎用码位表，
   // 有 `lastIndex` 的不共用；不带 `u` 的原样交给引擎。
   assert.notEqual(new Made('\\p{L}', 'gu'), new Made('\\p{L}', 'gu'))
   assert.deepEqual([Made(/a/g).flags, new Made(/a/g, 'i').flags, new Made('a|b').source], ['g', 'i', 'a|b'])
+})
+
+test('只有 viewBox 的 SVG 补上宽高，写了宽或高的不动', () => {
+  assert.equal(sizedSvg('<?xml version="1.0"?><svg stroke-width="2" viewBox="0 0 24 16"><path/></svg>'), '<?xml version="1.0"?><svg width="24" height="16" stroke-width="2" viewBox="0 0 24 16"><path/></svg>')
+  for (const same of ['<svg height="16" viewBox="0 0 32 16"/>', '<svg/>', '<svg viewBox="0 0 0 0"/>', '']) assert.equal(sizedSvg(same), same)
 })

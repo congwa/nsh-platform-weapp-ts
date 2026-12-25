@@ -167,6 +167,7 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 | `headerStyle`、`headerClass` | 底色照用，文字只有黑、白 | `wx.setNavigationBarColor` 只收这两种文字颜色 |
 | `TabBar` 的系统图标名 | 不显示，要给 `<Icon svg={…} />` | 小程序没有系统图标 |
 | `onTextLayout`、`adjustsFontSizeToFit` | 不起作用 | 小程序量不到每一行文字 |
+| `textAlignVertical` | 纯文字都行；限一行，或文字里混着别的元素时，要 Chrome 123、iOS 17.4 以上的 WebView，低版本靠上 | 用到 `align-content` |
 | 普通文字和 `TextView` 的选中内容 | 能长按选择和复制，`selectedText()` 是空的，`onSelectionChange` 不触发 | 微信不告诉小程序选中了什么 |
 | 输入框的 `onCaretMove`、`onPaste`、`onCompositionChange` | 不触发 | 微信的输入框没有这些事件 |
 | `ShortcutInput`、`contextMenu` | 不能录快捷键；没有右键菜单 | 小程序收不到键盘按键和右键 |
