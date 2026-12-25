@@ -13,6 +13,7 @@ import { applyRules, parseClasses } from '../style/tailwind.ts'
 import { themeVersion } from '../style/theme.ts'
 import { Animated, createAnimatedValue } from '../motion/animated.ts'
 import { showTitle } from '../services/host.ts'
+import { addLayer, dropLayer } from '../services/status-bar.ts'
 
 const pages = new WeakSet<Node>()
 const popped = new WeakMap<Node, () => void>()
@@ -80,7 +81,21 @@ export function createNavStack(routes: any[]): NavState {
   ) as unknown as NavState
 }
 
-const PAGE = { header: 1, headerLeft: 1, headerRight: 1, headerTitle: 1, onDismiss: 1 }
+/** `statusBar`：在树里时叠一层，离开时拿掉。 */
+function layStatusBar(props: any) {
+  if (!('statusBar' in props)) return
+  const layer = addLayer()
+  renderEffect(() => {
+    layer.value = props.statusBar
+    untracked(showTitle)
+  })
+  cleanup(() => {
+    dropLayer(layer)
+    showTitle()
+  })
+}
+
+const PAGE = { statusBar: 1, header: 1, headerLeft: 1, headerRight: 1, headerTitle: 1, onDismiss: 1 }
 
 export function NavPage(props: any): Node {
   const node = element('screen')
@@ -103,6 +118,7 @@ export function NavPage(props: any): Node {
     node.props.barColors = look
     untracked(showTitle)
   })
+  layStatusBar(props)
   const fill = (into: Node, content: any) => insertInto(into, typeof content === 'function' && !(content instanceof Node) ? () => content() : content)
   const header = computed(() => {
     const content = props.header
@@ -201,7 +217,7 @@ export function NavStack(props: any): Node {
   return node
 }
 
-const DIALOG = { style: 1, class: 1, backdropStyle: 1, backdropClass: 1, backdropTestID: 1, open: 1, animation: 1, onOpen: 1, onClose: 1, onCancel: 1, onOpenChange: 1 }
+const DIALOG = { statusBar: 1, style: 1, class: 1, backdropStyle: 1, backdropClass: 1, backdropTestID: 1, open: 1, animation: 1, onOpen: 1, onClose: 1, onCancel: 1, onOpenChange: 1 }
 const FLAGS: Record<string, string> = { backdropPress: 'closeOnBackdropPress', swipe: 'closeOnSwipe', cancel: 'closeOnEscape' }
 
 export function Dialog(props: any) {
@@ -226,6 +242,7 @@ export function Dialog(props: any) {
     return untracked(() => {
       const node = element('modal')
       spread(node, props, DIALOG)
+      layStatusBar(props)
       bindProp(node, 'role', () => props.role ?? 'dialog')
       const hasBackdrop = () => props.backdropClass != null || props.backdropStyle != null
       const slide = hasBackdrop() && (props.animation == null || props.animation === 'slide') && props.style?.translate == null && !reduceMotion()

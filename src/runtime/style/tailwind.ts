@@ -7,7 +7,7 @@ import { PALETTE, SHADES } from './palette.ts'
 import { length, tokenText, tokenValue } from './theme.ts'
 
 /** 节点自身的状态。 */
-export const STATE = { pressed: 1, hovered: 2, focused: 4, disabled: 8, focusWithin: 16, selected: 32, checked: 64, indeterminate: 128, expanded: 256, ariaPressed: 512, busy: 1024, invalid: 2048 }
+export const STATE = { pressed: 1, hovered: 2, focused: 4, disabled: 8, focusWithin: 16, selected: 32, checked: 64, indeterminate: 128, expanded: 256, ariaPressed: 512, busy: 1024, invalid: 2048, focusVisible: 4096 }
 /** 在兄弟里的位置。 */
 export const PLACE = { first: 1, last: 2, odd: 4, even: 8, only: 16 }
 /** 规则依赖什么：变了才重新算。 */
@@ -506,11 +506,11 @@ function prefixed(prefix: string, rest: string, sign: number): Apply | null {
 
 const STATES: Record<string, [number, number]> = {
   // [次序, 状态]
-  hover: [20, STATE.hovered], 'focus-within': [19, STATE.focusWithin], focus: [21, STATE.focused], 'focus-visible': [22, 0], active: [23, STATE.pressed], disabled: [25, STATE.disabled],
+  hover: [20, STATE.hovered], 'focus-within': [19, STATE.focusWithin], focus: [21, STATE.focused], 'focus-visible': [22, STATE.focusVisible], active: [23, STATE.pressed], disabled: [25, STATE.disabled],
   checked: [14, STATE.checked], indeterminate: [15, STATE.indeterminate], selected: [16, STATE.selected],
   'aria-busy': [30, STATE.busy], 'aria-checked': [31, STATE.checked], 'aria-expanded': [32, STATE.expanded], 'aria-invalid': [33, STATE.invalid], 'aria-pressed': [34, STATE.ariaPressed], 'aria-selected': [35, STATE.selected],
 }
-const INTERACTIVE = STATE.pressed | STATE.hovered | STATE.focused | STATE.focusWithin
+const INTERACTIVE = STATE.pressed | STATE.hovered | STATE.focused | STATE.focusWithin | STATE.focusVisible
 const PLACES: Record<string, [number, number]> = { first: [10, PLACE.first], last: [11, PLACE.last], only: [12, PLACE.only], odd: [13, PLACE.odd], even: [13.5, PLACE.even] }
 
 type Variant = { order: number; deps: number; when: (s: Scope) => boolean }

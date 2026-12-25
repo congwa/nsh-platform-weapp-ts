@@ -1,10 +1,11 @@
 // 打包工具：命令行、配置、按组件拆导入、分包、写出工程。
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { splitImports, toCommonJs, type Chunk } from '../../src/cli/bundle.ts'
+import { MODULES, splitImports, toCommonJs, type Chunk } from '../../src/cli/bundle.ts'
 import { ignored, parse } from '../../src/cli/main.ts'
 import { readApp } from '../../src/cli/config.ts'
 import { openCommand } from '../../src/cli/devtools.ts'
@@ -137,4 +138,10 @@ test('正则：`\\p{…}` 不留字面量，不认识它的引擎用码位表，
 test('只有 viewBox 的 SVG 补上宽高，写了宽或高的不动', () => {
   assert.equal(sizedSvg('<?xml version="1.0"?><svg stroke-width="2" viewBox="0 0 24 16"><path/></svg>'), '<?xml version="1.0"?><svg width="24" height="16" stroke-width="2" viewBox="0 0 24 16"><path/></svg>')
   for (const same of ['<svg height="16" viewBox="0 0 32 16"/>', '<svg/>', '<svg viewBox="0 0 0 0"/>', '']) assert.equal(sizedSvg(same), same)
+})
+
+test('官方的每个模块都能导入', () => {
+  const official = ['nsh', 'nsh/base', 'nsh/base/plot', 'nsh/desktop', 'nsh/extensions', 'nsh/i18n', 'nsh/mobile', 'nsh/updater', 'nsh/web']
+  const runtime = path.join(import.meta.dirname, '../../src/runtime')
+  for (const name of official) assert.ok(MODULES[name] && existsSync(path.join(runtime, `${MODULES[name]}.ts`)), name)
 })

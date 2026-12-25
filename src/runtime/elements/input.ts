@@ -5,6 +5,7 @@ import { chainOf, defineCommands, defineElement, emit, listens, type Node } from
 import { env, reapplied, setStates, touch, warnOnce, whenPainted } from '../core/tree.ts'
 import { isLive, paint, toCss, type Sheet } from '../style/css.ts'
 import { config } from '../services/config.ts'
+import { measureAll } from '../services/measure.ts'
 import { STATE } from '../style/tailwind.ts'
 import { common, labelOf } from './view.ts'
 
@@ -68,7 +69,7 @@ defineElement('input', {
     // 别的内容变了，`value` 会跟着重新设一遍：带上现在的字，不把正在输入的盖掉。
     const old: any = (node.data as any)?.f
     if (old && lags(node) && Object.keys(out.f).some((key) => key !== 'v' && out.f[key] !== old[key])) out.f.v = catchUp(node)
-    if (listens(node, 'onCaretMove', 'onPaste', 'onCompositionChange')) warnOnce('inputEvents', '小程序的输入框不提供光标位置、粘贴和输入法组字事件：onCaretMove、onPaste、onCompositionChange 不会触发')
+    if (listens(node, 'onCaretMove', 'onPaste', 'onCompositionChange')) warnOnce('inputEvents', 'WebView 渲染的小程序输入框不提供光标位置、粘贴和输入法组字事件：onCaretMove、onPaste、onCompositionChange 不会触发')
   },
   prop(node, name) {
     if (name !== 'value' || !node.own) return
@@ -133,8 +134,9 @@ function select(node: Node, start: number, end: number) {
 }
 
 function setFocus(node: Node, on: boolean) {
-  const [state, own, around] = on ? [STATE.focused, 'onFocus', 'onFocusIn'] : [STATE.focused, 'onBlur', 'onFocusOut']
-  setStates(node, state, on)
+  const [own, around] = on ? ['onFocus', 'onFocusIn'] : ['onBlur', 'onFocusOut']
+  // 能输入的地方，焦点总是显示出来（和 CSS 的 `:focus-visible` 一样）。
+  setStates(node, STATE.focused | STATE.focusVisible, on)
   for (const n of chainOf(node)) setStates(n, STATE.focusWithin, on)
   emit(node, own)
   for (const n of chainOf(node)) emit(n, around)
@@ -195,7 +197,7 @@ export const fields = {
     if (node.own && typeof detail.selectionStart === 'number') batch(() => select(node, detail.selectionStart, detail.selectionEnd))
   },
   lines(node: Node, detail: any) {
-    batch(() => emit(node, 'onContentSizeChange', { size: { width: node.rect?.width || 0, height: detail.height || 0 } }))
+    if (listens(node, 'onContentSizeChange')) void measureAll([node]).then(() => batch(() => emit(node, 'onContentSizeChange', { size: { width: node.rect?.width || 0, height: detail.height || 0 } })))
   },
 }
 export let focusedNode: Node | null = null

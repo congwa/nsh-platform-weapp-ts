@@ -9,6 +9,7 @@ import { allowsHost, denied } from './access.ts'
 import { address, emitter } from './device.ts'
 import { promisify } from './config.ts'
 import { frontBar, topPage } from './pages.ts'
+import { statusBar } from './status-bar.ts'
 import { config as settings } from './config.ts'
 import { env } from '../core/tree.ts'
 import { untracked } from '../core/reactive.ts'
@@ -85,11 +86,18 @@ export const showTitle = () => {
 const colored = new WeakMap<object, string>()
 function colorBar(colors: [string, string] | null) {
   const page = topPage()?.page
-  if (!page || settings.navigation === 'custom' || !wx.setNavigationBarColor) return
+  if (!page || !wx.setNavigationBarColor) return
+  let animation: any
+  if (settings.navigation === 'custom') {
+    // 状态栏压在应用的内容上，由应用定；微信画导航栏时，状态栏在导航栏里，颜色跟着底色走。
+    const { foreground, animated } = statusBar()
+    colors = foreground === 'light' ? ['#ffffff', '#000000'] : foreground === 'dark' ? ['#000000', '#ffffff'] : null
+    if (animated) animation = { duration: 250, timingFunc: 'easeInOut' }
+  }
   const [frontColor, backgroundColor] = colors || (env.dark ? ['#ffffff', '#111111'] : ['#000000', '#ffffff'])
   const key = `${frontColor}${backgroundColor}`
   // 没有自定颜色、深浅又和系统一致时，由微信按主题画。
   if (!colors && env.dark === untracked(systemDark) ? !colored.has(page) : colored.get(page) === key) return
   colored.set(page, key)
-  wx.setNavigationBarColor({ frontColor, backgroundColor, fail() {} })
+  wx.setNavigationBarColor({ frontColor, backgroundColor, ...(animation && { animation }), fail() {} })
 }

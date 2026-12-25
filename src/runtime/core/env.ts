@@ -170,12 +170,13 @@ export function stopEnv() {
 
 // `nsh:rt` 的 `setup`：主题、Tailwind 配置和应用信息 --------------------------------
 
-export const app = { id: null as string | null, name: null as string | null, version: null as string | null, build: null as any }
+export const app = { id: null as string | null, name: null as string | null, version: null as string | null, build: null as any, statusBar: null as any }
 
-export function setup(tailwind: string | null, theme: string | null, scheme?: string | null, _statusBar?: string | null, info?: string | null) {
+export function setup(tailwind: string | null, theme: string | null, scheme?: string | null, statusBar?: string | null, info?: string | null) {
   if (typeof theme === 'string') installTheme(JSON.parse(theme))
   installTailwind(typeof tailwind === 'string' ? JSON.parse(tailwind) : null)
   if (scheme) setColorScheme(scheme)
+  app.statusBar = typeof statusBar === 'string' ? JSON.parse(statusBar) : null
   if (info) {
     const { id, name, version, build } = JSON.parse(info)
     Object.assign(app, { id: id ?? null, name: name ?? null, version: version ?? null, build: build ?? null })

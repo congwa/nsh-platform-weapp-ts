@@ -184,7 +184,7 @@ export function EmojiPicker(props: Props) {
         () => props.searchSuffix,
       )),
     List({
-      get each() { return rows() }, keyExtractor: (r: Row) => r.key, get estimatedItemSize() { return size() }, role: 'listbox',
+      get each() { return rows() }, keyExtractor: (r: Row) => r.key, get estimatedItemSize() { return size() }, role: 'listbox', get accessibilityLabel() { return props.accessibilityLabel },
       children: (r: any) => draw(typeof r === 'function' ? r : () => r),
       get class() { return props.listClass }, get style() { return [{ flexGrow: 1, flexShrink: 1, minHeight: 0 }, props.listStyle] },
       onViewableItemsChange: ({ viewableItems }: any) => {

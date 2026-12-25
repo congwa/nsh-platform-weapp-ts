@@ -18,7 +18,7 @@ const SUPPORTED = { bigint: true, 'regexp-lookbehind-assertions': false, 'regexp
 
 /** 应用能导入的模块 → 运行时里的文件。 */
 export const MODULES: Record<string, string> = {
-  'nsh:rt': 'core/rt', nsh: 'api/index', 'nsh/base': 'base/index', 'nsh/base/plot': 'base/plot/index', 'nsh/mobile': 'api/mobile', 'nsh/desktop': 'api/desktop', 'nsh/updater': 'api/updater', 'nsh/i18n': 'api/i18n',
+  'nsh:rt': 'core/rt', nsh: 'api/index', 'nsh/base': 'base/index', 'nsh/base/plot': 'base/plot/index', 'nsh/mobile': 'api/mobile', 'nsh/extensions': 'api/extensions', 'nsh/desktop': 'api/desktop', 'nsh/updater': 'api/updater', 'nsh/i18n': 'api/i18n',
   'nsh/host': 'api/index', 'nsh/keymap': 'api/index', 'nsh/animated': 'api/index', 'nsh/gesture': 'api/index', 'nsh/native': 'api/index', 'nsh/device': 'api/index', 'nsh/accessibility': 'api/index', 'nsh/list': 'api/index', 'nsh/canvas': 'api/index', 'nsh/image': 'api/index', 'nsh/video': 'api/index', 'nsh/webview': 'api/index', 'nsh/web': 'api/web',
   buffer: 'node/buffer', crypto: 'node/crypto', path: 'node/path', url: 'node/url', zlib: 'node/zlib', os: 'node/os', console: 'node/console', 'fs/promises': 'node/fs', process: 'node/process', net: 'node/net', websocket: 'node/websocket',
 }

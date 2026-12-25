@@ -24,8 +24,8 @@ const real: Record<string, any> = {
   getStorageInfoSync: () => ({ keys: [...stored.keys()] }),
   getStorageSync: (key: string) => stored.get(key) ?? '',
   removeStorageSync: (key: string) => void stored.delete(key),
-  setStorageSync(key: string, value: string) {
-    if (value.length > 100) throw { errMsg: 'setStorageSync:fail exceed max length of 1M' }
+  setStorageSync(key: string, value: any) {
+    if (value.length > 350_000 || stored.size > 7) throw { errMsg: 'setStorageSync:fail exceed max length of 1M' }
     stored.set(key, value)
   },
   login: (o: any) => o.success({ code: 'c' }),
@@ -69,6 +69,8 @@ const { config } = await import('../../src/runtime/services/config.ts')
 const access = await import('../../src/runtime/services/access.ts')
 const { host } = await import('../../src/runtime/services/host.ts')
 const { address } = await import('../../src/runtime/services/device.ts')
+const { app } = await import('../../src/runtime/core/env.ts')
+const { addLayer, dropLayer, statusBar } = await import('../../src/runtime/services/status-bar.ts')
 const { AudioPlayer, Clipboard, MediaSession, Notifications, openUrl, Picker, registerFont, Sound, Storage, UrlScheme } = await import('../../src/runtime/api/index.ts')
 const { Application } = await import('../../src/runtime/api/desktop.ts')
 const { ImageApi } = await import('../../src/runtime/services/device.ts')
@@ -206,7 +208,20 @@ test('存储：自己写入不触发 change；写不下时有错误码', async (
   await Storage.removeItem('k')
   await Storage.clear()
   assert.equal(heard, 0)
-  await assert.rejects(Storage.setItem('k', 'x'.repeat(200)), { code: 'ERR_NSH_QUOTA_EXCEEDED' })
+  // 微信一个键最多 1 MB：长的值分段存，读回来是一整个。
+  const long = '字'.repeat(650_000)
+  await Storage.setItem('k', long)
+  assert.equal(await Storage.getItem('k'), long)
+  assert.deepEqual([await Storage.keys(), stored.size], [['k'], 4])
+  // 写不下时报错，原来的值还在，写了一半的不留下。
+  await assert.rejects(Storage.setItem('k', '新'.repeat(1_500_000)), { code: 'ERR_NSH_QUOTA_EXCEEDED' })
+  assert.equal(await Storage.getItem('k'), long)
+  assert.equal(stored.size, 4)
+  await Storage.setItem('k', '短')
+  assert.deepEqual([await Storage.getItem('k'), stored.size], ['短', 1])
+  await Storage.setItem('k', long)
+  await Storage.removeItem('k')
+  assert.equal(stored.size, 0)
 })
 
 test('打开它的地址：没有监听时留着，最多 16 条；接上以后按次序送到', async () => {
@@ -284,4 +299,31 @@ test('Blob 的地址能给图片用：写成临时文件，作废时删掉；SVG
   const svg = realm.URL.createObjectURL(new realm.Blob(['<svg fill="currentColor"/>'], { type: 'image/svg+xml' }))
   assert.equal(Buffer.from(imageSource(svg, { color: 'red' }).split(',')[1], 'base64').toString(), '<svg fill="red"/>')
   assert.equal(assets.show('file:///data/a.png'), 'wxfile://usr/nsh-files/data/a.png')
+})
+
+test('状态栏：nsh.json 打底，页面和弹窗逐项叠上去，离开时拿掉', () => {
+  app.statusBar = { foreground: 'dark', hidden: false }
+  const [page, dialog] = [addLayer(), addLayer()]
+  assert.deepEqual(statusBar(), { foreground: 'dark', hidden: false })
+  page.value = { foreground: 'light' }
+  dialog.value = { animated: true }
+  assert.deepEqual(statusBar(), { foreground: 'light', hidden: false, animated: true })
+  dropLayer(page)
+  assert.equal(statusBar().foreground, 'dark')
+  dropLayer(dialog)
+  app.statusBar = null
+  assert.deepEqual(statusBar(), {})
+})
+
+test('nsh/extensions：没有扩展包；参数不对报类型错误，装和卸报平台不支持', async () => {
+  const { Extensions } = await import('../../src/runtime/api/extensions.ts')
+  assert.deepEqual(Extensions.list(), [])
+  assert.equal(Extensions.activate({}), Extensions.activate({}))
+  assert.deepEqual(await Extensions.activate({}), [])
+  for (const wrong of ['../bad', '', new Uint8Array(0), 3]) await assert.rejects(Extensions.install(wrong), TypeError)
+  await assert.rejects(Extensions.uninstall('a/b'), TypeError)
+  const none = { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' }
+  await assert.rejects(Extensions.install('com.example.tools'), none)
+  await assert.rejects(Extensions.install(new Uint8Array(3)), none)
+  await assert.rejects(Extensions.uninstall('com.example.tools'), none)
 })

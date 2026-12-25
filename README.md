@@ -165,15 +165,19 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 | 本地通知、角标、图片写入剪贴板、屏幕取色 | 返回失败 | 微信没有接口 |
 | `NavPage` 的 `headerLeft`、`headerTitle`、`headerRight` | 在微信导航栏下面单独一行 | 微信的导航栏放不进别的内容 |
 | `headerStyle`、`headerClass` | 底色照用，文字只有黑、白 | `wx.setNavigationBarColor` 只收这两种文字颜色 |
+| `statusBar`（`nsh.json`、`NavPage`、`Dialog`） | `navigation` 是 `custom` 时，`foreground` 决定状态栏文字的黑白；微信画导航栏时跟着导航栏的底色走。`hidden` 不起作用 | 微信只能改状态栏文字的颜色 |
+| 半透明的当前颜色（`bg-current/50`、`text-current/50`） | iOS 低于 16.2、安卓 WebView 内核低于 111 时不显示 | 用的是 CSS 的 `color-mix()`；别的颜色都在运行时算好，不受影响 |
 | `TabBar` 的系统图标名 | 不显示，要给 `<Icon svg={…} />` | 小程序没有系统图标 |
 | `onTextLayout`、`adjustsFontSizeToFit` | 不起作用 | 小程序量不到每一行文字 |
 | `textAlignVertical` | 纯文字都行；限一行，或文字里混着别的元素时，要 Chrome 123、iOS 17.4 以上的 WebView，低版本靠上 | 用到 `align-content` |
 | 普通文字和 `TextView` 的选中内容 | 能长按选择和复制，`selectedText()` 是空的，`onSelectionChange` 不触发 | 微信不告诉小程序选中了什么 |
-| 输入框的 `onCaretMove`、`onPaste`、`onCompositionChange` | 不触发 | 微信的输入框没有这些事件 |
+| 输入框的 `onCaretMove`、`onPaste`、`onCompositionChange` | 不触发 | WebView 渲染下微信的输入框没有这些事件（组字事件只有 Skyline 有） |
+| 输入框的 `onSelectionChange` | 输入时报告光标位置；只移动光标、只改选区时不报告 | 微信的选区事件只有 Skyline 有 |
 | `ShortcutInput`、`contextMenu` | 不能录快捷键；没有右键菜单 | 小程序收不到键盘按键和右键 |
 | `Scrollbar.setTheme`、`scrollbar={外观}` | 不改变滚动条；要自己的样子，另放一个 `<Scrollbar>` | 滚动区自带的滚动条由微信画 |
 | `tooltip` | `<Tooltip open>` 才显示，别的内容不显示 | 触摸屏没有悬停，官方在手机上也不显示 |
 | `InputAccessoryView` | 不显示 | 微信的键盘上方不能加内容 |
+| `nsh/extensions` | 能导入；没有扩展包，安装和卸载返回“平台不支持” | 小程序不能加载外来的代码 |
 | `nsh/updater` | 对应 `wx.getUpdateManager`，下载安装包一类的方法返回“平台不支持” | 小程序的更新由微信管理 |
 | 代码编辑器、富文本 | 光标不能用系统的手势拖动，选区用自己的手柄；富文本的换行位置可能和系统的差一两个字 | 光标、选区和折行是自己算的 |
 | 代码编辑器、`DiffView` 里很长的一行 | 记号超过 2000 个时不着色 | 每个记号是一个节点 |

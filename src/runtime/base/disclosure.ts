@@ -175,11 +175,11 @@ export function Avatar(props: Props) {
   return host(
     props,
     { role: 'image', accessibilityLabel: label, accessibilityElementsHidden: () => !label() },
-    show(() => !loaded() && waited(), () => part({ ...look(props, 'fallback'), __base: { width: '100%', height: '100%' } }, () => fallback() ?? h('text', null, () => initials(props.name)))),
+    show(() => !loaded() && waited(), () => part({ ...look(props, 'fallback'), accessibilityElementsHidden: true, __base: { width: '100%', height: '100%' } }, () => fallback() ?? h('text', null, () => initials(props.name)))),
     () => {
       const source = src()
       return source && untracked(() =>
-        part({ tag: 'image', src: source, ...look(props, 'image'), __base: () => ({ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: loaded() ? 1 : 0 }), onLoad: () => change('loaded'), onError: () => change('error') }))
+        part({ tag: 'image', src: source, ...look(props, 'image'), accessibilityElementsHidden: true, __base: () => ({ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: loaded() ? 1 : 0 }), onLoad: () => change('loaded'), onError: () => change('error') }))
     },
     () => props.children,
   )

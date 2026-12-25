@@ -9,7 +9,7 @@ import { env } from '../../src/runtime/core/tree.ts'
 import { AudioPlayer } from '../../src/runtime/services/audio.ts'
 import { Haptics, MediaSession, Notifications, Picker, UrlScheme } from '../../src/runtime/services/device.ts'
 import { applyStyle, toCss, type Sheet } from '../../src/runtime/style/css.ts'
-import { applyRules, parseClasses } from '../../src/runtime/style/tailwind.ts'
+import { applyRules, parseClasses, STATE } from '../../src/runtime/style/tailwind.ts'
 
 const scope = { env, states: 0, place: 0, data: null, group: () => null, container: () => null } as any
 /** 类名先生效，`style` 盖在上面。 */
@@ -20,6 +20,19 @@ function css(classes: string, style?: any) {
   return toCss(sheet, env)
 }
 
+test('样式：输入框有焦点时，focus: 和 focus-visible: 都生效', () => {
+  const rules = parseClasses('focus:opacity-50 focus-visible:z-10')
+  const look = (states: number) => {
+    const sheet: Sheet = {}
+    for (const late of [false, true]) applyRules(sheet, rules, { ...scope, states }, late)
+    return sheet
+  }
+  assert.deepEqual(look(0), {})
+  assert.equal(look(STATE.focused).zIndex, undefined)
+  const both = look(STATE.focused | STATE.focusVisible)
+  assert.equal(both.opacity, 0.5)
+  assert.equal(both.zIndex, 10)
+})
 test('样式：阴影的颜色和透明度分开写', () => {
   assert.match(css('shadow-sm shadow-[#ff0000]/50'), /box-shadow:[^;]*(rgba\(255, ?0, ?0, ?0?\.5\)|#ff000080)/)
   assert.notEqual(css('shadow-sm/20'), css('shadow-sm'))

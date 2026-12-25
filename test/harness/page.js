@@ -92,7 +92,12 @@ const wx = (window.wx = {
   getNetworkType: (o) => later(o, { networkType: 'wifi' }),
   getStorageInfoSync: () => ({ keys: [...stored.keys()], currentSize: 0, limitSize: 10240 }),
   getStorageSync: (key) => (stored.has(key) ? stored.get(key) : ''),
-  setStorageSync: (key, value) => void stored.set(key, value),
+  setStorageSync(key, value) {
+    const size = (v) => new Blob([typeof v === 'string' ? v : JSON.stringify(v)]).size
+    if (size(value) > 1 << 20) throw { errMsg: 'setStorageSync:fail exceed max length of 1M' }
+    if (size(value) + [...stored].reduce((n, [k, v]) => n + (k === key ? 0 : size(v)), 0) > 10 << 20) throw { errMsg: 'setStorageSync:fail exceed storage max size 10Mb' }
+    stored.set(key, value)
+  },
   removeStorageSync: (key) => void stored.delete(key),
   getRandomValues(o) {
     // 浏览器一次最多给 64 KB。
@@ -329,6 +334,7 @@ for (const tag of ['input', 'textarea']) {
       field.addEventListener('input', () => {
         // 微信把用户输入写回组件的 value。
         this.setData({ value: field.value })
+        if (tag === 'textarea') this.count()
         emit(this, 'input', { value: field.value, cursor: field.selectionStart, keyCode: field.value.slice(-1).charCodeAt(0) || 8 })
       })
       field.addEventListener('focus', () => emit(this, 'focus', { value: field.value, height: 0 }))
@@ -344,6 +350,19 @@ for (const tag of ['input', 'textarea']) {
       '**': function () { if (this.field) this.show() },
     },
     methods: {
+      /** 行数变了才报告。 */
+      count() {
+        const { field } = this
+        const line = parseFloat(getComputedStyle(field).lineHeight) || parseFloat(getComputedStyle(field).fontSize) * 1.2
+        const { height } = field.style
+        field.style.height = '0'
+        const tall = field.scrollHeight
+        field.style.height = height
+        const lines = Math.max(1, Math.round(tall / line))
+        if (lines === this.lines || !tall) return
+        this.lines = lines
+        emit(this, 'linechange', { height: tall, lineCount: lines })
+      },
       show() {
         const { field, data } = this
         if (field.value !== data.value) field.value = data.value
@@ -353,6 +372,7 @@ for (const tag of ['input', 'textarea']) {
         field.disabled = data.disabled
         if (data.maxlength >= 0) field.maxLength = data.maxlength
         else field.removeAttribute('maxlength')
+        if (tag === 'textarea') this.count()
         const active = document.activeElement === field
         if (data.focus !== this.wasFocus) {
           this.wasFocus = data.focus

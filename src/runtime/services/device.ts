@@ -132,27 +132,51 @@ export const ImageApi = {
 
 // 存储 ----------------------------------------------------------------------
 
-/** 微信的同步存储：单个键上限 1 MB，总量 10 MB。 */
+/** 微信的同步存储：单个键上限 1 MB，总量 10 MB。长的值切成几段，主键里只记段数和批次。 */
 const PREFIX = 'nsh:'
+/** 一个字最多三个字节，一段不超过 1 MB。 */
+const PIECE = 300_000
+interface Pieces { batch: string; count: number }
+const pieceKey = (key: string, { batch }: Pieces, i: number) => `nsh#${batch}:${i}:${key}`
+const piecesOf = (key: string): Pieces | null => {
+  const head = wx.getStorageSync(PREFIX + key)
+  return head && typeof head === 'object' ? head : null
+}
+const dropPieces = (key: string, pieces: Pieces | null) => {
+  for (let i = 0; i < (pieces?.count ?? 0); i++) wx.removeStorageSync(pieceKey(key, pieces, i))
+}
 const later = <T>(run: () => T): Promise<T> => Promise.resolve().then(run)
 const allKeys = (): string[] => wx.getStorageInfoSync().keys.filter((k: string) => k.startsWith(PREFIX)).map((k: string) => k.slice(PREFIX.length))
 export const Storage = {
   getItem: (key: string) => later(() => {
+    const pieces = piecesOf(key)
+    if (pieces) return Array.from({ length: pieces.count }, (_, i) => wx.getStorageSync(pieceKey(key, pieces, i))).join('')
     const value = wx.getStorageSync(PREFIX + key)
     return typeof value === 'string' && (value || allKeys().includes(String(key))) ? value : null
   }),
   setItem: (key: string, value: string) => later(() => {
+    const text = String(value)
+    const before = piecesOf(key)
+    const pieces = text.length > PIECE ? { batch: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), count: Math.ceil(text.length / PIECE) } : null
     try {
-      wx.setStorageSync(PREFIX + key, String(value))
+      // 先写各段，最后写主键：中途失败时，原来的值还在。
+      for (let i = 0; i < (pieces?.count ?? 0); i++) wx.setStorageSync(pieceKey(key, pieces, i), text.slice(i * PIECE, (i + 1) * PIECE))
+      wx.setStorageSync(PREFIX + key, pieces || text)
+      dropPieces(key, before)
     } catch (error) {
+      dropPieces(key, pieces)
       // 写字符串只会因为超出上限失败。
       throw Object.assign(new Error(`Storage.setItem：${(error as any)?.errMsg || (error as any)?.message || error}`), { code: 'ERR_NSH_QUOTA_EXCEEDED' })
     }
   }),
-  removeItem: (key: string) => later(() => wx.removeStorageSync(PREFIX + key)),
+  removeItem: (key: string) => later(() => {
+    const pieces = piecesOf(key)
+    wx.removeStorageSync(PREFIX + key)
+    dropPieces(key, pieces)
+  }),
   keys: () => later(() => allKeys().sort()),
   clear: () => later(() => {
-    for (const key of allKeys()) wx.removeStorageSync(PREFIX + key)
+    for (const key of wx.getStorageInfoSync().keys) if (/^nsh[:#]/.test(key)) wx.removeStorageSync(key)
   }),
   /** `change` 只报告别处的修改；小程序的存储只有自己在写，所以不会触发。 */
   on: /* @__PURE__ */ emitter().on,

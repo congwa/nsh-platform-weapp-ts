@@ -109,7 +109,7 @@ function unmount(node: Node) {
 
 const STATE_STYLES: [string, number][] = [
   ['checkedStyle', STATE.checked], ['indeterminateStyle', STATE.indeterminate], ['selectedStyle', STATE.selected], ['expandedStyle', STATE.expanded], ['pressedStyle', STATE.ariaPressed],
-  ['focusWithinStyle', STATE.focusWithin], ['focusStyle', STATE.focused], ['activeStyle', STATE.pressed], ['disabledStyle', STATE.disabled],
+  ['focusWithinStyle', STATE.focusWithin], ['focusStyle', STATE.focused], ['focusVisibleStyle', STATE.focusVisible], ['activeStyle', STATE.pressed], ['disabledStyle', STATE.disabled],
 ]
 
 export const classOf = (node: Node): string => {

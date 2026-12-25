@@ -37,9 +37,16 @@
   width: 100%;
   height: 100%;
 }
+/* 没写宽度的输入框是 20 个数字宽（同 CSS 的 `<input size="20">`），不看里面的字和微信的默认值。 */
+.i::before {
+  content: '';
+  flex: 0 0 0px;
+  width: 20ch;
+  max-width: 100%;
+}
 .f {
-  width: 100%;
-  min-width: 0;
+  width: 0;
+  min-width: 100%;
   min-height: 0;
   padding: 0;
   box-sizing: border-box;
