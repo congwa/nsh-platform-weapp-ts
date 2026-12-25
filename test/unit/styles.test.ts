@@ -5,6 +5,7 @@ import './setup.ts'
 import { keymap, shortcutLabel } from '../../src/runtime/api/keymap.ts'
 import { setTheme, token } from '../../src/runtime/api/device.ts'
 import { Animated, createAnimatedValue } from '../../src/runtime/motion/animated.ts'
+import { keyboardFrame, syncEnv } from '../../src/runtime/core/env.ts'
 import { env } from '../../src/runtime/core/tree.ts'
 import { AudioPlayer } from '../../src/runtime/services/audio.ts'
 import { Haptics, MediaSession, Notifications, Picker, UrlScheme } from '../../src/runtime/services/device.ts'
@@ -85,4 +86,20 @@ test('音频：地址有错时先报 error 事件，再拒绝', async () => {
   await player.play().catch(() => seen.push('rejected'))
   assert.deepEqual(seen, ['error', 'rejected'])
   assert.equal(player.state, 'error')
+})
+
+test('样式：env(keyboard-inset-height) 是键盘的高度', () => {
+  keyboardFrame.set({ height: 300, duration: 250 })
+  syncEnv()
+  assert.match(css('', { paddingBottom: 'calc(env(keyboard-inset-height) + 20px)' }), /padding-bottom:(320px|calc\(300px \+ 20px\))/)
+  keyboardFrame.set({ height: 0, duration: 250 })
+  syncEnv()
+})
+
+test('样式：过渡的默认值，类名有时长，style 没有；all 不含宽高', () => {
+  const moved = (classes: string, style?: any) => /transition-duration:(\w+)/.exec(css(classes, style))?.[1]
+  assert.deepEqual([moved('transition'), moved('transition duration-300'), moved('duration-300 transition'), moved('duration-300')], ['150ms', '300ms', '300ms', '300ms'])
+  assert.deepEqual([moved('', { transitionProperty: 'opacity' }), moved('', { transitionDuration: '0.2s' }), moved('transition', { transitionProperty: 'none' })], [undefined, '200ms', undefined])
+  assert.doesNotMatch(css('transition-all'), /[:,](all|width|height)[,;]/)
+  assert.match(css('', { transitionDuration: 200 }), /transition-timing-function:ease(;|$)/)
 })

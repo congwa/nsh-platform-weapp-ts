@@ -1,24 +1,24 @@
 // 手风琴、折叠区、头像、轮播。
 
 import { reduceMotion } from '../core/env.ts'
+import { springCss } from '../style/spring.ts'
 import { measureAll } from '../services/measure.ts'
 import { cleanup, computed, context, effect, h, host, look, kept, part, show, signal, texts, untracked, type Accessor, type Node, type Props } from './parts.ts'
 
 // 展开和收起 ----------------------------------------------------------------
 
-/** 弹簧停下来大约要多久。 */
-function springMs(spring: any): number {
-  if (!spring) return 320
-  const { stiffness = 100, damping = 10, mass = 1 } = spring
-  const ms = (4.6 / Math.max(0.1, damping / (2 * mass))) * 1000
-  return Math.min(1000, Math.max(150, Math.min(ms, (3 * Math.PI * 1000) / Math.sqrt(stiffness / mass))))
+/** 展开用的弹簧：应用给的，没给时是 nsh 默认的（180 毫秒一个周期，临界阻尼）。 */
+function reveal(spring: any) {
+  if (!spring) return springCss((2 * Math.PI / 0.18) ** 2, (4 * Math.PI) / 0.18)
+  const { stiffness = 170, damping = 26, mass = 1 } = spring
+  return springCss(stiffness, damping, mass)
 }
 
 /**
  * 高度从 0 展开到内容的高度。微信的布局在视图层：先量出内容的高度，用 CSS 过渡，完了放开高度。
  * `mounted` 是内容在不在。
  */
-export function revealing(open: Accessor<boolean>, reveal: () => boolean, spring: () => any, region: () => Node) {
+export function revealing(open: Accessor<boolean>, animated: () => boolean, spring: () => any, region: () => Node) {
   const first = untracked(open)
   const mounted = signal(first)
   const height = signal<number | null>(first ? null : 0)
@@ -35,13 +35,13 @@ export function revealing(open: Accessor<boolean>, reveal: () => boolean, spring
     untracked(() => {
       const mine = ++turn
       clearTimeout(timer)
-      if (!reveal() || reduceMotion()) {
+      if (!animated() || reduceMotion()) {
         mounted.set(now)
         height.set(now ? null : 0)
         moving.set(false)
         return
       }
-      const ms = springMs(spring())
+      const { ms } = reveal(spring())
       const node = region()
       if (now) {
         mounted.set(true)
@@ -75,12 +75,15 @@ export function revealing(open: Accessor<boolean>, reveal: () => boolean, spring
       }
     })
   })
-  const base = () => ({
-    overflow: 'hidden',
-    ...(height() === null ? {} : { height: height() }),
-    ...(open() ? {} : { pointerEvents: 'none' }),
-    ...(moving() ? { transitionProperty: 'height', transitionDuration: untracked(() => springMs(spring())), transitionTimingFunction: 'cubic-bezier(.2,.9,.3,1)' } : {}),
-  })
+  const base = () => {
+    const motion = moving() && untracked(() => reveal(spring()))
+    return {
+      overflow: 'hidden',
+      ...(height() === null ? {} : { height: height() }),
+      ...(open() ? {} : { pointerEvents: 'none' }),
+      ...(motion ? { transitionProperty: 'height', transitionDuration: motion.ms, transitionTimingFunction: motion.css } : {}),
+    }
+  }
   return { mounted: mounted as Accessor<boolean>, base }
 }
 

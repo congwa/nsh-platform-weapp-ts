@@ -237,6 +237,8 @@ const PROJECTED = STATE.checked | STATE.indeterminate | STATE.disabled | STATE.s
 const ARIA: Record<string, number> = { selected: STATE.selected, checked: STATE.checked, busy: STATE.busy, expanded: STATE.expanded, pressed: STATE.ariaPressed, invalid: STATE.invalid }
 setStateRule((node, name) => {
   if (name === 'disabled') setStates(node, STATE.disabled, !!node.props.disabled)
+  // 能不能选中由里面的文字写给微信。
+  else if (name === 'selectable' && node.tag === 'view') for (const child of node.children) walk(child, (n) => void (isText(n) && n.mounted && touch(n)))
   // 组件的状态投到它的部件上。
   else if (name === '__states') {
     const states = node.props.__states || 0
@@ -348,6 +350,7 @@ function cssOf(node: Node): string {
   const pointer = pointerOf(node)
   if (pointer) css += `;pointer-events:${pointer}`
   if (node.tail) css += ';' + node.tail
+  if (node.stacks) css += ';isolation:isolate'
   const playing = transitions.get(node)
   if (playing) css += ';transition:' + [...playing].map(([name, { css }]) => `${name} ${css}`).join(',')
   return css
@@ -363,6 +366,11 @@ function describe(node: Node): Data {
   element.describe?.(node, out, sheet)
   node.tail = out.s
   out.s = cssOf(node)
+  const { parent } = node
+  if (parent && !node.away && !parent.stacks && sheet.zIndex !== undefined && sheet.zIndex !== 'auto') {
+    parent.stacks = true
+    if (parent.mounted) dirty.add(parent)
+  }
   if (element.measured || element.placed || node.own?.watched || node.hears('onLayout') || (node.rules && node.rules.container !== null)) observed.add(node)
   else observed.delete(node)
   return out
@@ -440,6 +448,7 @@ export function mount(node: Node): Data {
   if (x === null || !node.children.length) {
     const list = childNodes(node)
     if (list.length) fill(data, list)
+    if (node.stacks) data.s = cssOf(node)
   }
   else for (const child of node.children) child.mounted = false
   return data

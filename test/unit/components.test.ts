@@ -13,7 +13,7 @@ import { repairStreaming } from '../../src/runtime/base/document/streaming.ts'
 import { addPanel, clone, groupsOf, movePanel, normalize, panelsOf } from '../../src/runtime/base/dock/layout.ts'
 import { sink } from '../../src/runtime/base/sink.ts'
 import { batch, root, signal } from '../../src/runtime/core/reactive.ts'
-import { walk, type Node } from '../../src/runtime/core/node.ts'
+import { emit, walk, type Node } from '../../src/runtime/core/node.ts'
 import { fields } from '../../src/runtime/elements/input.ts'
 import { Editor } from '../../src/runtime/base/editor/index.ts'
 import { DiffView } from '../../src/runtime/base/diff/view.ts'
@@ -190,6 +190,7 @@ const mounted = (make: () => any) => {
       return base
     },
     blur: () => fields.blurred(field),
+    focus: () => emit(field, 'onFocus', {}),
   }
 }
 
@@ -269,4 +270,26 @@ test('文档：扩展的正则可以匹配空，不会停在原地', () => {
   const visit = (list: any[]) => list.forEach((n) => (n.type === 'custom' && found.push(n), visit(n.content || n.children || [])))
   visit(parseMarkdown('a😀b #x 😀', undefined, [extension]).blocks)
   assert.equal(found.length, 1)
+})
+
+test('补全：一个词只问一次，晚到的答复按后来打的字筛选；行内补全单独编号', async () => {
+  const [asked, inline]: any[][] = [[], []]
+  let ref: any
+  let value = ''
+  const code = mounted(() => Editor({
+    completion: true, inlineCompletionDelay: 5, ref: (r: any) => (ref = r), onChange: (e: any) => (value = e.value),
+    onCompletionRequest: (e: any) => asked.push([e.id, e.query]), onInlineCompletionRequest: (e: any) => inline.push(e.id),
+  } as any))
+  code.focus()
+  code.type('pr', code.type('p'))
+  assert.deepEqual(asked, [[1, 'p']])
+  // 应用一直没给列表：停下来就问行内补全。
+  await new Promise((done) => setTimeout(done, 30))
+  assert.deepEqual(inline, [1])
+  // 位置是请求时的：那时只有一个 `p`。
+  ref.presentCompletions(1, [{ label: 'print', range: { start: { line: 0, column: 0 }, end: { line: 0, column: 1 } } }])
+  await new Promise((done) => setTimeout(done, 30))
+  code.type('\t')
+  code.blur()
+  assert.equal(value, 'print')
 })

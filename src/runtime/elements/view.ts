@@ -95,6 +95,12 @@ defineElement('view', {
   },
 })
 
+/** 在 `<View selectable>` 里面：那里的文字都能选。 */
+function inSelectable(node: Node): boolean {
+  for (let n: Node | null = node; n && !n.away; n = n.parent) if (n.parent?.tag === 'view' && n.parent.props.selectable) return true
+  return false
+}
+
 const DOWN: Record<string, string> = { center: 'center', bottom: 'flex-end' }
 
 defineElement('text', {
@@ -117,7 +123,7 @@ defineElement('text', {
     const down = sheet.display === 'none' ? undefined : DOWN[sheet.textAlignVertical as string]
     // 文字外面再包一层，才能在比它高的盒子里往下放。限了行数、混着别的元素时包不了，新的 WebView 用 `align-content` 也行。
     const wrapped = down && !mixed && !sheet.numberOfLines
-    if (sheet.userSelect === 'text' || node.props.selectable) out.z = true
+    if (sheet.userSelect === 'text' || node.props.selectable || (sheet.userSelect !== 'none' && inSelectable(node))) out.z = true
     if (mixed) out.k = 'b'
     else if (out.z || wrapped) out.k = 'T'
     if (down) out.s += wrapped ? `display:flex;flex-direction:column;justify-content:${down};` : `align-content:${down};-webkit-box-pack:${down.replace('flex-', '')};`

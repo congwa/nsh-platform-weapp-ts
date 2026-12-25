@@ -190,6 +190,9 @@ function shadow(rest: string, sizes: (key: string) => string | undefined): { lay
 
 type Apply = (sheet: Sheet, env: Env) => void
 const set = (style: Record<string, any>): Apply => (sheet, env) => applyStyle(sheet, style, env)
+/** 类名写的过渡有主题的默认时长和曲线，`style` 写的没有。 */
+const moves = (transitionProperty: string) => set({ transitionProperty, transitionTimed: true, transitionEased: true })
+const eases = (transitionTimingFunction: string) => set({ transitionTimingFunction, transitionEased: true })
 const each = (keys: string[], v: Value | null): Apply | null => (v === null ? null : (sheet, env) => { const x = resolveIn(v, env); for (const k of keys) setStyle(sheet, k, x, env) })
 const tint = (keys: string[], c: ColorOf | null): Apply | null => (c ? (sheet, env) => { const x = c(env); for (const k of keys) setStyle(sheet, k, x, env) } : null)
 
@@ -249,8 +252,8 @@ const KEYWORDS = new Map<string, Apply>([
   ['transform-none', (s) => { for (const k of ['rx', 'ry', 'rz', 'kx', 'ky', 'transform']) s[k] = undefined }], ['translate-none', set({ translate: 'none' })], ['scale-none', set({ scale: 'none' })], ['rotate-none', set({ rotate: 'none' })],
   ['bg-clip-text', set({ backgroundClip: 'text' })], ['bg-clip-border', set({ backgroundClip: 'border-box' })], ['backface-hidden', set({ backfaceVisibility: 'hidden' })], ['backface-visible', set({ backfaceVisibility: 'visible' })],
   ...['transform', 'transform-gpu', 'transform-cpu', 'transform-flat', 'appearance-none', 'isolate', 'isolation-auto', 'filter', 'backdrop-filter', 'will-change-auto', 'will-change-transform', 'will-change-scroll', 'will-change-contents'].map((x) => [x, NOTHING] as const),
-  ['transition', set({ transitionProperty: 'default' })], ['transition-all', set({ transitionProperty: 'all' })], ['transition-colors', set({ transitionProperty: 'colors' })], ['transition-opacity', set({ transitionProperty: 'opacity' })], ['transition-shadow', set({ transitionProperty: 'boxShadow' })], ['transition-transform', set({ transitionProperty: 'transform' })], ['transition-none', set({ transitionProperty: 'none' })],
-  ['ease-initial', set({ transitionTimingFunction: 'ease' })],
+  ['transition', moves('default')], ['transition-all', moves('all')], ['transition-colors', moves('colors')], ['transition-opacity', moves('opacity')], ['transition-shadow', moves('boxShadow')], ['transition-transform', moves('transform')], ['transition-none', set({ transitionProperty: 'none' })],
+  ['ease-initial', eases('ease')],
   ...['spin', 'ping', 'pulse', 'bounce', 'none'].map((x) => [`animate-${x}`, set({ animationName: x })] as const),
   ...['none', 'auto', 'box-none', 'box-only'].map((x) => [`pointer-events-${x}`, set({ pointerEvents: x })] as const),
   ['select-none', set({ userSelect: 'none' })], ['select-text', set({ userSelect: 'text' })], ['select-all', set({ userSelect: 'text' })], ['select-auto', set({ userSelect: 'auto' })],
@@ -453,15 +456,15 @@ function prefixed(prefix: string, rest: string, sign: number): Apply | null {
       const layers = inset && !v.layers.startsWith('inset') ? `inset ${v.layers}` : v.layers
       return (s) => { s[key] = layers; s[`${key}Alpha`] = v.alpha ?? 1; if (!inset) s.boxShadow = undefined }
     }
-    case 'duration': case 'delay': { const n = rest === 'initial' ? 0 : time(rest); return n === null ? null : set({ [prefix === 'duration' ? 'transitionDuration' : 'transitionDelay']: n }) }
+    case 'duration': case 'delay': { const n = rest === 'initial' ? 0 : time(rest); return n === null ? null : prefix === 'duration' ? set({ transitionDuration: n, transitionEased: true }) : set({ transitionDelay: n }) }
     case 'ease': {
       const spring = /^spring-\[([\d.]+),([\d.]+)(?:,([\d.]+))?\]$/.exec(rest)
-      if (spring) return Number(spring[1]) && Number(spring[2]) ? set({ transitionTimingFunction: `spring(${spring.slice(1).filter(Boolean)})` }) : null
+      if (spring) return Number(spring[1]) && Number(spring[2]) ? eases(`spring(${spring.slice(1).filter(Boolean)})`) : null
       const curve = scale<number[]>('ease', rest, EASE)
       const v = curve ? `cubic-bezier(${curve})` : arbitrary(rest)
-      return typeof v === 'string' ? set({ transitionTimingFunction: v }) : null
+      return typeof v === 'string' ? eases(v) : null
     }
-    case 'transition': { const v = arbitrary(rest); return typeof v === 'string' ? set({ transitionProperty: v }) : null }
+    case 'transition': { const v = arbitrary(rest); return typeof v === 'string' ? moves(v) : null }
     case 'animate': return null
     case 'translate': { const v = spacing(rest, sign); return v === null ? null : (s, env) => { s.tx = s.ty = resolveIn(v, env) } }
     case 'translate-x': case 'translate-y': { const v = spacing(rest, sign); return v === null ? null : (s, env) => { s[prefix === 'translate-x' ? 'tx' : 'ty'] = resolveIn(v, env) } }

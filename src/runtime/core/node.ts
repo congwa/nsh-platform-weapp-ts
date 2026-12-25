@@ -29,6 +29,8 @@ export class Node {
   tail = ''
   rules: Rules | null = null
   mounted = false
+  /** 有子节点写了 `zIndex`：它们只在这里面排先后。 */
+  stacks = false
   /** 元素自己的状态（滚动位置、输入内容、列表的行……）。 */
   own: any = null
   /** 最近一次量到的位置和大小。 */

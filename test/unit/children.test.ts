@@ -180,3 +180,33 @@ for (const depth of [0, 7, 8, 9, 10]) {
     }
   })
 }
+
+test('可选中的视图：里面的文字都能选，标了 none 的除外；关掉后恢复', async () => {
+  const on = signal(true)
+  const text = (props: any) => part({ tag: 'text', ...props })
+  const texts = ownerRoot(() => {
+    const list = [text({}), text({ __base: { userSelect: 'none' } })]
+    insert(page, [part({ selectable: () => on() }, part({}, ...list)), text({})])
+    return [...list, page.children[1]]
+  })
+  const picked = () => texts.map((n: Node) => !!n.data!.z)
+  await settle()
+  assert.deepEqual(picked(), [true, false, false])
+  on.set(false)
+  await settle()
+  assert.deepEqual(picked(), [false, false, false])
+})
+
+test('zIndex 只在同一个上级里排先后', async () => {
+  const z = signal<number | undefined>(undefined)
+  const [early, late] = ownerRoot(() => [part({}, part({ __base: { zIndex: -1 } })), part({}, part({ __base: () => ({ zIndex: z() }) }))])
+  ownerRoot(() => insert(page, [early, late]))
+  await settle()
+  check()
+  const isolated = (n: Node) => n.data!.s.includes('isolation:isolate')
+  assert.deepEqual([isolated(page), isolated(early), isolated(late)], [false, true, false])
+  z.set(2)
+  await settle()
+  check()
+  assert.equal(isolated(late), true)
+})

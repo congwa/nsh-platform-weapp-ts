@@ -23,7 +23,6 @@ interface Around {
   looks(...names: (string | false | null | undefined)[]): Props
   focused: Accessor<boolean>
   readOnly(): boolean
-  request(): number
   anchor(pos: number): Promise<any>
   cell(): number
   lineHeight(): number
@@ -33,8 +32,9 @@ interface Around {
 
 export function completions(props: Props, o: Around) {
   const { model: m } = o
-  /** 这次请求从哪里开始、收到了什么。 */
-  let session: { id: number; start: number; entries: Entry[] | null; incomplete: boolean } | null = null
+  /** 这次请求从哪里开始、收到了什么；`old` 是请求时的文本，`since` 是那以后的改动。 */
+  let session: { id: number; start: number; entries: Entry[] | null; incomplete: boolean; typing: boolean; old: string; since: Edit[][] } | null = null
+  let requests = 0
   const hits = signal<Hit[]>([])
   const chosen = signal(0)
   const anchor = signal<any>(null)
@@ -54,7 +54,8 @@ export function completions(props: Props, o: Around) {
     if (!props.onCompletionRequest || o.readOnly()) return
     const offset = caret()
     const start = trigger === 'character' ? offset : wordStart()
-    session = { id: o.request(), start, entries: session?.start === start ? session.entries : null, incomplete: false }
+    const again = session?.start === start && trigger !== 'invoked' ? session : null
+    session = { id: ++requests, start, entries: again?.entries || null, incomplete: !!again?.incomplete, typing: again ? again.typing : trigger === 'typing', old: m.text, since: [] }
     clearGhost()
     props.onCompletionRequest({ id: session.id, offset, position: m.position(offset), query: m.text.slice(start, offset), queryStart: start, trigger, character })
   }
@@ -76,7 +77,15 @@ export function completions(props: Props, o: Around) {
   const present = (id: number, items: Item[], incomplete?: boolean | null) => {
     if (!session || session.id !== id) return
     if (!items?.length) return close()
-    const spot = (r: Range) => [m.offset(r.start), m.offset(r.end)]
+    // 应用给的位置是请求时的，那以后打的字要算进去。
+    const { old, since } = session
+    const lines = old.split('\n')
+    const at = (p: { line: number; column: number }, after: boolean) => {
+      const line = Math.min(lines.length - 1, p.line)
+      const before = lines.slice(0, line).reduce((n, l) => n + l.length + 1, 0)
+      return since.reduce((pos, edits) => mapped(pos, edits, after), before + Math.min(lines[line].length, p.column))
+    }
+    const spot = (r: Range) => [at(r.start, false), at(r.end, true)]
     session.incomplete = !!incomplete
     session.entries = items.map((item) => {
       const [from, to] = item.range ? spot(item.range) : [session.start, caret()]
@@ -105,9 +114,23 @@ export function completions(props: Props, o: Around) {
     props.onCompletionAccept?.({ item })
   }
 
+  function complete(text: string, cut: number) {
+    const mark = (props.completionTriggerCharacters || []).find((c: string) => text && c.endsWith(text) && m.text.slice(caret() - c.length, caret()) === c)
+    if (mark) return ask('character', mark)
+    const word = !!text && [...text].every((c) => m.isWord(c))
+    // 还没答复的不再问，答复来了按那时的字筛选。
+    if (session) {
+      // 把这个词删光了就是不要了。
+      if (session.typing && !text && caret() === session.start) close()
+      else if (session.incomplete && (word || cut)) ask('typing')
+      else filter()
+    } else if (word && !m.isWord(m.text[caret()] || '')) ask('typing')
+  }
+
   // 接着写的文字 ----
   const ghost = signal<string | null>(null)
   let asked = 0
+  let inlines = 0
   let timer: any
   cleanup(() => clearTimeout(timer))
   function clearGhost() {
@@ -119,7 +142,7 @@ export function completions(props: Props, o: Around) {
     if (!props.onInlineCompletionRequest || o.readOnly()) return
     timer = setTimeout(() => {
       if (untracked(isOpen) || !untracked(o.focused) || m.main.a !== m.main.h) return
-      asked = o.request()
+      asked = ++inlines
       props.onInlineCompletionRequest({ id: asked, offset: caret(), position: m.position(caret()) })
     }, props.inlineCompletionDelay ?? 300)
   }
@@ -172,6 +195,7 @@ export function completions(props: Props, o: Around) {
     edited(edits: Edit[]) {
       clearGhost()
       if (!session) return
+      session.since.push(edits)
       session.start = mapped(session.start, edits, false)
       session.entries = session.entries?.map((e) => ({ item: e.item, from: mapped(e.from, edits, false), to: mapped(e.to, edits, true), extra: e.extra?.map((x) => ({ ...x, from: mapped(x.from, edits, false), to: mapped(x.to, edits, false) })) || null })) || null
     },
@@ -191,15 +215,10 @@ export function completions(props: Props, o: Around) {
       return true
     },
     typed(text: string, cut: number) {
-      idle()
       if (!props.completion) return
-      const mark = (props.completionTriggerCharacters || []).find((c: string) => text && c.endsWith(text) && m.text.slice(caret() - c.length, caret()) === c)
-      if (mark) return ask('character', mark)
-      const word = !!text && [...text].every((c) => m.isWord(c))
-      if (session?.entries) {
-        if (session.incomplete && (word || cut)) ask('typing')
-        else filter()
-      } else if (word && !m.isWord(m.text[caret()] || '')) ask('typing')
+      complete(text, cut)
+      // 列表的请求会取消等着的这一次，所以排在它后面。
+      idle()
     },
   }
 }

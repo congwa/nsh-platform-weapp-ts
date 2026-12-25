@@ -466,7 +466,7 @@ export function Editor(props: Props): Node {
   const swap = (x: Match, text: string) => ({ from: x.from, to: x.to, text: replacement(x, text, !!once(query)?.regex) })
 
   // 命令 ----------------------------------------------------------------------
-  let requests = 0
+  let definitions = 0
   const boundsAt = (from: number, to: number) => {
     const page = pageRect()
     const [a, b] = [pointOf(from), pointOf(to)]
@@ -520,7 +520,7 @@ export function Editor(props: Props): Node {
       case 'showCompletions': return complete.ask('invoked')
       case 'goToDefinition': {
         const pos = m.main.h
-        return void props.onDefinitionRequest?.({ id: ++requests, position: m.position(pos), offset: pos, range: wordRange(pos), trigger: 'key' })
+        return void props.onDefinitionRequest?.({ id: ++definitions, position: m.position(pos), offset: pos, range: wordRange(pos), trigger: 'key' })
       }
       case 'showCodeActions': return void caretBounds().then((bounds) => props.onCodeActionRequest?.({ range: { start: m.position(low(m.main)), end: m.position(high(m.main)) }, position: m.position(m.main.h), bounds }))
     }
@@ -531,7 +531,6 @@ export function Editor(props: Props): Node {
   // 补全 ----------------------------------------------------------------------
   const complete = completions(props, {
     model: m, act, looks, focused, readOnly,
-    request: () => ++requests,
     anchor: async (pos: number) => {
       await measureAll([box].filter((n) => n?.mounted))
       return boundsAt(pos, pos)[0].pageBounds
@@ -1069,7 +1068,7 @@ export function Editor(props: Props): Node {
     presentCompletions: complete.present, hideCompletions: complete.close,
     presentInlineCompletion: complete.presentGhost, hideInlineCompletion: complete.clearGhost,
     presentDefinitionLink(id: number, r: Range) {
-      if (id !== requests) return
+      if (id !== definitions) return
       link = { item: null, from: spot(r.start), to: spot(r.end) }
       bump(markRev)
     },

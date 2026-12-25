@@ -3,6 +3,7 @@
 // 变换、阴影、滤镜、渐变由几个工具类拼成一个 CSS 属性，在表里分开放，写出时再合并。
 
 import { formatColor, parseColor, splitTop, withAlpha } from './color.ts'
+import { springCss } from './spring.ts'
 import { length, substitute, tokenText } from './theme.ts'
 
 /** 样式依赖的环境。 */
@@ -235,27 +236,37 @@ export function gradientOf(sheet: Sheet): string {
   return `${sheet.gradient}${stops.join(',')})`
 }
 
+const COLOR_NAMES = 'color,background-color,border-color,outline-color,text-decoration-color,fill,stroke'
+const SHAPES = 'border-radius,border-width,outline-width'
+// 官方的 `all` 不含宽高和位置：它们立刻变。
 const TRANSITIONS: Record<string, string> = {
-  shadow: 'box-shadow', shape: 'border-radius', translate: 'transform', scale: 'transform', rotate: 'transform',
-  colors: 'color,background-color,border-color,outline-color,text-decoration-color,fill,stroke',
-  default: 'color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,opacity,box-shadow,transform,-webkit-backdrop-filter,backdrop-filter,filter',
+  shadow: 'box-shadow', shape: SHAPES, translate: 'transform', scale: 'transform', rotate: 'transform',
+  colors: COLOR_NAMES,
+  default: `${COLOR_NAMES},opacity,box-shadow,transform,-webkit-backdrop-filter,backdrop-filter,filter`,
+  all: `${COLOR_NAMES},opacity,box-shadow,transform,${SHAPES},-webkit-clip-path,clip-path,-webkit-mask-image,mask-image,filter`,
 }
 const kebab = (key: string) => key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())
-const easing = (v: string) => (String(v).startsWith('spring(') ? 'cubic-bezier(.22,1.2,.36,1)' : v)
-/** `spring(刚度,阻尼,质量)` 停下来要多久：不看 `duration`。 */
-const springTime = (v: any): number | null => {
+/** `spring(刚度,阻尼,质量)`：时长由弹簧定，不看 `duration`。 */
+const springOf = (v: any) => {
   const m = /^spring\(([\d.]+)[,\s]+([\d.]+)(?:[,\s]+([\d.]+))?\)$/.exec(String(v))
-  if (!m) return null
-  const [k, c, mass] = [Number(m[1]), Number(m[2]), Number(m[3] ?? 1)]
-  const [w, d] = [Math.sqrt(k / mass), c / (2 * mass)]
-  return Math.round((Math.log(1000) / (d > w ? d - Math.sqrt(d * d - w * w) : d)) * 1000)
+  return m && springCss(Number(m[1]), Number(m[2]), Number(m[3] ?? 1))
+}
+
+/** `200`、`"200ms"`、`"0.2s"` → 毫秒。 */
+export const inMs = (v: any) => (parseFloat(v) || 0) * (/[\d.]s$/.test(String(v)) ? 1000 : 1)
+
+/** 过渡多长（不算延迟），0 是不过渡。类名 `transition-*` 没写时长时是 150；`style` 里没写就是 0。 */
+export function transitionMs(sheet: Sheet): number {
+  if (sheet.transitionProperty === 'none') return 0
+  const { transitionDuration: own } = sheet
+  return springOf(sheet.transitionTimingFunction)?.ms ?? (own === undefined || own === null ? (sheet.transitionTimed ? 150 : 0) : inMs(own))
 }
 
 const SKIP = new Set([
   'tx', 'ty', 'sx', 'sy', 'rx', 'ry', 'rz', 'kx', 'ky', 'leading', 'spaceImportant', 'shadowAlpha', 'insetShadowAlpha', 'textShadowColor', 'textShadowAlpha', 'dropShadowColor', 'dropShadowAlpha', 'rotate', 'transform', 'shadow', 'boxShadow', 'insetShadow', 'insetShadowColor', 'ring', 'ringColor', 'ringInset', 'ringOffset', 'ringOffsetColor', 'insetRing', 'insetRingColor', 'shadowColor',
   'gradient', 'from', 'via', 'to', 'fromAt', 'viaAt', 'toAt', 'filters', 'backdrops', 'numberOfLines', 'textOverflow', 'noWrap', 'pointerEvents', 'userSelect', 'placeholderColor', 'caretColor', 'selectionColor', 'accentColor', 'tintColor', 'objectFit', 'objectPosition',
   'glassEffect', 'glassTintColor', 'borderCurve', 'fontSmoothing', 'cursor', 'textAlignVertical', 'animationFrameRate', 'spaceX', 'spaceY', 'divideX', 'divideY', 'spaceXReverse', 'spaceYReverse', 'divideColor', 'divideStyle', 'imageRendering',
-  'transitionProperty', 'transitionDuration', 'transitionDelay', 'transitionTimingFunction', 'animationName', 'animationDuration', 'animationDelay', 'animationTimingFunction', 'animationIterationCount', 'fill', 'stroke', 'strokeWidth', 'strokeDasharray',
+  'transitionTimed', 'transitionEased', 'transitionProperty', 'transitionDuration', 'transitionDelay', 'transitionTimingFunction', 'animationName', 'animationDuration', 'animationDelay', 'animationTimingFunction', 'animationIterationCount', 'fill', 'stroke', 'strokeWidth', 'strokeDasharray',
 ])
 
 const WEBKIT = new Set(['maskImage', 'backdropFilter', 'backgroundClip', 'clipPath', 'backfaceVisibility'])
@@ -338,9 +349,11 @@ export function toCss(sheet: Sheet, env: Env, text = false): string {
   }
   if (sheet.backdrops) put('backdropFilter', Object.values(sheet.backdrops).join(' '))
   if (sheet.glassEffect && sheet.glassEffect !== 'none' && !sheet.backdrops && !sheet.backdropFilter) put('backdropFilter', 'blur(20px)')
-  if (sheet.transitionProperty && sheet.transitionProperty !== 'none' && !env.reduceMotion) {
-    const names = String(sheet.transitionProperty).split(',').map((x) => TRANSITIONS[x.trim()] || kebab(x.trim()))
-    out.push(`transition-property:${names.join(',')}`, `transition-duration:${ms(springTime(sheet.transitionTimingFunction) ?? sheet.transitionDuration ?? 150)}`, `transition-timing-function:${easing(sheet.transitionTimingFunction ?? 'cubic-bezier(.4,0,.2,1)')}`)
+  const time = env.reduceMotion ? 0 : transitionMs(sheet)
+  if (time > 0) {
+    const names = String(sheet.transitionProperty ?? 'all').split(',').map((x) => TRANSITIONS[x.trim()] || kebab(x.trim()))
+    const curve = springOf(sheet.transitionTimingFunction)?.css ?? sheet.transitionTimingFunction ?? (sheet.transitionEased ? 'cubic-bezier(.4,0,.2,1)' : 'ease')
+    out.push(`transition-property:${names.join(',')}`, `transition-duration:${ms(time)}`, `transition-timing-function:${curve}`)
     if (sheet.transitionDelay) out.push(`transition-delay:${ms(sheet.transitionDelay)}`)
   }
   if (sheet.animationName && KEYFRAMES.has(sheet.animationName) && !env.reduceMotion) {

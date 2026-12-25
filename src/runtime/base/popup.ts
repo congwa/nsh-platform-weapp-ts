@@ -1,6 +1,7 @@
 // 弹出内容的公用部分：开关状态、出现和离开、底部面板的动作、下拉的两种样子。
 
 import { keyboardFrame, reduceMotion, safeArea, windowSize } from '../core/env.ts'
+import { inMs, transitionMs } from '../style/css.ts'
 import { AnimatedValue, type AnimatedNode } from '../motion/animated.ts'
 import { afterAnswer, cleanup, computed, effect, lifecycle, look, part, show, signal, untracked, type Accessor, type Node, type Props, type Sheet, type Signal } from './parts.ts'
 import { leaveBar } from './controls.ts'
@@ -119,8 +120,9 @@ export function presence(open: () => boolean, looks: Looks): Presence {
         if (reduceMotion() || !has(looks.endingClass, looks.endingStyle)) return finish()
         status.set('ending')
         later(() => {
-          const { transitionDuration = 0, transitionDelay = 0, transitionProperty } = self.node?.sheet || {}
-          later(finish, transitionProperty === undefined && !transitionDuration ? 0 : Math.min(EXIT_CAP, (Number(transitionDuration) || 150) + (Number(transitionDelay) || 0)))
+          const sheet = self.node?.sheet || {}
+          const time = transitionMs(sheet)
+          later(finish, time ? Math.min(EXIT_CAP, time + inMs(sheet.transitionDelay)) : 0)
         }, 30)
         later(finish, EXIT_CAP)
       }

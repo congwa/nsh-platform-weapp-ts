@@ -39,7 +39,7 @@ nsh test --target weapp-ts                 # 用 nsh 的无界面引擎运行应
 | --- | --- | --- |
 | `appid` | 游客号 | 命令行 `--appid` 优先 |
 | `navigation` | `"default"` | `"custom"` 时应用自己画导航栏，安全区由 `safeArea()` 给出，胶囊按钮位置在 `host.params.capsule` |
-| `keyboard` | `"adjust"` | 微信把页面上推；`"resize"` 时键盘高度交给 `keyboardFrame()` |
+| `keyboard` | `"adjust"` | 微信把页面上推；`"resize"` 时键盘高度交给 `keyboardFrame()` 和 `env(keyboard-inset-height)` |
 | `package` | `"auto"` | 主包放不下时，懒加载的代码进分包；`"main"`、`"split"` 强制 |
 | `webView` | `false` | 用 `<web-view>` 页面打开 https 链接，域名要登记为业务域名 |
 | `darkMode` | `true` | 跟随系统的深色模式 |
@@ -176,6 +176,8 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 | `ShortcutInput`、`contextMenu` | 不能录快捷键；没有右键菜单 | 小程序收不到键盘按键和右键 |
 | `Scrollbar.setTheme`、`scrollbar={外观}` | 不改变滚动条；要自己的样子，另放一个 `<Scrollbar>` | 滚动区自带的滚动条由微信画 |
 | `tooltip` | `<Tooltip open>` 才显示，别的内容不显示 | 触摸屏没有悬停，官方在手机上也不显示 |
+| 鼠标悬停才有的：代码编辑器的 `onHover`、`onHoverEnd`，日历的 `data-range-preview-*` | 不触发 | 触摸屏没有悬停 |
+| `spring(…)` 过渡、`revealSpring` | 时长和官方相同；来回晃几次的弹簧只有第一下是准的 | 用一条最接近的 `cubic-bezier`，旧的 WebView 没有 `linear()` |
 | `InputAccessoryView` | 不显示 | 微信的键盘上方不能加内容 |
 | `nsh/extensions` | 能导入；没有扩展包，安装和卸载返回“平台不支持” | 小程序不能加载外来的代码 |
 | `nsh/updater` | 对应 `wx.getUpdateManager`，下载安装包一类的方法返回“平台不支持” | 小程序的更新由微信管理 |

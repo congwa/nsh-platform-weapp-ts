@@ -116,7 +116,7 @@ export function syncEnv(): boolean {
     reduceMotion: untracked(reduceMotion),
     fontScale: untracked(fontScale),
   }
-  const insets: Record<string, number> = { 'keyboard-height': untracked(keyboardFrame).height, 'titlebar-area-height': 0, 'titlebar-area-x': 0, 'titlebar-area-y': 0, 'titlebar-area-width': size.width }
+  const insets: Record<string, number> = { 'keyboard-inset-height': untracked(keyboardFrame).height, 'titlebar-area-height': 0, 'titlebar-area-x': 0, 'titlebar-area-y': 0, 'titlebar-area-width': size.width }
   for (const side of ['top', 'right', 'bottom', 'left'] as const) insets[`safe-area-inset-${side}`] = inset[side]
   const key = JSON.stringify([next, insets, untracked(themeVersion)])
   if (key === synced) return false

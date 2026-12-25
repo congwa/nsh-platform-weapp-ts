@@ -4,6 +4,7 @@
 
 import { formatColor, parseColor, type Rgba } from '../style/color.ts'
 import { bezierCss, cssEasing, ease, reversed, type EasingValue } from './easing.ts'
+import { springAt } from '../style/spring.ts'
 import { motions } from './presets.ts'
 import { isLive, type Live } from '../style/css.ts'
 import { pending, setEntering, setOnUse, touchMoved, transitions, users, whenPainted, afterCommit, live as liveNodes } from '../core/tree.ts'
@@ -290,30 +291,6 @@ export const plain = (v: any): any => (isLive(v) ? v.live() : v)
 
 export interface Spec { type: 'timing' | 'spring' | 'decay'; to?: number; duration?: number; delay?: number; easing?: EasingValue; stiffness?: number; damping?: number; mass?: number; velocity?: number; deceleration?: number; clamp?: [number, number]; bounce?: number; frameRate?: number }
 interface Motion { value: number; velocity: number; done: boolean }
-
-export function springAt(x0: number, v0: number, k: number, c: number, m: number, t: number): [number, number] {
-  const w0 = Math.sqrt(k / m)
-  const zeta = c / (2 * Math.sqrt(k * m))
-  if (zeta < 1) {
-    const wd = w0 * Math.sqrt(1 - zeta * zeta)
-    const b = (v0 + zeta * w0 * x0) / wd
-    const e = Math.exp(-zeta * w0 * t)
-    const [s, co] = [Math.sin(wd * t), Math.cos(wd * t)]
-    return [e * (x0 * co + b * s), e * ((b * wd - zeta * w0 * x0) * co - (x0 * wd + zeta * w0 * b) * s)]
-  }
-  if (Math.abs(zeta - 1) < 1e-9) {
-    const e = Math.exp(-w0 * t)
-    const b = v0 + w0 * x0
-    return [e * (x0 + b * t), e * (b - w0 * (x0 + b * t))]
-  }
-  const s = Math.sqrt(zeta * zeta - 1)
-  const r1 = -w0 / (zeta + s)
-  const r2 = -w0 * (zeta + s)
-  const c1 = (v0 - r2 * x0) / (r1 - r2)
-  const c2 = x0 - c1
-  const [e1, e2] = [Math.exp(r1 * t), Math.exp(r2 * t)]
-  return [c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2]
-}
 
 /** `t` 是开始以来的毫秒。 */
 function driver(spec: Spec, from: number, velocity: number): (t: number) => Motion {
