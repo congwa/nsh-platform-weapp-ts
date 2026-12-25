@@ -384,11 +384,26 @@ for (const tag of ['input', 'textarea']) {
   }
 }
 const BUILTIN = Object.fromEntries(Object.keys(builtins).map((tag) => [tag, `/builtin/${tag}`]))
-for (const [tag, { template, properties = {}, observers = {}, methods = {}, attached }] of Object.entries(builtins)) {
+/** 微信的内置组件都接受 `aria-*`，写到自己的元素上。 */
+const ARIA = ['role', 'label', 'hidden', 'checked', 'disabled', 'selected', 'expanded', 'haspopup', 'valuenow', 'valuemin', 'valuemax', 'valuetext', 'pressed', 'current', 'busy', 'invalid']
+const ariaKey = (name) => `aria${name[0].toUpperCase()}${name.slice(1)}`
+const aria = Object.fromEntries(ARIA.map((name) => [ariaKey(name), { type: null, value: '', observer(value) { speak(this, name, value) } }]))
+/** 还没有挂上时没有元素，`attached` 里再写一遍。 */
+function speak(component, name, value) {
+  const host = hostOf(component)
+  if (!host) return
+  if (value === '' || value === null || value === undefined) host.removeAttribute(`aria-${name}`)
+  else host.setAttribute(`aria-${name}`, String(value))
+}
+for (const [tag, { template, properties: own = {}, observers = {}, methods = {}, attached }] of Object.entries(builtins)) {
+  const properties = { ...aria, ...own }
   const path = `builtin/${tag}`
   space.addComponentStaticConfig(path, { component: true })
   space.addCompiledTemplate(path, { groupList: templates, content: templates[template ? 'harness/slot' : 'harness/empty'] })
-  space.componentEnv(path, ({ Component }) => Component({ properties, observers, methods, lifetimes: { attached() { if (attached) attached.call(this) } } }))
+  space.componentEnv(path, ({ Component }) => Component({ properties, observers, methods, lifetimes: { attached() {
+    for (const name of ARIA) if (this.data[ariaKey(name)] !== '') speak(this, name, this.data[ariaKey(name)])
+    if (attached) attached.call(this)
+  } } }))
 }
 
 // 组件和页面 -------------------------------------------------------------

@@ -234,7 +234,7 @@ export function Pagination(props: Props) {
         if (typeof item === 'number') {
           const on = computed(() => current() === item)
           return part(
-            { ...look_, role: 'button', disabled: () => !!props.disabled, accessibilityState: () => ({ selected: on() }), onPress: () => go(item) },
+            { ...look_, role: 'button', disabled: () => !!props.disabled, accessibilityState: () => ({ selected: on(), current: on() ? 'page' : undefined }), onPress: () => go(item) },
             drawn(() => props.renderItem, () => ({ kind: 'page', page: item, current: on(), disabled: !!props.disabled }), () => part({ tag: 'text' }, String(item))),
           )
         }

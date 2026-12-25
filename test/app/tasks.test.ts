@@ -35,6 +35,7 @@ test('打开详情是一个新的原生页面', opts, async () => {
 test('开关切换后，状态写回列表', opts, async () => {
   await p.tap('Done')
   await p.until(`[...pages.at(-1).element.querySelectorAll('view')].some((e) => /translate\\(20px/.test(e.getAttribute('style')))`)
+  assert.equal(await p.evaluate(`pages.at(-1).element.querySelector('[aria-role=switch]').getAttribute('aria-checked')`), 'true')
 })
 
 test('确认删除后返回，列表里没有它', opts, async () => {

@@ -97,6 +97,8 @@ test('滑块拖动', skip, async () => {
   await p.drag([x, y], [x + 150, y])
   const value = Number(await p.evaluate(`pages.at(-1).element.innerText.match(/滑块 (\\d+)/)[1]`))
   assert.ok(value > 50 && value < 75, `滑块 ${value}`)
+  const spoken = await p.evaluate(`(() => { const e = pages.at(-1).element.querySelector('[aria-role=slider]'); return ['valuenow', 'valuetext', 'valuemax'].map((n) => e.getAttribute('aria-' + n)).join() })()`)
+  assert.equal(spoken, `${value},${value},100`)
 })
 
 test('开发版的错误提示能点掉', skip, async () => {

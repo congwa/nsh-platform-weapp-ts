@@ -60,6 +60,29 @@ test('文档和十万行的表格', skip, async () => {
   assert.deepEqual(await p.errors(), [])
 })
 
+test('富文本：滚到还没有建的一段，停在正中间', skip, async () => {
+  await p.tap('长文')
+  await p.waitText('第 0 段')
+  const off = `(() => { const e = [...document.querySelectorAll('text')].find((e) => e.textContent === '目标'); let s = e; while (s && !(s.scrollHeight > s.clientHeight + 500)) s = s.parentElement; if (!s) return null; const [a, b] = [e, s].map((n) => n.getBoundingClientRect()); return Math.abs(a.y + a.height / 2 - b.y - b.height / 2) })()`
+  for (let i = 0; i < 2; i++) {
+    await p.tap('居中')
+    await p.until(`${off} !== null && ${off} < 3`, '停在正中间')
+    await sleep(500)
+    assert.ok((await p.evaluate(off)) < 3, '停下后没有再移开')
+    await p.tap('回顶')
+    await p.waitText('第 0 段')
+  }
+})
+
+test('分栏：手柄的内容随按下重画，拖动不中断', skip, async () => {
+  await p.tap('分栏')
+  await p.waitText('分栏 未拖')
+  const [x, y] = await p.until(`(() => { const e = [...document.querySelectorAll('text')].find((e) => e.textContent === '柄'); if (!e) return null; const b = e.getBoundingClientRect(); return b.x > 90 && [b.x + b.width / 2, b.y + b.height / 2] })()`, '手柄到位')
+  await p.drag([x, y], [x + 60, y])
+  await p.waitText('分栏 160/214')
+  await p.waitText('柄')
+})
+
 test('停靠区：宽屏时分栏占满', { ...skip, timeout: 40000 }, async () => {
   const wide = await open(path.join(import.meta.dirname, '../apps/editors'), { width: 1024, height: 768 })
   try {

@@ -221,23 +221,28 @@ function view(props: Props, session: RichEditorSession): Node {
   const shift = (): Point | null => (content?.rect ? { x: origin.x, y: origin.y - ((scroller.own?.offset.y || 0) - origin.scroll) } : null)
 
   // 滚动 ----------------------------------------------------------------------
+  const inRange = (y: number) => Math.min(Math.max(0, once(tall) - once(size).height), Math.max(0, y))
   const goTo = (y: number, animated = false) => {
-    const to = Math.min(Math.max(0, once(tall) - once(size).height), Math.max(0, y))
+    const to = inRange(y)
     if (Math.abs(to - once(scrollY)) < 0.5) return
     if (!animated) scrollY.set(to)
     scrollTo(scroller, 0, to, animated && !once(reduceMotion))
   }
-  let wanted: (() => boolean) | null = null
-  /** 位置量好以后再滚；`go` 返回 false 时还没有量到，等下一次。 */
-  const later = (go: () => boolean) => {
+  type Go = (changed: boolean) => boolean
+  let wanted: Go | null = null
+  /** 动画滚动的终点：到了再核对一次，路上新建的内容会改变位置。 */
+  let landing: { at: number; go: Go } | null = null
+  /** 位置量好以后再滚；`go` 返回 false 时还没有量到，或量到的还在变，等下一次。 */
+  const later = (go: Go) => {
     wanted = go
+    landing = null
     survey()
   }
   let tries = 0
   function settled(changed: boolean) {
     if (!wanted || !once(size).height) return
     const go = wanted
-    if (go() || (!changed && ++tries > 3)) {
+    if (go(changed) || (!changed && ++tries > 3)) {
       tries = 0
       if (wanted === go) wanted = null
     } else survey()
@@ -253,7 +258,8 @@ function view(props: Props, session: RichEditorSession): Node {
     return cell !== undefined ? boxOf(cell) || null : caretBox(s.head, up)
   }
   function follow() {
-    later(() => {
+    let moved = false
+    later((changed) => {
       const { selection } = core.state
       if (core.prop('handleScrollToSelection', (f) => f(core.view))) return true
       const box = targetOf(selection)
@@ -262,6 +268,7 @@ function view(props: Props, session: RichEditorSession): Node {
         if (at < 0 || boxOf(tree.of(DOC)[at].id)) return true
         // 所在的那一块还没有建：先滚过去。建了还没量到的，等一下就有。
         if (!built(at)) goTo(estimate(at) - once(size).height / 2)
+        moved = true
         return false
       }
       const { height } = once(size)
@@ -272,7 +279,11 @@ function view(props: Props, session: RichEditorSession): Node {
       if (box.y - above < top) goTo(box.y - above)
       else if (box.y + box.height + below > top + height) goTo(box.y + box.height + below - height)
       sideways(selection, box)
-      return true
+      // 滚过之后，上面新建的内容量出来，位置还会变。
+      const still = Math.abs(once(scrollY) - top) < 0.5
+      if (still) return !(moved && changed)
+      moved = true
+      return false
     })
   }
   /** 表格横着滚过去时，把光标所在的格子滚出来。 */
@@ -286,7 +297,12 @@ function view(props: Props, session: RichEditorSession): Node {
     const by = target.x < view.x ? target.x - view.x : target.x + target.width > view.x + view.width ? target.x + target.width - view.x - view.width : 0
     if (Math.abs(by) > 0.5) scrollTo(scroll, Math.max(0, scroll.own.offset.x + by), 0, false)
   }
-  const scrolled = () => scrollY.set(Math.max(0, scroller.own.offset.y))
+  const scrolled = () => {
+    scrollY.set(Math.max(0, scroller.own.offset.y))
+    if (!landing) return
+    if (scroller.own.dragging) landing = null
+    else if (Math.abs(once(scrollY) - landing.at) <= 1) later(landing.go)
+  }
   let height = 0
   effect(() => {
     const next = size().height
@@ -1194,21 +1210,29 @@ function view(props: Props, session: RichEditorSession): Node {
     setScrollOffset: (p: Point) => Number.isFinite(p?.y) && later(() => (goTo(p.y), true)),
     scrollToPosition(pos: number, options?: { block?: string; animated?: boolean } | null) {
       if (!inside('scrollToPosition', pos)) return
-      later(() => {
+      let animated = options?.animated ?? true
+      const place = (y: number, tall: number) => {
+        const { height } = once(size)
+        const [top, end] = [once(scrollY), y + tall - height]
+        return inRange({ start: y, center: (y + end) / 2, end }[options?.block || ''] ?? Math.min(Math.max(top, Math.min(y, end)), Math.max(y, end)))
+      }
+      later(function go(changed): boolean {
         const at = blockAround(pos)
-        const box = nodeBox(pos) || caretBox(pos)
-        if (!box && at >= 0 && !boxOf(tree.of(DOC)[at].id)) {
-          if (!built(at)) goTo(estimate(at))
+        const box = nodeBox(pos) || caretBox(pos) || (at >= 0 ? boxOf(tree.of(DOC)[at].id) : null)
+        if (!box) {
+          if (at < 0) return true
+          if (!built(at)) goTo(place(estimate(at), pitches()[at]))
           return false
         }
-        const own = box || (at >= 0 ? boxOf(tree.of(DOC)[at].id) : null)
-        if (!own) return true
-        const { height } = once(size)
-        const top = once(scrollY)
-        const end = own.y + own.height - height
-        const to = { start: own.y, center: (own.y + end) / 2, end }[options?.block || ''] ?? Math.min(Math.max(top, Math.min(own.y, end)), Math.max(own.y, end))
-        goTo(to, options?.animated ?? true)
-        return true
+        const to = place(box.y, box.height)
+        if (Math.abs(to - once(scrollY)) < 0.5) return !changed
+        // 还在量的时候不开始动画，不然中途换终点。
+        if (animated && changed) return false
+        const glide = animated && !once(reduceMotion)
+        animated = false
+        goTo(to, glide)
+        if (glide) landing = { at: to, go }
+        return glide
       })
     },
     async setDocJson(doc: any) {

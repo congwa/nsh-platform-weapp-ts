@@ -86,6 +86,8 @@ export async function open(app: string, options: any = {}) {
     const html = await htmlOf(project, { ...options, query: options.api ? `?api=${encodeURIComponent(origin)}` : options.query })
 
     const child = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--no-first-run', '--disable-gpu', '--hide-scrollbars', `--user-data-dir=${path.join(work, 'chrome')}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    // 主进程退出后，它的后代还会占着这根管道，不放开的话测试进程退不出去。
+    closers.push(async () => void child.stderr.destroy())
     // Chrome 可能已经自己退出了，那时不会再有 exit 事件。
     closers.push(() => new Promise<void>((done) => (child.exitCode !== null || child.signalCode !== null ? done() : (child.on('exit', () => done()), void child.kill()))))
     const debug = await new Promise<string>((done, fail) => {

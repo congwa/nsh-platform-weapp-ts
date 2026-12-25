@@ -11,11 +11,11 @@ export const LEVELS = 10
 const SPANS = 6
 
 const TOUCH = 'bindtap="onTap" bindtouchstart="onTouchStart" bindtouchend="onTouchEnd" bindtouchcancel="onTouchCancel"'
-const ARIA = 'aria-role="{{n.y.r}}" aria-label="{{n.y.l}}" aria-hidden="{{n.y.h}}" aria-checked="{{n.y.c}}" aria-disabled="{{n.y.d}}" aria-selected="{{n.y.s}}" aria-expanded="{{n.y.e}}" aria-haspopup="{{n.y.p}}" aria-valuenow="{{n.y.n}}" aria-valuemin="{{n.y.m}}" aria-valuemax="{{n.y.x}}"'
+const ARIA = 'aria-role="{{n.y.r}}" aria-label="{{n.y.l}}" aria-hidden="{{n.y.h}}" aria-checked="{{n.y.c}}" aria-disabled="{{n.y.d}}" aria-selected="{{n.y.s}}" aria-expanded="{{n.y.e}}" aria-haspopup="{{n.y.p}}" aria-valuenow="{{n.y.n}}" aria-valuemin="{{n.y.m}}" aria-valuemax="{{n.y.x}}" aria-valuetext="{{n.y.t||\'\'}}" aria-pressed="{{n.y.a||\'\'}}" aria-current="{{n.y.u||\'\'}}" aria-busy="{{!!n.y.b}}" aria-invalid="{{!!n.y.i}}"'
 /** 图片、输入框这些很少写无障碍属性的元素。 */
 const LABEL = 'aria-role="{{n.y?n.y.r:\'\'}}" aria-label="{{n.y?n.y.l:\'\'}}" aria-hidden="{{n.y?n.y.h:false}}"'
 const ID = 'data-i="{{n.i}}"'
-const FIELD = `aria-label="{{n.f.al}}" value="{{n.f.v}}" placeholder="{{n.f.ph}}" placeholder-style="{{n.f.pc}}" maxlength="{{n.f.mx}}" disabled="{{n.f.ro}}" focus="{{n.f.fo}}" selection-start="{{n.f.ss}}" selection-end="{{n.f.se}}" confirm-type="{{n.f.cf}}" confirm-hold="{{n.f.kh}}" adjust-position="{{n.f.ap}}" hold-keyboard="{{n.f.hk}}" cursor-spacing="16" class="f" style="{{n.f.z}}" ${ID} bindinput="onInput" bindfocus="onFocus" bindblur="onBlur" bindconfirm="onConfirm" bindselectionchange="onSelection"`
+const FIELD = `aria-label="{{n.f.al}}" aria-invalid="{{!!n.f.iv}}" value="{{n.f.v}}" placeholder="{{n.f.ph}}" placeholder-style="{{n.f.pc}}" maxlength="{{n.f.mx}}" disabled="{{n.f.ro}}" focus="{{n.f.fo}}" selection-start="{{n.f.ss}}" selection-end="{{n.f.se}}" confirm-type="{{n.f.cf}}" confirm-hold="{{n.f.kh}}" adjust-position="{{n.f.ap}}" hold-keyboard="{{n.f.hk}}" cursor-spacing="16" class="f" style="{{n.f.z}}" ${ID} bindinput="onInput" bindfocus="onFocus" bindblur="onBlur" bindconfirm="onConfirm" bindselectionchange="onSelection"`
 
 const span = (level: number) => (level > SPANS ? '' : `<template is="u${level}" wx:for="{{n.o}}" wx:key="*this" data="{{n:n.c[item]}}"/>`)
 const inline = `<block wx:if="{{n.x}}">{{n.x}}</block>${span(1)}`

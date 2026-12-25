@@ -18,16 +18,18 @@ beforeCommit.push(() => {
   for (const [node, was] of described) if (labelOf(node) !== was) touch(node)
 })
 
+/** 有取值范围的元素。 */
+const RANGES = new Set(['adjustable', 'progressbar', 'spinbutton', 'scrollbar'])
 /**
- * 读出来的名字。小程序没有单独的说明和取值文字，依次接在名字后面；
- * 有说明、没有名字的用里面的文字。
+ * 读出来的名字。小程序没有单独的说明，接在名字后面；取值文字只有滑块、进度条这类元素会读
+ * （`aria-valuetext`），别的也接在后面。有说明、没有名字的用里面的文字。
  */
 export function labelOf(node: Node): string {
   const { accessibilityLabel, accessibilityValue, accessibilityDescribedBy: by, accessibilityDescription, accessibilityHint, placeholder } = node.props
   const more = [(by instanceof Node && by.mounted && wordsIn(by)) || accessibilityDescription, accessibilityHint].filter(Boolean)
   // 输入框里写着的、`aria-valuenow` 里有的，不用再读一遍。
   const said = node.tag === 'input' ? node.own?.typed : accessibilityValue?.now
-  const value = accessibilityValue?.text === String(said) ? '' : accessibilityValue?.text
+  const value = accessibilityValue?.text === String(said) || RANGES.has(node.props.role) ? '' : accessibilityValue?.text
   const name = [accessibilityLabel, value].filter(Boolean)
   const label = [...(name.length || !more.length ? name : [wordsIn(node) || placeholder]), ...more].filter(Boolean).join('，')
   if (by) described.set(node, label)
@@ -55,6 +57,12 @@ function aria(node: Node): Data | null {
     n: v?.now ?? '',
     m: v?.min ?? '',
     x: v?.max ?? '',
+    // 下面几个少见，没有就不发。
+    ...(v?.text && RANGES.has(p.role) && { t: String(v.text) }),
+    ...(state.pressed != null && { a: String(state.pressed) }),
+    ...(state.current && { u: String(state.current) }),
+    ...(state.busy && { b: true }),
+    ...(state.invalid && { i: true }),
   }
 }
 

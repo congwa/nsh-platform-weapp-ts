@@ -3,7 +3,7 @@
 
 import { batch } from '../core/reactive.ts'
 import { chainOf, contains, elementOf, emit, listens, type Node } from '../core/node.ts'
-import { live, setStates, touch, tracksPress, env } from '../core/tree.ts'
+import { grip, live, setStates, touch, tracksPress, env } from '../core/tree.ts'
 import { STATE } from '../style/tailwind.ts'
 import { AnimatedValue } from '../motion/animated.ts'
 import { pinched, zoomable } from './scroll.ts'
@@ -88,7 +88,7 @@ interface Finger {
   chain: Node[]; press: Node | null; long: Node | null; clicks: number
   pan: Node | null; panScrolls: Node[]; gate: Node | null; gateScrolls: Node[]; gateState: number; pinch: Node | null
   path: Node[]; states: Node[]; samples: [number, number, number][]
-  mode: 'pan' | null; pressed: boolean; longFired: boolean; cancelled: boolean; timer: any; hold: any; locked: Node[]; from: { x?: number; y?: number }
+  mode: 'pan' | null; pressed: boolean; longFired: boolean; cancelled: boolean; timer: any; hold: any; locked: Node[]; from: { x?: number; y?: number }; letGo: () => void
 }
 interface Pair { node: Node; distance: number; angle: number; scale: number; rotation: number; fromScale: number; fromAngle: number; samples: [number, number, number][] }
 
@@ -163,7 +163,7 @@ export const touches = {
     const chain = chainAt(id)
     this.dropLost(e)
     batch(() => {
-      for (const t of e.changedTouches) down(chain, t)
+      for (const t of e.changedTouches) down(chain, t, grip(live.get(id)))
     })
   },
   /**
@@ -218,7 +218,7 @@ export const touches = {
   },
 }
 
-function down(chain: Node[], t: any) {
+function down(chain: Node[], t: any, letGo: () => void) {
   const [x, y] = [t.clientX, t.clientY]
   const time = now()
   for (const hook of pressHooks) hook(chain, x, y)
@@ -236,7 +236,7 @@ function down(chain: Node[], t: any) {
     pinch: chain.find((n) => pinches(n) || rotates(n)) || null,
     path: chain.filter(hearsTouches),
     states: chain.filter((n) => !n.props.disabled && tracksPress(n)),
-    samples: [[time, x, y]], mode: null, pressed: false, longFired: false, cancelled: false, timer: null, hold: null, locked: [], from: {},
+    samples: [[time, x, y]], mode: null, pressed: false, longFired: false, cancelled: false, timer: null, hold: null, locked: [], from: {}, letGo,
   }
   // 按在能点的节点上时，外面的不变成按下的样子。
   if (press) f.states = f.states.filter((n) => contains(press, n) || !listens(n, ...TAPS))
@@ -332,6 +332,7 @@ function lift(f: Finger, cancelled: boolean) {
   f.pressure = 0
   report(cancelled ? 'cancel' : 'end', f)
   fingers.delete(f.id)
+  f.letGo()
   clearTimeout(f.hold)
   release(f)
   unlock(f)

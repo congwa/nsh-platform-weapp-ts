@@ -582,6 +582,33 @@ function update(node: Node, patches: Patch[]) {
   }
 }
 
+/**
+ * 手指按着的节点和它的上级，各被几根手指按着。
+ * 元素离开页面后，微信不再送来这根手指的移动和抬起：按着时去掉的节点先藏起来，抬手再去掉。
+ */
+const gripped = new Map<string, number>()
+/** 还留着这种节点的上级。 */
+const keeping = new Set<Node>()
+onUnmount.push((node) => void keeping.delete(node))
+const HIDDEN = 'display:none'
+
+/** 手指按在 `node` 上。返回的函数在抬手时调用。 */
+export function grip(node: Node | undefined): () => void {
+  const keys = chainOf(node || null).map(keyOf)
+  for (const key of keys) gripped.set(key, (gripped.get(key) || 0) + 1)
+  return () => {
+    for (const key of keys.splice(0)) {
+      const left = (gripped.get(key) || 0) - 1
+      if (left > 0) gripped.set(key, left)
+      else gripped.delete(key)
+    }
+    if (!keeping.size) return
+    for (const parent of keeping) kids.add(parent)
+    keeping.clear()
+    wake()
+  }
+}
+
 function updateKids(node: Node, patches: Patch[]) {
   if (isText(node) || node.sheet.flexDirection === 'row') dirty.add(node)
   const x = plainText(node)
@@ -595,22 +622,32 @@ function updateKids(node: Node, patches: Patch[]) {
   // 子节点的先后变了，按位置定样式的要重算。
   if (node.sheet.spaceX !== undefined || node.sheet.spaceY !== undefined || node.sheet.divideX !== undefined || node.sheet.divideY !== undefined) for (const child of node.children) dirty.add(child)
   else for (const child of node.children) if (child.rules && child.rules.deps & DEPS.place) dirty.add(child)
-  if (!list.length) return clear(node, patches)
+  const kept = isText(node) || !gripped.size ? [] : (node.data.o || []).filter((key: string) => gripped.has(key) && node.data.c[key] && !list.some((child) => keyOf(child) === key))
+  if (!list.length && !kept.length) return clear(node, patches)
   if (!node.data.o) return resend(node, list, patches)
   const c: Record<string, Data | null> = node.data.c
   const o: string[] = node.data.o
   const next = list.map(keyOf)
+  for (const key of kept) {
+    // 留在原来的前一个后面：挪动元素也会打断触摸。
+    next.splice(next.indexOf(o[o.indexOf(key) - 1]) + 1, 0, key)
+    keeping.add(node)
+    if (c[key].s === HIDDEN) continue
+    c[key] = { ...c[key], s: HIDDEN }
+    patches.push({ node, key: `c.${key}`, value: c[key] })
+  }
   const here = new Set(next)
   for (const key of o) {
     if (here.has(key)) continue
     c[key] = null
     patches.push({ node, key: `c.${key}`, value: null })
   }
-  list.forEach((child, i) => {
-    if (c[next[i]] === child.data) return
-    c[next[i]] = child.data
-    patches.push({ node, key: `c.${next[i]}`, value: child.data })
-  })
+  for (const child of list) {
+    const key = keyOf(child)
+    if (c[key] === child.data) continue
+    c[key] = child.data
+    patches.push({ node, key: `c.${key}`, value: child.data })
+  }
   // `setData` 不能删字段，去掉的留下 null：攒多了整个重发一次。
   if (Object.keys(c).length > next.length * 2 + MAX_GONE) {
     for (const key of Object.keys(c)) if (!c[key]) delete c[key]
@@ -717,6 +754,8 @@ export function resetTree() {
   islands.clear()
   stale.clear()
   drifted.clear()
+  gripped.clear()
+  keeping.clear()
   bound.clear()
   users.clear()
   transitions.clear()

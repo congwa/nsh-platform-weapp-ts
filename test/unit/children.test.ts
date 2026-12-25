@@ -6,7 +6,7 @@ import { part } from '../../src/runtime/base/parts.ts'
 import { Node } from '../../src/runtime/core/node.ts'
 import { root as ownerRoot, signal, untracked, type Signal } from '../../src/runtime/core/reactive.ts'
 import { each, insert } from '../../src/runtime/core/rt.ts'
-import { adopt, commit, islands, LEVELS, mount, onWake, resetTree, setRoot, type Host } from '../../src/runtime/core/tree.ts'
+import { adopt, commit, grip, islands, LEVELS, mount, onWake, resetTree, setRoot, type Host } from '../../src/runtime/core/tree.ts'
 import '../../src/runtime/elements/view.ts'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
@@ -54,7 +54,8 @@ class Instance implements Host {
   }
   /** 画出来的样子。 */
   shape(n = this.data.n, level = 1): any {
-    return [n.i, n.s, (n.o || []).map((key: string) => (level < LEVELS ? this.shape(n.c[key], level + 1) : this.inner.get(n.c[key].i)!.shape()))]
+    // 手指按着时去掉的，藏着留到抬手。
+    return [n.i, n.s, (n.o || []).filter((key: string) => n.c[key].s !== 'display:none').map((key: string) => (level < LEVELS ? this.shape(n.c[key], level + 1) : this.inner.get(n.c[key].i)!.shape()))]
   }
 }
 const expected = (node: Node): any => [node.id, node.data!.s, node.children.filter((c) => c.tag !== 'raw').map(expected)]
@@ -130,6 +131,52 @@ for (const depth of [0, 5, 6, 7, 8, 9, 10, 17, 18, 19]) {
       }
       await settle()
       check()
+    }
+  })
+}
+
+for (const depth of [0, 7, 8, 9, 10]) {
+  test(`子节点：套 ${depth} 层，手指按着的一行去掉后藏到抬手`, async () => {
+    let seed = 11 + depth
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    const rows = signal(Array.from({ length: 6 }, (_, i) => row(i)))
+    untracked(() => list(rows, depth))
+    await settle()
+    await settle()
+    let holder = page
+    for (let i = 0; i <= depth; i++) holder = holder.children[0]
+    /** 画出来的编号，藏着的也算。 */
+    const drawn = () => {
+      const out: number[] = []
+      const visit = (from: Instance, n: any, level: number) => {
+        for (const key of n.o || []) {
+          const child = n.c[key]
+          const inside = level < LEVELS ? null : from.inner.get(child.i)!
+          out.push(child.i)
+          inside ? visit(inside, inside.data.n, 1) : visit(from, child, level + 1)
+        }
+      }
+      visit(screen, screen.data.n, 1)
+      return out
+    }
+    for (let id = 100; id < 120; id++) {
+      const at = random(6)
+      const pressed = holder.children[at]
+      const inside = pressed.children[0].children[0]
+      const [outer, inner] = [pressed.id, inside.id]
+      const letGo = grip(inside)
+      rows.set(untracked(rows).filter((_, i) => i !== at))
+      await settle()
+      check()
+      rows.set([row(id), ...untracked(rows)])
+      untracked(rows)[random(6)].width.set(random(1000))
+      await settle()
+      check()
+      assert.ok(drawn().includes(outer) && drawn().includes(inner), '还在页面上')
+      letGo()
+      await settle()
+      check()
+      assert.ok(!drawn().includes(outer) && !drawn().includes(inner), '抬手后去掉')
     }
   })
 }

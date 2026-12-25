@@ -37,6 +37,7 @@ function fieldData(node: Node, sheet: Sheet): any {
     pw: !!p.masked,
     ph: p.placeholder || '',
     al: labelOf(node) || p.placeholder || '',
+    ...(p.accessibilityState?.invalid && { iv: true }),
     pc: sheet.placeholderColor ? `color:${paintOf(sheet.placeholderColor)}` : 'color:#8e8e93',
     mx: p.maxLength ?? -1,
     ro: !!p.readonly || !!p.disabled,
