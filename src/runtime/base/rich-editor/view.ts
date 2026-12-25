@@ -16,7 +16,7 @@ import { Checkbox } from '../controls.ts'
 import { clusters } from '../editor/model.ts'
 import { grab } from '../grab.ts'
 import { floating } from '../popup.ts'
-import { afterAnswer, api, bits, cleanup, computed, effect, host, NO_REF, part, show, signal, untracked, type Accessor, type Node, type Props } from '../parts.ts'
+import { afterAnswer, api, bits, cleanup, computed, effect, host, NO_REF, kept, part, show, signal, untracked, type Accessor, type Node, type Props } from '../parts.ts'
 import { sink, type Keys } from '../sink.ts'
 import { Blocks, DOC, type Block } from './blocks.ts'
 import { createRichEditor } from './api.ts'
@@ -71,6 +71,7 @@ function view(props: Props, session: RichEditorSession): Node {
   const core = coreOf(session)
   const { schema } = core
   const once = <T>(read: () => T) => untracked(read)
+  const [layer, bubble] = [kept(() => props.contentLayer), kept(() => props.bubbleMenu)]
   const looks = (...names: (string | false | null | undefined)[]) => ({
     class: () => names.map((n) => n && props.classes?.[n]).filter(Boolean).join(' '),
     style: () => names.map((n) => n && props.styles?.[n]).filter(Boolean),
@@ -574,7 +575,7 @@ function view(props: Props, session: RichEditorSession): Node {
     }, { equals: same })
     return part(
       {
-        tag: 'overlay', ...floating({}, () => anchor, { placement: once(() => props.bubbleMenu) ? 'bottom' : 'top', offset: 10, margin: 8 }), role: 'menu',
+        tag: 'overlay', ...floating({}, () => anchor, { placement: once(bubble) ? 'bottom' : 'top', offset: 10, margin: 8 }), role: 'menu',
         __base: () => ({ flexDirection: 'row', borderRadius: 8, borderWidth: 1, borderColor: token('border'), backgroundColor: token('popover') ?? token('background'), overflow: 'hidden' }),
       },
       each(items, (name: any) => {
@@ -1158,8 +1159,8 @@ function view(props: Props, session: RichEditorSession): Node {
           spacer(() => range().above), each(shownBlocks, (item: Accessor<Block>) => block(item), (b: any) => b.id), spacer(() => range().below),
         ),
         handlesOfTable, dropLine(), handles(), anchorView(),
-        show(() => !!props.contentLayer, () => part({ pointerEvents: 'box-none', __base: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } }, () => props.contentLayer)),
-        show(() => !!props.bubbleMenu, () => part({ tag: 'overlay', ...floating({}, () => anchor, { placement: 'top', align: 'center', margin: 8 }), placement: () => props.bubbleMenuPlacement ?? 'top', offset: () => props.bubbleMenuOffset ?? 8 }, () => props.bubbleMenu)),
+        show(() => !!layer(), () => part({ pointerEvents: 'box-none', __base: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } }, layer)),
+        show(() => !!bubble(), () => part({ tag: 'overlay', ...floating({}, () => anchor, { placement: 'top', align: 'center', margin: 8 }), placement: () => props.bubbleMenuPlacement ?? 'top', offset: () => props.bubbleMenuOffset ?? 8 }, bubble)),
         editMenu(), show(editable, input),
       ),
     ),

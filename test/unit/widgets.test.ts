@@ -6,16 +6,19 @@ import { ColorPicker, ColorSlider } from '../../src/runtime/base/color.ts'
 import { DockArea } from '../../src/runtime/base/dock/index.ts'
 import { Pagination } from '../../src/runtime/base/controls.ts'
 import { OtpInput } from '../../src/runtime/base/fields.ts'
+import { AvatarGroup, Collapsible } from '../../src/runtime/base/disclosure.ts'
 import { Command } from '../../src/runtime/base/listbox.ts'
+import { Tooltip } from '../../src/runtime/base/overlays.ts'
 import { part } from '../../src/runtime/base/parts.ts'
 import { DataTable } from '../../src/runtime/base/table.ts'
 import { emit, Node, walk } from '../../src/runtime/core/node.ts'
-import { root as ownerRoot, signal, untracked } from '../../src/runtime/core/reactive.ts'
+import { cleanup, root as ownerRoot, signal, untracked } from '../../src/runtime/core/reactive.ts'
 import { bindProp, element, h, insert } from '../../src/runtime/core/rt.ts'
-import { commit, islands, live, mount, onWake, resetTree, setRoot } from '../../src/runtime/core/tree.ts'
+import { commit, islands, live, mount, onWake, resetTree, setRoot, whenPainted } from '../../src/runtime/core/tree.ts'
 import { List } from '../../src/runtime/elements/list.ts'
 import { fields } from '../../src/runtime/elements/input.ts'
 import '../../src/runtime/elements/scroll.ts'
+import '../../src/runtime/elements/surfaces.ts'
 import '../../src/runtime/elements/view.ts'
 import { Animated, createAnimatedValue, createMotion } from '../../src/runtime/motion/animated.ts'
 
@@ -54,6 +57,10 @@ beforeEach(async () => {
   islands.set(page.id, host)
   mount(page)
 })
+/** 等视图层显示完：改写成发过的内容时，输入框要分两次发。按画完算，不按时间算，机器忙时也准。 */
+const painted = async () => {
+  for (let i = 0; i < 4; i++) await new Promise<void>((done) => whenPainted(done))
+}
 const show = <T>(make: () => T) => ownerRoot(() => insert(page, untracked(make) as any))
 
 test('列表：只改内容不再报加载更多、预取和可见的行；换了行要再报', async () => {
@@ -196,9 +203,9 @@ test('验证码：应用清空后再填同一个码、开头相同的码都收�
   const type = async (value: string, clear = true) => {
     fields.input(field, { value })
     if (!clear) return
-    await sleep(60)
+    await painted()
     code.set('')
-    await sleep(60)
+    await painted()
   }
   for (const value of ['123456', '123456', '123499', '1', '1']) await type(value)
   assert.deepEqual(seen, ['123456', '123456', '123499', '1', '1'])
@@ -322,4 +329,50 @@ test('正在输入：旁边的节点增减、输入框自己的样式变了，�
   wrong.set(false)
   await sleep(5)
   assert.equal(sent(), 'ab')
+})
+
+test('应用给的一块内容只建一份：收起再展开还在，换了内容要更新', async () => {
+  const [open, other] = [signal(false), signal(false)]
+  let [made, gone] = [0, 0]
+  const field = () => {
+    made++
+    cleanup(() => void gone++)
+    return element('input')
+  }
+  show(() => Collapsible({ get open() { return open() }, get content() { return other() ? h('view', { testID: 'other' }) : field() } }))
+  await sleep(5)
+  assert.equal(made, 0)
+  open.set(true)
+  await sleep(5)
+  const inputs = () => find(page, (n) => n.tag === 'input')
+  const [first] = inputs()
+  fields.input(first, { value: '写了一半' })
+  open.set(false)
+  await sleep(5)
+  assert.equal(inputs().length, 0)
+  open.set(true)
+  await sleep(5)
+  assert.equal(inputs()[0], first)
+  assert.equal((first.data as any).f.v, '写了一半')
+  assert.deepEqual([made, gone], [1, 0])
+  other.set(true)
+  await sleep(5)
+  assert.equal(inputs().length, 0)
+  assert.equal(find(page, (n) => n.props.testID === 'other').length, 1)
+  assert.deepEqual([made, gone], [1, 1])
+})
+
+test('判断有没有给内容时不多建一份', async () => {
+  let made = 0
+  show(() => AvatarGroup({ limit: 1, get children() { return [h('view'), h('view')] }, get overflow() { made++; return h('view') } }))
+  await sleep(5)
+  assert.equal(made, 1)
+})
+
+test('tooltip：只有 <Tooltip> 会画出来，文字和别的节点不占页面的位置', async () => {
+  let [plain, tipped]: Node[] = []
+  show(() => [(plain = h('view', { tooltip: h('text', null, '提示') })), (tipped = h('view', { tooltip: Tooltip({ open: false }) }))])
+  await sleep(5)
+  assert.equal(plain.children.length, 0)
+  assert.equal(tipped.children.length, 1)
 })

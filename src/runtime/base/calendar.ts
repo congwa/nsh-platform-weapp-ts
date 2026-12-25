@@ -2,7 +2,7 @@
 
 import { timeParts, readTime, writeTime } from './fields.ts'
 import { dropdown, openState, triggerRef, type Reason } from './popup.ts'
-import { computed, drawn, effect, h, host, look, part, show, signal, texts, untracked, ownState, wire, type Accessor, type Props, named, UNNAMED } from './parts.ts'
+import { computed, drawn, effect, h, host, look, kept, part, show, signal, texts, untracked, ownState, wire, type Accessor, type Props, named, UNNAMED } from './parts.ts'
 
 const DAY = 864e5
 const YEARS = 20
@@ -281,6 +281,7 @@ export function strftime(format: string, day: number, time: number): string {
 }
 
 export function DatePicker(props: Props) {
+  const clearing = kept(() => props.clearButton)
   const enabled = () => !props.disabled
   const open = openState(props, (next, reason) => props.onOpenChange?.({ open: next, reason }), enabled)
   const isOpen = () => open() && enabled()
@@ -394,7 +395,7 @@ export function DatePicker(props: Props) {
         onPress: () => void (untracked(enabled) && open.request(!untracked(isOpen), 'triggerPress')),
       }
     }),
-    show(() => props.cleanable && date().start !== null, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: clear }, () => props.clearButton)),
+    show(() => props.cleanable && date().start !== null, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: clear }, clearing)),
     dropdown({
       props, open: isOpen, anchor: ref.node, width: ref.width,
       dismiss: (reason) => {

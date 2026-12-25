@@ -274,7 +274,13 @@ const builtins = {
     },
     observers: {
       'scrollX, scrollY': function () { this.apply() },
-      'scrollLeft, scrollTop': function () { this.move() },
+      // 微信只在值变了时滚动；`observers` 重新设一遍同样的值也会来。
+      'scrollLeft, scrollTop': function (left, top) {
+        if (left === this.left && top === this.top) return
+        this.left = left
+        this.top = top
+        this.move()
+      },
     },
     methods: {
       apply() {

@@ -8,7 +8,7 @@ import { each } from '../core/rt.ts'
 import { scrollTo } from '../input/scroll.ts'
 import { Clipboard } from '../services/device.ts'
 import { textWidth } from '../services/text.ts'
-import { api, bits, computed, drawn, effect, host, NO_REF, part, show, signal, untracked, type Accessor, type Node, type Props, type Sheet } from './parts.ts'
+import { api, bits, computed, drawn, effect, host, NO_REF, kept, part, show, signal, untracked, type Accessor, type Node, type Props, type Sheet } from './parts.ts'
 import { overscan, sameRange, slots } from './slots.ts'
 import { Columns, SORT_WIDTH } from './table-columns.ts'
 
@@ -28,6 +28,7 @@ const tsv = (v: any) => (typeof v === 'string' && /[\t\r\n"]/.test(v) ? `"${v.re
 const sameSelection = (a: Selection, b: Selection) => JSON.stringify(a) === JSON.stringify(b)
 
 export function DataTable(props: Props) {
+  const [nothing, loadingView] = [kept(() => props.empty), kept(() => props.loadingView)]
   const on = (name: string, fallback: boolean) => () => (props[name] ?? fallback) as boolean
   const [rowsSelect, columnsSelect, cellsSelect] = [on('rowSelectable', true), on('columnSelectable', true), on('cellSelectable', false)]
   const defs = () => (props.columns || []) as any[]
@@ -603,8 +604,8 @@ export function DataTable(props: Props) {
           part({ pointerEvents: 'none', __base: () => ({ position: 'absolute', top: headerHeight(), left: 0, right: 0, height: extent(), flexDirection: 'row' }) }, ...zones((zone) => overlay(zone)).map((n) => n))),
       ),
     )),
-    show(() => !count() && !props.loading, () => part({ ...looks(() => ['empty']), pointerEvents: 'box-none', __base: () => ({ position: 'absolute', top: headerHeight(), right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' }) }, () => props.empty)),
-    show(() => props.loading, () => part({ pointerEvents: 'box-none', __base: () => ({ position: 'absolute', top: headerHeight(), right: 0, bottom: 0, left: 0 }) }, () => props.loadingView)),
+    show(() => !count() && !props.loading, () => part({ ...looks(() => ['empty']), pointerEvents: 'box-none', __base: () => ({ position: 'absolute', top: headerHeight(), right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' }) }, nothing)),
+    show(() => props.loading, () => part({ pointerEvents: 'box-none', __base: () => ({ position: 'absolute', top: headerHeight(), right: 0, bottom: 0, left: 0 }) }, loadingView)),
   )
   effect(() => {
     if (!view().width) return

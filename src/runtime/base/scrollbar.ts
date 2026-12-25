@@ -86,10 +86,28 @@ function Bar(props: Props) {
   }
   let from = 0
   const along = (e: any) => (horizontal ? e.pageX : e.pageY)
+  const hold = (e: any, position: number) => {
+    from = along(e)
+    drag.set({ from: position, at: position })
+    return true
+  }
   const release = () => {
     if (!untracked(drag)) return
     drag.set(null)
     awake()
+  }
+  const dragging = {
+    onStartShouldSetResponder: () => true,
+    onResponderMove(e: any) {
+      const now = untracked(drag)
+      if (!now) return
+      const next = clamp(now.from + along(e) - from, 0, untracked(travel))
+      drag.set({ ...now, at: next })
+      go(next)
+    },
+    onResponderTerminationRequest: () => false,
+    onResponderRelease: release,
+    onResponderTerminate: release,
   }
   return host(
     props,
@@ -98,28 +116,22 @@ function Bar(props: Props) {
       pointerEvents: () => (shown() ? 'box-none' : 'none'),
     },
     part(
-      { __base: { flexGrow: 1, flexShrink: 1, flexDirection: horizontal ? 'row' : 'column' }, pointerEvents: 'box-none', onLayout: ({ bounds }: any) => rail.set(horizontal ? bounds.size.width : bounds.size.height) },
+      {
+        ...dragging, __base: { flexGrow: 1, flexShrink: 1, flexDirection: horizontal ? 'row' : 'column' },
+        // 按在轨道上：滑块的中间跳到手指下面，接着就能拖。
+        onResponderGrant(e: any) {
+          const position = clamp((horizontal ? e.locationX : e.locationY) - untracked(thumb) / 2, 0, untracked(travel))
+          hold(e, position)
+          go(position)
+          return true
+        },
+        onLayout: ({ bounds }: any) => rail.set(horizontal ? bounds.size.width : bounds.size.height),
+      },
       part(
         { pointerEvents: 'box-none', __base: () => ({ flexShrink: 0, flexDirection: horizontal ? 'row' : 'column', [horizontal ? 'width' : 'height']: thumb(), translate: horizontal ? [at(), 0] : [0, at()] }) },
         part({
           ...look(props, 'thumb'), __base: { flexGrow: 1, flexShrink: 1 },
-          onStartShouldSetResponder: () => true,
-          onResponderGrant(e: any) {
-            from = along(e)
-            const position = untracked(at)
-            drag.set({ from: position, at: position })
-            return true
-          },
-          onResponderMove(e: any) {
-            const now = untracked(drag)
-            if (!now) return
-            const next = clamp(now.from + along(e) - from, 0, untracked(travel))
-            drag.set({ ...now, at: next })
-            go(next)
-          },
-          onResponderTerminationRequest: () => false,
-          onResponderRelease: release,
-          onResponderTerminate: release,
+          ...dragging, onResponderGrant: (e: any) => hold(e, untracked(at)),
         }),
       ),
     ),

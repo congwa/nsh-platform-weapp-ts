@@ -86,7 +86,8 @@ export async function open(app: string, options: any = {}) {
     const html = await htmlOf(project, { ...options, query: options.api ? `?api=${encodeURIComponent(origin)}` : options.query })
 
     const child = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', '--no-first-run', '--disable-gpu', '--hide-scrollbars', `--user-data-dir=${path.join(work, 'chrome')}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
-    closers.push(() => new Promise((done) => (child.on('exit', done), child.kill())))
+    // Chrome 可能已经自己退出了，那时不会再有 exit 事件。
+    closers.push(() => new Promise<void>((done) => (child.exitCode !== null || child.signalCode !== null ? done() : (child.on('exit', () => done()), void child.kill()))))
     const debug = await new Promise<string>((done, fail) => {
       let text = ''
       child.on('exit', () => fail(new Error(`Chrome 没有启动：${text}`)))

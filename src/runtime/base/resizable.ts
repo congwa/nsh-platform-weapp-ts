@@ -3,7 +3,7 @@
 import { horizontalSizeClass } from '../api/device.ts'
 import { safeArea } from '../core/env.ts'
 import { each } from '../core/rt.ts'
-import { bits, cleanup, clamp, computed, context, drawn, effect, host, look, part, show, signal, untracked, type Props, type Sheet } from './parts.ts'
+import { bits, cleanup, clamp, computed, context, drawn, effect, host, look, kept, part, show, signal, untracked, type Props, type Sheet } from './parts.ts'
 
 type Axis = 'horizontal' | 'vertical'
 const MIN = 100
@@ -292,7 +292,8 @@ const widthOf = (given: any, ideal: number) => {
 /** 窗口窄的时候只显示一列，宽的时候并排。 */
 export function SplitView(props: Props) {
   const compact = () => horizontalSizeClass() === 'compact'
-  const triple = computed(() => props.content != null)
+  const content = kept(() => props.content)
+  const triple = computed(() => content() != null)
   const visibility = () => props.columnVisibility ?? 'automatic'
   const at = () => (visibility() === 'detailOnly' ? 2 : visibility() === 'doubleColumn' && triple() ? 1 : 0)
   const beside = (column: number) => (column === 0 ? (visibility() === 'doubleColumn' ? !triple() : visibility() !== 'detailOnly') : column === 1 ? visibility() !== 'detailOnly' : true)
@@ -311,9 +312,9 @@ export function SplitView(props: Props) {
       get disabled() { return compact() },
       get children() {
         return [
-          column(0, () => props.sidebar, () => widthOf(props.sidebarWidth, 200)),
-          show(triple, () => column(1, () => props.content, () => widthOf(props.contentWidth, 320))),
-          column(2, () => props.detail),
+          column(0, kept(() => props.sidebar), () => widthOf(props.sidebarWidth, 200)),
+          show(triple, () => column(1, content, () => widthOf(props.contentWidth, 320))),
+          column(2, kept(() => props.detail)),
         ]
       },
     }),

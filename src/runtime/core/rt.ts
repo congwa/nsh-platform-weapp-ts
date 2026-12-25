@@ -65,10 +65,10 @@ export function prop(node: Node, name: string, value: any) {
     if (node.mounted && had !== node.handlers.has(name) && SHAPING.test(name)) touch(node)
     return
   }
-  // 提示内容是节点时放进这个节点里，自己浮出来；触摸屏上不显示文字提示。
+  // `<Tooltip>` 放进这个节点里，自己浮出来；别的内容在触摸屏上不显示。
   if (name === 'tooltip') {
-    if (isNode(value)) place(node, [value], [], null)
-    else if (typeof value === 'function') insertInto(node, value)
+    if (typeof value === 'function') insertInto(node, () => tips(value()))
+    else if (isNode(value) && value.tag === 'hint') place(node, [value], [], null)
     return
   }
   if (value === undefined || value === null) {
@@ -82,6 +82,9 @@ export function prop(node: Node, name: string, value: any) {
   if (elementOf(node).prop?.(node, name, value) === true) return
   if (node.mounted) touch(node)
 }
+
+const tips = (value: any): any =>
+  isNode(value) ? (value.tag === 'hint' ? value : null) : Array.isArray(value) ? value.map(tips) : typeof value === 'function' ? () => tips(value()) : null
 
 /** 组件库自己的处理函数：不占用应用的 `onX`。 */
 export function hear(node: Node, name: string, fn: (...args: any[]) => any) {

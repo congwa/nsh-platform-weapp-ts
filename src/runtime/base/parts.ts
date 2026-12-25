@@ -122,6 +122,16 @@ export const show = (when: () => any, render: () => any, otherwise?: () => any) 
   return computed(() => (on() ? untracked(render) : otherwise ? untracked(otherwise) : null))
 }
 
+/**
+ * 应用给的一块内容（`footer`、`empty` 这样的属性）：第一次用到时建，留到组件销毁，
+ * 藏起来再显示还是同一份。有没有给也从这里读：直接读 `props` 会多建一份。
+ */
+export function kept(read: () => any): () => any {
+  const owner = getOwner()
+  let made: Accessor<any> | null = null
+  return () => (made ||= runWithOwner(owner, () => computed(read)))()
+}
+
 /** 事件处理完、应用的更新生效之后。 */
 export const afterAnswer = (fn: () => void) => void Promise.resolve().then(() => batch(fn))
 

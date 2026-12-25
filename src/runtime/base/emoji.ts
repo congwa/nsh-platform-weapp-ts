@@ -3,7 +3,7 @@
 import { warnOnce } from '../core/tree.ts'
 import { List } from '../elements/list.ts'
 import data from './emoji.tsv'
-import { api, bits, computed, drawn, effect, h, host, look, NO_REF, part, show, signal, untracked, valueOf, type Node, type Props } from './parts.ts'
+import { api, bits, computed, drawn, effect, h, host, look, NO_REF, kept, part, show, signal, untracked, valueOf, type Node, type Props } from './parts.ts'
 
 const GROUPS = ['recent', 'smileysEmotion', 'peopleBody', 'animalsNature', 'foodDrink', 'travelPlaces', 'activities', 'objects', 'symbols', 'flags'] as const
 type Group = (typeof GROUPS)[number]
@@ -37,6 +37,7 @@ type Row = { key: string; group: Group; header: true } | { key: string; group: G
 
 export function EmojiPicker(props: Props) {
   const all = load()
+  const nothing = kept(() => props.empty)
   const typed = valueOf<string>(() => props.query ?? undefined, () => props.defaultQuery ?? '')
   const searchable = () => props.searchable ?? true
   const query = computed(() => (searchable() ? typed().trim().toLowerCase() : ''))
@@ -192,7 +193,7 @@ export function EmojiPicker(props: Props) {
       },
       ref: (node: Node) => (list = node),
     }),
-    show(() => !cells().length, () => props.empty),
+    show(() => !cells().length, () => nothing),
     () => props.footer,
   )
   api(props, root, {

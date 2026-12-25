@@ -2,7 +2,7 @@
 
 import { reduceMotion } from '../core/env.ts'
 import { measureAll } from '../services/measure.ts'
-import { cleanup, computed, context, effect, h, host, look, part, show, signal, texts, untracked, type Accessor, type Node, type Props } from './parts.ts'
+import { cleanup, computed, context, effect, h, host, look, kept, part, show, signal, texts, untracked, type Accessor, type Node, type Props } from './parts.ts'
 
 // 展开和收起 ----------------------------------------------------------------
 
@@ -88,7 +88,8 @@ export function Collapsible(props: Props) {
   const open = computed(() => !!props.open)
   let node: Node
   const { mounted, base } = revealing(open, () => !!props.reveal, () => props.revealSpring, () => node)
-  return host(props, {}, texts(() => props.children), show(() => props.reveal, () => (node = part({ __base: base, accessibilityElementsHidden: () => !open() }, show(mounted, () => props.content))), () => show(open, () => props.content)))
+  const content = kept(() => props.content)
+  return host(props, {}, texts(() => props.children), show(() => props.reveal, () => (node = part({ __base: base, accessibilityElementsHidden: () => !open() }, show(mounted, () => content))), () => show(open, () => content)))
 }
 
 interface AccordionState { value: () => string[]; multiple: () => boolean; disabled: () => boolean; change(value: string[]): void }
@@ -126,7 +127,8 @@ export function AccordionPanel(props: Props) {
   const open = computed(() => !!item?.open())
   let node: Node = null
   const { mounted, base } = revealing(open, () => !!props.reveal, () => props.revealSpring, () => node)
-  return (node = host(props, { role: 'region', accessibilityElementsHidden: () => !open(), __base: () => (props.reveal ? base() : open() ? {} : { display: 'none' }) }, show(() => mounted() || props.keepMounted, () => props.children)))
+  const content = kept(() => props.children)
+  return (node = host(props, { role: 'region', accessibilityElementsHidden: () => !open(), __base: () => (props.reveal ? base() : open() ? {} : { display: 'none' }) }, show(() => mounted() || props.keepMounted, () => content)))
 }
 
 // 头像 ----------------------------------------------------------------------
@@ -169,10 +171,11 @@ export function Avatar(props: Props) {
   })
   const loaded = computed(() => status() === 'loaded')
   const label = () => props.accessibilityLabel ?? props.name
+  const fallback = kept(() => props.fallback)
   return host(
     props,
     { role: 'image', accessibilityLabel: label, accessibilityElementsHidden: () => !label() },
-    show(() => !loaded() && waited(), () => part({ ...look(props, 'fallback'), __base: { width: '100%', height: '100%' } }, () => props.fallback ?? h('text', null, () => initials(props.name)))),
+    show(() => !loaded() && waited(), () => part({ ...look(props, 'fallback'), __base: { width: '100%', height: '100%' } }, () => fallback() ?? h('text', null, () => initials(props.name)))),
     () => {
       const source = src()
       return source && untracked(() =>
@@ -197,8 +200,9 @@ export function items(read: () => any): any[] {
 export function AvatarGroup(props: Props) {
   const children = computed(() => props.children)
   const all = computed(() => items(children))
+  const overflow = kept(() => props.overflow)
   const limit = () => (props.limit === undefined ? Infinity : props.limit)
   const shown = () => all().slice(0, limit())
-  const more = () => (props.total ?? all().length) > Math.min(all().length, limit()) && props.overflow != null
-  return host(props, { role: 'group' }, shown, show(more, () => part({ ...look(props, 'overflow'), accessibilityLabel: () => props.overflowAccessibilityLabel }, texts(() => props.overflow))))
+  const more = () => (props.total ?? all().length) > Math.min(all().length, limit()) && overflow() != null
+  return host(props, { role: 'group' }, shown, show(more, () => part({ ...look(props, 'overflow'), accessibilityLabel: () => props.overflowAccessibilityLabel }, texts(overflow))))
 }

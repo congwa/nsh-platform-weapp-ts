@@ -5,7 +5,7 @@ import { List } from '../elements/list.ts'
 import { measureAll } from '../services/measure.ts'
 import { mainOffset, scrollTo } from '../input/scroll.ts'
 import { dropdown, openState, triggerRef, type Reason } from './popup.ts'
-import { afterAnswer, api, bits, computed, drawn, effect, h, host, look, NO_REF, part, show, signal, untracked, valueOf, ownState, wire, type Accessor, type Node, type Props, named, UNNAMED } from './parts.ts'
+import { afterAnswer, api, bits, computed, drawn, effect, h, host, look, NO_REF, kept, part, show, signal, untracked, valueOf, ownState, wire, type Accessor, type Node, type Props, named, UNNAMED } from './parts.ts'
 import { each } from '../core/rt.ts'
 
 /** 不分大小写比较用。 */
@@ -102,7 +102,8 @@ function listbox(box: Box) {
       { tag: 'scroll', role: 'listbox', ...look(props, 'list'), __base: { flexShrink: 1, minHeight: 0 }, accessibilityState: () => ({ busy: box.loading() }), ...own },
       show(() => rows().length > MANY, () => List({ get each() { return rows() }, keyExtractor: (r: Row) => r.key, viewport: 'parent', children: (r: () => Row) => row(typeof r === 'function' ? r : () => r) }), () => each(rows, (r: () => Row) => row(r), (r: Row) => r.key)),
     ))
-  const empty = show(() => !rows().length && !box.loading(), () => props.empty)
+  const nothing = kept(() => props.empty)
+  const empty = show(() => !rows().length && !box.loading(), () => nothing)
   return { rows, lit, list, empty, highlight, first, accept, enabled }
 }
 /** 应用画的内容占满这一行。 */
@@ -113,6 +114,7 @@ const entryOf = (item: Item, index: number) => ({ value: item.key, title: item.l
 const nothing = (v: any) => (v === undefined ? undefined : v)
 
 export function Select(props: Props) {
+  const clearing = kept(() => props.clearButton)
   const enabled = () => !props.disabled
   const open = openState(props, (next, reason) => props.onOpenChange?.({ open: next, reason }), enabled)
   const shown = () => open() && enabled()
@@ -162,7 +164,7 @@ export function Select(props: Props) {
         onPress: () => open.request(!untracked(shown), 'triggerPress'),
       }
     }),
-    show(() => props.cleanable && value() !== null, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: () => choose(null) }, () => props.clearButton)),
+    show(() => props.cleanable && value() !== null, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: () => choose(null) }, clearing)),
     dropdown({
       props, open: shown, anchor: ref.node, width: ref.width,
       dismiss: (reason) => {
@@ -188,6 +190,7 @@ export function Select(props: Props) {
 }
 
 export function Combobox(props: Props) {
+  const [clearing, footer] = [kept(() => props.clearButton), kept(() => props.footer)]
   const enabled = () => !props.disabled
   const open = openState(props, (next, reason) => props.onOpenChange?.({ open: next, reason }), enabled)
   const shown = () => open() && enabled()
@@ -288,7 +291,7 @@ export function Combobox(props: Props) {
         props.onQueryChange?.({ query: now })
       },
     })),
-    show(() => props.cleanable && value().length > 0, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: () => latest.length && report([]) }, () => props.clearButton)),
+    show(() => props.cleanable && value().length > 0, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: () => latest.length && report([]) }, clearing)),
     wire(() => props.triggerButton, () => ({ role: 'button', accessibilityElementsHidden: true, disabled: () => !enabled(), onPress: toggle })),
     () => props.suffix,
     dropdown({
@@ -302,7 +305,7 @@ export function Combobox(props: Props) {
         ;(there ? props.onOpen : props.onClose)?.()
       },
       position: (e) => props.onPosition?.(e),
-      content: () => [box.list(), box.empty, show(() => props.footer != null, () => part(look(props, 'footer'), () => props.footer))],
+      content: () => [box.list(), box.empty, show(() => footer() != null, () => part(look(props, 'footer'), footer))],
     }),
   )
   ref.node.set(node)

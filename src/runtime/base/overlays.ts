@@ -5,7 +5,7 @@ import { reduceMotion, safeArea, windowSize } from '../core/env.ts'
 import { AnimatedValue } from '../motion/animated.ts'
 import { leaveBar } from './controls.ts'
 import { backdrop, floating, keyboardLift, looksOf, openState, positive, presence, share, sheetMotion, shield, swipedAway, triggerRef, type Reason } from './popup.ts'
-import { afterAnswer, computed, effect, h, host, insert, lifecycle, look, part, show, signal, untracked, wire, type Node, type Props } from './parts.ts'
+import { afterAnswer, computed, effect, h, host, insert, lifecycle, look, kept, part, show, signal, untracked, wire, type Node, type Props } from './parts.ts'
 
 /** 触发器：组件的状态和按下。 */
 export const trigger = (props: Props, open: () => boolean, node: { set(n: Node): void }, own: Props) =>
@@ -209,6 +209,7 @@ export function Sheet(props: Props) {
     if (order[next] !== now) request(order[next])
   }
 
+  const [grabbed, footer] = [kept(() => props.grabberContent), kept(() => props.footer)]
   const layers = () => {
     const stepped = untracked(active)
     const held = positive(limit.sub(positive(limit.sub(drag)))).add(drag.interpolate({ ...PULL, extrapolate: 'clamp' }))
@@ -243,9 +244,9 @@ export function Sheet(props: Props) {
           onRequestClose: () => cancel('cancel', props.closeOnEscape ?? true),
         },
         show(() => props.grabber, () =>
-          part({ ...look(props, 'grabber'), role: 'adjustable', accessibilityLabel: () => props.grabberAccessibilityLabel, accessibilityValue: () => (heights().length < 2 ? undefined : { min: 0, max: heights().length - 1, now: current() }), onPress: cycle }, () => props.grabberContent)),
+          part({ ...look(props, 'grabber'), role: 'adjustable', accessibilityLabel: () => props.grabberAccessibilityLabel, accessibilityValue: () => (heights().length < 2 ? undefined : { min: 0, max: heights().length - 1, now: current() }), onPress: cycle }, grabbed)),
         () => props.children,
-        show(() => props.footer != null, () => part({ ...look(props, 'footer'), __base: { marginTop: 'auto', flexShrink: 0 }, ...(stepped ? { __live: { translate: [0, footerUp] } } : {}) }, () => props.footer)),
+        show(() => footer() != null, () => part({ ...look(props, 'footer'), __base: { marginTop: 'auto', flexShrink: 0 }, ...(stepped ? { __live: { translate: [0, footerUp] } } : {}) }, footer)),
       ),
     ]
   }

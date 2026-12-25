@@ -4,7 +4,7 @@ import { reduceMotion } from '../../core/env.ts'
 import { measureAll } from '../../services/measure.ts'
 import { AnimatedNode, AnimatedValue } from '../../motion/animated.ts'
 import { warnOnce } from '../../core/tree.ts'
-import { computed, context, effect, host, NO_REF, part, show, signal, untracked, type Props } from '../parts.ts'
+import { computed, context, effect, host, NO_REF, kept, part, show, signal, untracked, type Props } from '../parts.ts'
 import { anchor, equal, free, given, numbers, Pair, plotContext, settled, Tween, valueExtent, type Axis, type Mark, type PlotContext, type Point, type Size } from './context.ts'
 import { align, bandMap, extent, linearMap, ordinal, pointMap, shades, type AxisMap, type Range } from './scale.ts'
 import { surface } from './surface.ts'
@@ -32,6 +32,7 @@ export function PlotAppearScope(props: Props) {
 }
 
 export function Plot(props: Props) {
+  const tooltipContent = kept(() => props.tooltipContent)
   const rows = () => (props.data as any[]) || []
   const size = signal<Size>({ width: 0, height: 0 }, { equals: equal })
   const sized = computed(() => size().width > 0 && size().height > 0)
@@ -282,7 +283,7 @@ export function Plot(props: Props) {
         __live: () => (hoverAxis() === 'x' ? { tx: tweens.x.shown(cross.x.view), opacity: fade.view } : { ty: cross.y.view, opacity: fade.view }),
       }, line())
     }),
-    show(() => interactive() && props.tooltipContent != null, () => tooltip()),
+    show(() => interactive() && tooltipContent() != null, () => tooltip()),
   )
 
   /** 提示：在顶上居中，或在手指旁边；不出图表的边。 */
@@ -304,7 +305,7 @@ export function Plot(props: Props) {
       part({
         onLayout: ({ bounds }: any) => box.set({ width: bounds.size.width, height: bounds.size.height }),
         __base: () => ({ ...free, width: 'max-content', ...(pointer() ? { [flip.x() ? 'marginRight' : 'marginLeft']: offset(), [flip.y() ? 'marginBottom' : 'marginTop']: offset() } : { marginTop: offset() }) }),
-      }, () => props.tooltipContent),
+      }, tooltipContent),
     )
   }
   root.own = { bump: canvases.bump }

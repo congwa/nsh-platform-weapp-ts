@@ -169,7 +169,9 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 | `onTextLayout`、`adjustsFontSizeToFit` | 不起作用 | 小程序量不到每一行文字 |
 | 普通文字和 `TextView` 的选中内容 | 能长按选择和复制，`selectedText()` 是空的，`onSelectionChange` 不触发 | 微信不告诉小程序选中了什么 |
 | 输入框的 `onCaretMove`、`onPaste`、`onCompositionChange` | 不触发 | 微信的输入框没有这些事件 |
-| `ShortcutInput`、`contextMenu`、`Scrollbar.setTheme` | 不能录快捷键；没有右键菜单；不改变滚动条 | 小程序收不到键盘按键和右键，滚动条由微信画 |
+| `ShortcutInput`、`contextMenu` | 不能录快捷键；没有右键菜单 | 小程序收不到键盘按键和右键 |
+| `Scrollbar.setTheme`、`scrollbar={外观}` | 不改变滚动条；要自己的样子，另放一个 `<Scrollbar>` | 滚动区自带的滚动条由微信画 |
+| `tooltip` | `<Tooltip open>` 才显示，别的内容不显示 | 触摸屏没有悬停，官方在手机上也不显示 |
 | `InputAccessoryView` | 不显示 | 微信的键盘上方不能加内容 |
 | `nsh/updater` | 对应 `wx.getUpdateManager`，下载安装包一类的方法返回“平台不支持” | 小程序的更新由微信管理 |
 | 代码编辑器、富文本 | 光标不能用系统的手势拖动，选区用自己的手柄；富文本的换行位置可能和系统的差一两个字 | 光标、选区和折行是自己算的 |

@@ -4,7 +4,7 @@ import { leaveBar } from './controls.ts'
 import { chooseItem } from './dialogs.ts'
 import { asSheet, bottomPanel, floating, FROM_START, looksOf, openState, presence, sheetMotion, shield, triggerRef, type Open, type Reason } from './popup.ts'
 import { trigger } from './overlays.ts'
-import { bits, computed, context, effect, host, lifecycle, look, part, show, signal, texts, untracked, wire, type Accessor, type Node, type Props, type Signal } from './parts.ts'
+import { bits, computed, context, effect, host, lifecycle, look, kept, part, show, signal, texts, untracked, wire, type Accessor, type Node, type Props, type Signal } from './parts.ts'
 
 interface Menu_ {
   open: () => boolean
@@ -133,6 +133,7 @@ export function MenuItem(props: Props) {
   const inTrigger = menu !== null && TriggerContext() === menu.level
   const disabled = () => !!props.disabled
   const checked = () => (props.checked === undefined || props.checked === null ? undefined : !!props.checked)
+  const indicator = kept(() => props.indicator)
   const shown = () => !menu?.sheet || inTrigger || (menu.path().at(-1) ?? 0) === menu.level
   return host(
     props,
@@ -153,7 +154,7 @@ export function MenuItem(props: Props) {
             },
           }),
     },
-    show(() => props.indicator != null, () => part({ ...look(props, 'indicator'), __states: () => bits({ checked: checked(), disabled: disabled() }) }, () => props.indicator)),
+    show(() => indicator() != null, () => part({ ...look(props, 'indicator'), __states: () => bits({ checked: checked(), disabled: disabled() }) }, indicator)),
     texts(() => props.children),
   )
 }
