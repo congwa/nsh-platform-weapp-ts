@@ -178,6 +178,7 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 | `tooltip` | `<Tooltip open>` 才显示，别的内容不显示 | 触摸屏没有悬停，官方在手机上也不显示 |
 | 鼠标悬停才有的：代码编辑器的 `onHover`、`onHoverEnd`，日历的 `data-range-preview-*` | 不触发 | 触摸屏没有悬停 |
 | `spring(…)` 过渡、`revealSpring` | 时长和官方相同；来回晃几次的弹簧只有第一下是准的 | 用一条最接近的 `cubic-bezier`，旧的 WebView 没有 `linear()` |
+| `backdropStyle`、`backdropClass` 里的不透明度 | 生效，淡入到这个值为止 | 官方的淡入动画会盖过它，最后总是 1 |
 | `InputAccessoryView` | 不显示 | 微信的键盘上方不能加内容 |
 | `nsh/extensions` | 能导入；没有扩展包，安装和卸载返回“平台不支持” | 小程序不能加载外来的代码 |
 | `nsh/updater` | 对应 `wx.getUpdateManager`，下载安装包一类的方法返回“平台不支持” | 小程序的更新由微信管理 |

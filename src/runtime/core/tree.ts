@@ -215,6 +215,8 @@ function computeSheet(node: Node, env: Env): Sheet {
   }
   // 组件的动作（面板滑动）不让应用的样式盖掉。
   if (props.__live) applyStyle(sheet, props.__live, env)
+  // 淡入淡出乘上应用写的不透明度。
+  if (props.__fade) sheet.opacity = props.__fade(sheet.opacity)
   // 段落里的视图和图片跟着文字排。
   if (node.parent && !node.away && isText(node.parent) && !isText(node) && node.tag !== 'raw' && sheet.position !== 'absolute' && sheet.display !== 'none') {
     sheet.display = sheet.display === 'grid' ? 'inline-grid' : 'inline-flex'

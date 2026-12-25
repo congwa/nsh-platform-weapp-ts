@@ -20,6 +20,9 @@ import { DiffView } from '../../src/runtime/base/diff/view.ts'
 import * as R from '../../src/runtime/base/rich-editor/api.ts'
 import { RichEditor } from '../../src/runtime/base/rich-editor/view.ts'
 import { slots } from '../../src/runtime/base/slots.ts'
+import { backdrop, fading } from '../../src/runtime/base/popup.ts'
+import { AnimatedValue } from '../../src/runtime/motion/animated.ts'
+import { sheetOf } from '../../src/runtime/core/tree.ts'
 
 let seed = 7
 const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n
@@ -292,4 +295,21 @@ test('补全：一个词只问一次，晚到的答复按后来打的字筛选�
   code.type('\t')
   code.blur()
   assert.equal(value, 'print')
+})
+
+test('遮罩：淡入乘上应用写的不透明度', () => {
+  root((dispose) => {
+    const fade = new AnimatedValue(0)
+    const shown = (props: any) => {
+      const node = backdrop(props, { __fade: fading(fade) })
+      return () => sheetOf(node).opacity.live()
+    }
+    const [bare, styled, classed] = [shown({}), shown({ backdropStyle: { opacity: 0.4 } }), shown({ backdropClass: 'opacity-50' })]
+    assert.deepEqual([bare(), styled(), classed()], [0, 0, 0])
+    fade.set(0.5)
+    assert.deepEqual([bare(), styled(), classed()], [0.5, 0.2, 0.25])
+    fade.set(1)
+    assert.deepEqual([bare(), styled(), classed()], [1, 0.4, 0.5])
+    dispose()
+  })
 })

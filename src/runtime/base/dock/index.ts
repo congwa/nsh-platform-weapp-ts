@@ -8,7 +8,7 @@ import { warnOnce } from '../../core/tree.ts'
 import { each } from '../../core/rt.ts'
 import { measureAll } from '../../services/measure.ts'
 import { grab } from '../grab.ts'
-import { keyboardLift, panelMaxHeight, sheetMotion } from '../popup.ts'
+import { fading, keyboardLift, panelMaxHeight, sheetMotion } from '../popup.ts'
 import { ResizablePanel, ResizablePanelGroup } from '../resizable.ts'
 import { api, afterAnswer, bits, clamp, cleanup, computed, effect, FILL, getOwner, host, look, NO_REF, part, runWithOwner, show, signal, untracked, type Accessor, type Node, type Props } from '../parts.ts'
 import {
@@ -404,7 +404,7 @@ export function DockArea(props: Props): Node {
       // 面板的节点留着，只是不显示。
       return part(
         { __base: { ...FILL, overflow: 'hidden', zIndex: 2 }, __live: () => (motion.shown() ? {} : { display: 'none' }), pointerEvents: () => (open() ? 'auto' : 'none') },
-        part({ ...look(props, 'backdrop'), __base: FILL, __live: { opacity: motion.fade }, onPress: close, accessibilityElementsHidden: true }),
+        part({ ...look(props, 'backdrop'), __base: FILL, __fade: fading(motion.fade), onPress: close, accessibilityElementsHidden: true }),
         part(
           {
             role: 'dialog', ...look(props, bottom ? 'sheet' : 'drawer'),

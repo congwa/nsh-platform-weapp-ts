@@ -29,7 +29,7 @@ export function dress(node: Node, own: Props) {
     const value = own[name]
     if (HANDLER.test(name)) hear(node, name, value)
     else if (name === 'ref') ref(value, node)
-    else if (typeof value === 'function' && name !== '__ready') bindProp(node, name, value)
+    else if (typeof value === 'function' && name !== '__ready' && name !== '__fade') bindProp(node, name, value)
     else prop(node, name, value)
   }
 }

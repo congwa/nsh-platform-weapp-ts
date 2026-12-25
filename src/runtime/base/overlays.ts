@@ -4,7 +4,7 @@ import { dismissKeyboard } from '../elements/input.ts'
 import { reduceMotion, safeArea, windowSize } from '../core/env.ts'
 import { AnimatedValue } from '../motion/animated.ts'
 import { leaveBar } from './controls.ts'
-import { backdrop, floating, keyboardLift, looksOf, openState, positive, presence, share, sheetMotion, shield, swipedAway, triggerRef, type Reason } from './popup.ts'
+import { backdrop, fading, floating, keyboardLift, looksOf, openState, positive, presence, share, sheetMotion, shield, swipedAway, triggerRef, type Reason } from './popup.ts'
 import { afterAnswer, computed, effect, h, host, insert, lifecycle, look, kept, part, show, signal, untracked, wire, type Node, type Props } from './parts.ts'
 
 /** 触发器：组件的状态和按下。 */
@@ -217,7 +217,7 @@ export function Sheet(props: Props) {
     const dim = share(stepped ? fade.sub(share(drag.sub(fadeFrom).div(fadeSpan)).mul(canSwipe)) : fade.sub(share(drag.div(height)).mul(canSwipe)))
     const footerUp = share(drag.div(footerStop)).mul(footerStop).mul(fade).mul(-1)
     return [
-      backdrop(props, { __live: { opacity: dim }, onPress: () => cancel('backdropPress', props.closeOnBackdropPress ?? true) }),
+      backdrop(props, { __fade: fading(dim), onPress: () => cancel('backdropPress', props.closeOnBackdropPress ?? true) }),
       part(
         {
           tag: 'overlay', role: 'dialog', accessibilityLabel: () => props.accessibilityLabel, testID: () => props.testID,

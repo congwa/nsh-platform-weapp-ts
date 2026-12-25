@@ -252,6 +252,16 @@ export function sheetMotion(open: () => boolean, side: () => Side): Motion {
   return self
 }
 
+/** 用在 `__fade` 上。同样的不透明度得到同一个节点，重画时不用重新接动画。 */
+export function fading(value: AnimatedNode) {
+  let last: any
+  let made = value
+  return (own: any) => {
+    if (own !== last) made = (last = own) === undefined || own === null ? value : value.mul(own)
+    return made
+  }
+}
+
 export const backdrop = (props: Props, own: Props): Node =>
   part({ tag: 'overlay', ...look(props, 'backdrop'), accessibilityElementsHidden: true, ...own, __base: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } })
 
@@ -260,7 +270,7 @@ export function bottomPanel(props: Props, motion: Motion, own: { open: () => boo
   const { drag, fade, height } = motion
   const [y, dim] = own.pan ? [motion.y.add(positive(drag)), share(fade.sub(share(drag.div(height))))] : [motion.y, fade]
   return [
-    backdrop(props, { __live: { opacity: dim }, onPress: () => own.dismiss('backdropPress') }),
+    backdrop(props, { __fade: fading(dim), onPress: () => own.dismiss('backdropPress') }),
     part(
       {
         tag: 'overlay', role: own.role, ...look(props, 'popup'),
