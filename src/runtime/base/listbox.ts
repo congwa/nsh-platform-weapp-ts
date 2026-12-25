@@ -1,0 +1,369 @@
+// 选择框、组合框、命令面板：同一套过滤、分组和行。
+
+import { shortcutLabel } from '../api/keymap.ts'
+import { List } from '../elements/list.ts'
+import { measureAll } from '../services/measure.ts'
+import { mainOffset, scrollTo } from '../input/scroll.ts'
+import { dropdown, openState, triggerRef, type Reason } from './popup.ts'
+import { afterAnswer, api, bits, computed, drawn, effect, h, host, look, NO_REF, part, show, signal, untracked, valueOf, wire, type Accessor, type Node, type Props } from './parts.ts'
+import { each } from '../core/rt.ts'
+
+/** 不分大小写比较用。 */
+export const fold = (text: string) => String(text).toLowerCase().replace(/i\u0307/g, 'i').replace(/ı/g, 'i')
+
+interface Item { key: string; label: string; keywords?: string[]; group?: string | null; disabled?: boolean; raw: any }
+type Row = { key: string; header: string; first: number } | { key: string; item: Item; index: number } | { key: string; line: true }
+
+function rowsOf(items: Item[], query: string, lines: boolean): Row[] {
+  const rows: Row[] = []
+  const wanted = fold(query)
+  let section = -1
+  let start = 0
+  items.forEach((item, index) => {
+    if (index && items[index - 1].group !== item.group) start = index
+    if (wanted && ![item.label, ...(item.keywords || [])].some((t) => fold(t).includes(wanted))) return
+    if (section !== start) {
+      if (lines && section >= 0) rows.push({ key: `-${start}`, line: true })
+      section = start
+      if (item.group) rows.push({ key: `#${start}`, header: item.group, first: start })
+    }
+    rows.push({ key: `=${item.key}`, item, index })
+  })
+  return rows
+}
+
+/** 超过这么多行只创建看得见的。 */
+const MANY = 80
+
+interface Box {
+  props: Props
+  items: Accessor<Item[]>
+  query: () => string
+  lines?: () => boolean
+  loading: () => boolean
+  selected: (item: Item) => boolean
+  choose: (item: Item) => void
+  entry: (item: Item, index: number) => any
+  group: (title: string) => any
+  states?: (item: Item) => Props
+}
+function listbox(box: Box) {
+  const { props } = box
+  const rows = computed(() => rowsOf(box.items(), box.query(), !!box.lines?.()))
+  const lit = signal<string | null>(null)
+  const enabled = () => rows().filter((r): r is Extract<Row, { item: Item }> => 'item' in r && !r.item.disabled)
+  let scroll: Node = null
+  const nodes = new Map<string, Node>()
+
+  /** 让这一行露出来。 */
+  const reveal = (key: string) => setTimeout(async () => {
+    const node = nodes.get(key)
+    if (!node?.mounted || !scroll?.mounted) return
+    await measureAll([node, scroll])
+    if (!node.rect || !scroll.rect) return
+    const top = node.rect.top - scroll.rect.top
+    const over = top < 0 ? top : Math.max(0, top + node.rect.height - scroll.rect.height)
+    if (over) scrollTo(scroll, 0, Math.max(0, mainOffset(scroll) + over), false)
+  }, 60)
+  const highlight = (key: string | null) => {
+    if (untracked(lit) === key) return
+    lit.set(key)
+    if (key) reveal(key)
+  }
+  const first = () => highlight(untracked(enabled)[0]?.item.key ?? null)
+  const accept = () => {
+    const row = untracked(enabled).find((r) => r.item.key === untracked(lit))
+    if (row) box.choose(row.item)
+  }
+  const row = (r: () => Row) => {
+    const now = untracked(r)
+    if ('line' in now) return part({ ...look(props, 'separator'), accessibilityElementsHidden: true })
+    if ('header' in now) {
+      const title = () => (r() as any).header ?? ''
+      return part({ ...look(props, 'group'), role: 'header' }, grown(drawn(() => props.renderGroup, () => box.group(title()), () => h('text', null, title))))
+    }
+    const item = () => (r() as any).item as Item
+    const { key } = now.item
+    const on = computed(() => box.selected(item()))
+    const node = part(
+      {
+        ...look(props, 'item'), role: 'option', disabled: () => !!item().disabled, accessibilityLabel: () => item().label,
+        __states: () => bits({ focused: lit() === key, selected: on(), checked: box.states?.(item()).checked, disabled: item().disabled }),
+        accessibilityState: () => ({ selected: on(), disabled: !!item().disabled, ...box.states?.(item()) }),
+        onPress: () => box.choose(untracked(item)),
+      },
+      grown(drawn(() => props.renderItem, () => box.entry(item(), (r() as any).index), () => h('text', null, () => item().label))),
+    )
+    nodes.set(key, node)
+    return node
+  }
+  const list = (own: Props = {}) =>
+    (scroll = part(
+      { tag: 'scroll', role: 'listbox', ...look(props, 'list'), __base: { flexShrink: 1, minHeight: 0 }, accessibilityState: () => ({ busy: box.loading() }), ...own },
+      show(() => rows().length > MANY, () => List({ get each() { return rows() }, keyExtractor: (r: Row) => r.key, viewport: 'parent', children: (r: () => Row) => row(typeof r === 'function' ? r : () => r) }), () => each(rows, (r: () => Row) => row(r), (r: Row) => r.key)),
+    ))
+  const empty = show(() => !rows().length && !box.loading(), () => props.empty)
+  return { rows, lit, list, empty, highlight, first, accept, enabled }
+}
+/** 应用画的内容占满这一行。 */
+const grown = (slot: () => any) => wire(slot, (n) => ({ __base: { ...n.props.__base, flexGrow: 1, flexShrink: 1 } }))
+
+const itemOf = (raw: any): Item => ({ key: String(raw.value), label: String(raw.title ?? ''), keywords: raw.keywords, group: raw.group ?? null, disabled: !!raw.disabled, raw })
+const entryOf = (item: Item, index: number) => ({ value: item.key, title: item.label, disabled: !!item.disabled, index, group: item.group })
+const nothing = (v: any) => (v === undefined ? undefined : v)
+
+export function Select(props: Props) {
+  const enabled = () => !props.disabled
+  const open = openState(props, (next, reason) => props.onOpenChange?.({ open: next, reason }), enabled)
+  const shown = () => open() && enabled()
+  const value = valueOf<string | null>(() => nothing(props.value), () => props.defaultValue ?? null)
+  const items = computed(() => (props.items || []).map(itemOf))
+  const own = signal(untracked(() => props.defaultQuery ?? ''))
+  const query = () => (props.searchable ? props.query ?? own() : '')
+  const choose = (next: string | null) => {
+    if (untracked(value) === next) return
+    value.keep(next)
+    props.onChange?.({ value: next })
+  }
+  const box = listbox({
+    props, items, query, loading: () => false, selected: (item) => value() === item.key,
+    choose: (item) => {
+      if (!untracked(shown) || item.disabled) return
+      choose(item.key)
+      open.request(false, 'select')
+    },
+    entry: entryOf, group: (title) => ({ title }),
+  })
+  effect(() => {
+    if (!enabled()) untracked(open.reset)
+  })
+  let was = false
+  effect(() => {
+    const now = shown()
+    if (now === was) return
+    was = now
+    untracked(() => {
+      if (!now) return
+      own.set(props.defaultQuery ?? '')
+      const chosen = value()
+      box.highlight(box.enabled().some((r) => r.item.key === chosen) ? chosen : null)
+    })
+  })
+  const ref = triggerRef()
+  const title = () => items().find((i) => i.key === value())?.label
+  return host(
+    props, {},
+    wire(() => props.trigger, (n) => {
+      ref.node.set(n)
+      return {
+        ...ref.own, disabled: () => !enabled(), role: 'combobox', accessibilityLabel: () => props.accessibilityLabel, __expanded: () => shown(),
+        accessibilityState: () => ({ expanded: shown(), hasPopup: true, disabled: !enabled() }), accessibilityValue: () => ({ text: title() ?? props.placeholder }),
+        onPress: () => open.request(!untracked(shown), 'triggerPress'),
+      }
+    }),
+    show(() => props.cleanable && value() !== null, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: () => choose(null) }, () => props.clearButton)),
+    dropdown({
+      props, open: shown, anchor: ref.node, width: ref.width,
+      dismiss: (reason) => {
+        props.onCancel?.()
+        open.request(false, reason)
+      },
+      shown: (there) => (there ? props.onOpen?.() : props.onClose?.()),
+      position: (e) => props.onPosition?.(e),
+      content: (sheet) => [
+        show(() => props.searchable, () =>
+          part({
+            tag: 'input', ...look(props, 'search'), value: query, placeholder: () => props.searchPlaceholder ?? '', accessibilityLabel: () => props.searchAccessibilityLabel, testID: () => props.searchTestID, autoFocus: !sheet,
+            onChange: ({ value: text }: any) => {
+              if (untracked(() => props.query) == null) own.set(text)
+              props.onQueryChange?.({ query: text })
+              box.first()
+            },
+          })),
+        box.list(), box.empty,
+      ],
+    }),
+  )
+}
+
+export function Combobox(props: Props) {
+  const enabled = () => !props.disabled
+  const open = openState(props, (next, reason) => props.onOpenChange?.({ open: next, reason }), enabled)
+  const shown = () => open() && enabled()
+  const value = valueOf<string[]>(() => (props.value === undefined ? undefined : props.value || []), () => props.defaultValue || [])
+  const items = computed(() => (props.items || []).map(itemOf))
+  const own = signal(untracked(() => props.defaultQuery ?? ''))
+  const typed = signal(false)
+  const query = () => props.query ?? own()
+  let latest = untracked(value)
+  effect(() => void (latest = value()))
+  const report = (next: string[]) => {
+    latest = next
+    value.keep(next)
+    props.onChange?.({ value: next })
+    afterAnswer(() => void (latest = untracked(value)))
+  }
+  const box = listbox({
+    props, items, query: () => ((props.filterable ?? true) ? query() : ''), loading: () => !!props.loading, selected: (item) => value().includes(item.key),
+    choose: (item) => {
+      if (!untracked(shown) || item.disabled) return
+      if (untracked(() => props.multiple)) report(latest.includes(item.key) ? latest.filter((v) => v !== item.key) : [...latest, item.key])
+      else {
+        if (latest.length !== 1 || latest[0] !== item.key) report([item.key])
+        open.request(false, 'select')
+      }
+    },
+    entry: entryOf, group: (title) => ({ title }),
+  })
+  effect(() => {
+    if (!enabled()) untracked(open.reset)
+  })
+  const edit = (text: string) => {
+    if (untracked(() => props.query) == null) own.set(text)
+    box.first()
+  }
+  let pending: string | null = null
+  let was = false
+  effect(() => {
+    const now = shown()
+    if (now === was) return
+    was = now
+    untracked(() => {
+      typed.set(false)
+      if (!now) {
+        own.set(props.defaultQuery ?? '')
+        props.onConfirm?.({ value: latest })
+        return
+      }
+      own.set(props.defaultQuery ?? '')
+      const chosen = value()
+      box.highlight(box.enabled().find((r) => chosen.includes(r.item.key))?.item.key ?? null)
+      if (pending !== null) {
+        typed.set(true)
+        edit(pending)
+        pending = null
+      }
+    })
+  })
+  const ref = triggerRef()
+  const chosenTitle = () => items().find((i) => i.key === value()[0])?.label ?? ''
+  const text = () => (typed() || props.multiple ? query() : chosenTitle())
+  let field: Node = null
+  let quiet = false
+  let focusOpened = false
+  let replaced = ''
+  const toggle = () => open.request(!untracked(shown), 'triggerPress')
+  const node = host(
+    props, { skip: NO_REF, __base: { flexDirection: 'row' }, disabled: () => !enabled(), ...ref.own },
+    () => props.prefix,
+    (field = part({
+      tag: 'input', ...look(props, 'input'), value: text, placeholder: () => props.placeholder ?? '', autoFocus: () => !!props.autoFocus, disabled: () => !enabled(), role: 'combobox', testID: () => props.inputTestID,
+      accessibilityLabel: () => props.accessibilityLabel, accessibilityState: () => ({ expanded: shown(), hasPopup: true }), selectTextOnFocus: () => !props.multiple,
+      onFocus: () => {
+        const app = quiet
+        quiet = false
+        if (app || untracked(shown)) return
+        focusOpened = true
+        setTimeout(() => (focusOpened = false), 500)
+        open.request(true, 'triggerPress')
+      },
+      onPress: () => {
+        if (focusOpened) return void (focusOpened = false)
+        if (untracked(shown) && untracked(typed)) return
+        toggle()
+      },
+      onChange: ({ value: next }: any) => {
+        // 没有开始打字时框里是选中的标题：接在后面打的只算新的部分。
+        const title = untracked(() => (props.multiple ? '' : typed() ? replaced : chosenTitle()))
+        const rest = title && next.startsWith(title) && next.length > title.length ? next.slice(title.length) : null
+        replaced = rest === null ? '' : title
+        const now = rest ?? next
+        typed.set(true)
+        if (untracked(shown)) edit(now)
+        else {
+          pending = now
+          open.request(true, 'inputChange')
+        }
+        props.onQueryChange?.({ query: now })
+      },
+    })),
+    show(() => props.cleanable && value().length > 0, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: () => latest.length && report([]) }, () => props.clearButton)),
+    wire(() => props.triggerButton, () => ({ role: 'button', accessibilityElementsHidden: true, disabled: () => !enabled(), onPress: toggle })),
+    () => props.suffix,
+    dropdown({
+      props, open: shown, anchor: ref.node, width: ref.width,
+      dismiss: (reason: Reason) => {
+        props.onCancel?.()
+        open.request(false, reason)
+      },
+      shown: (there) => {
+        if (!there) field.blur()
+        ;(there ? props.onOpen : props.onClose)?.()
+      },
+      position: (e) => props.onPosition?.(e),
+      content: () => [box.list(), box.empty, show(() => props.footer != null, () => part(look(props, 'footer'), () => props.footer))],
+    }),
+  )
+  ref.node.set(node)
+  api(props, node, { focus: () => { quiet = true; field.focus() } })
+  return node
+}
+
+// 命令面板 ------------------------------------------------------------------
+
+export function Command(props: Props) {
+  const own = signal(untracked(() => props.defaultQuery ?? ''))
+  const query = () => props.query ?? own()
+  const searchable = () => props.searchable ?? true
+  const items = computed<Item[]>(() => (props.items || []).map((raw: any) => ({ key: String(raw.id), label: String(raw.label ?? ''), keywords: raw.keywords, group: raw.group ?? null, disabled: !!raw.disabled, raw })))
+  const box = listbox({
+    props, items, lines: () => props.separator !== false, loading: () => !!props.loading, selected: () => false,
+    query: () => (searchable() && (props.filterable ?? true) ? query().trim() : ''),
+    choose: (item) => {
+      if (item.disabled) return
+      box.highlight(item.key)
+      props.onSelect?.({ id: item.key })
+    },
+    entry: ({ raw }) => ({ id: raw.id, label: raw.label, keywords: raw.keywords || [], group: raw.group ?? null, shortcut: raw.shortcut ?? null, shortcutLabel: raw.shortcut ? shortcutLabel(raw.shortcut) : null, disabled: !!raw.disabled, checked: !!raw.checked }),
+    group: (heading) => ({ heading }),
+    states: ({ raw }) => (raw.checked ? { checked: true } : {}),
+  })
+  let before: string | null = null
+  effect(() => {
+    const now = query()
+    const rows = box.enabled()
+    untracked(() => {
+      const kept = rows.some((r) => r.item.key === box.lit())
+      if (before !== now || !kept) box.highlight(rows[0]?.item.key ?? null)
+      before = now
+    })
+  })
+  let told: string | null | undefined
+  effect(() => {
+    const now = box.lit()
+    if (told !== undefined && told !== now) untracked(() => props.onHighlightChange?.({ highlighted: now }))
+    told = now
+  })
+  const edited = (text: string) => {
+    if (untracked(() => props.query) == null) own.set(text)
+    props.onQueryChange?.({ query: text })
+  }
+  let field: Node = null
+  const node = host(
+    props, { skip: NO_REF },
+    () => props.header,
+    show(searchable, () =>
+      part(look(props, 'searchBar'), () => props.searchPrefix, (field = part({
+        tag: 'input', ...look(props, 'search'), value: query, placeholder: () => props.placeholder ?? '', autoFocus: () => !!props.autoFocus, submitBehavior: 'submit',
+        accessibilityLabel: () => props.searchAccessibilityLabel ?? props.accessibilityLabel, onChange: ({ value }: any) => edited(value), onSubmit: () => box.accept(),
+      })), () => props.searchSuffix)),
+    box.list({ accessibilityLabel: () => props.accessibilityLabel }), box.empty,
+    () => props.footer,
+  )
+  api(props, node, {
+    focus: () => field && field.focus(),
+    highlight: (id: string) => void (untracked(box.enabled).some((r) => r.item.key === id) && box.highlight(id)),
+    matchedCount: () => Promise.resolve(untracked(box.rows).filter((r) => 'item' in r).length),
+  })
+  return node
+}

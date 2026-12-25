@@ -1,0 +1,29 @@
+nsh-platform-weapp-ts
+
+本项目按 Apache License 2.0 发布，见 LICENSE。
+
+包含或参考的作品：
+
+- Native Shell（https://github.com/longbridge/nsh），Apache License 2.0。
+  `src/runtime/` 按它的接口、默认样式和行为实现；默认主题的数据取自它的仓库；
+  `test/apps/tasks/` 是它的 examples/tasks 的副本；
+  `test/app/typing.json` 的结果由它的网页版产生。
+
+- Tiptap（https://github.com/ueberdosis/tiptap），MIT，Copyright (c) Tiptap GmbH。
+  富文本的命令和快捷输入按它的语义实现，没有使用它的代码。
+
+- KaTeX（https://github.com/KaTeX/KaTeX），MIT，
+  Copyright (c) 2013-2020 Khan Academy and other contributors。
+  `src/runtime/base/math/glyphs.txt` 是由它的字体生成的字形轮廓。
+
+- Emojibase（https://github.com/milesj/emojibase），MIT；Unicode CLDR，Unicode License。
+  见 `src/runtime/base/emoji.LICENSE.txt`。
+
+按应用用到的组件，打进小程序的 npm 包（许可全文在各自的包里）：
+
+- prosemirror-model、-state、-transform、-commands、-history、-keymap、-schema-list、-tables，
+  以及它们依赖的 orderedmap、rope-sequence、w3c-keyname：MIT，
+  Copyright (c) Marijn Haverbeke and others。
+- highlight.js：BSD-3-Clause，Copyright (c) 2006, Ivan Sagalaev。
+- katex：MIT，同上。
+- micromark、mdast-util-* 及它们的依赖：MIT，Copyright (c) Titus Wormer。

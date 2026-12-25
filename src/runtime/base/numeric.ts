@@ -1,0 +1,101 @@
+// 数值：范围、步进、写法。和官方的 `numeric` 一致。
+
+const digitsOf = (x: number) => {
+  if (!Number.isFinite(x)) return 0
+  let v = Math.abs(x)
+  let d = 0
+  while (d < 10 && Math.abs(v - Math.round(v)) > 1e-9 * Math.max(v, 1)) {
+    v *= 10
+    d++
+  }
+  return d
+}
+const plain = (text: string) => {
+  const out = text.includes('.') ? text.replace(/\.?0+$/, '') : text
+  return out === '-0' ? '0' : out
+}
+/** 最多这么多位小数，去掉末尾的 0。 */
+export const decimal = (v: number, digits: number) => plain((Math.round(v * 10 ** digits) / 10 ** digits).toFixed(digits))
+
+export class Range {
+  min: number
+  max: number
+  step: number
+  log: boolean
+  constructor(min: number, max: number, step: number, scale?: string) {
+    this.min = Number.isFinite(min) ? min : 0
+    this.max = Number.isFinite(max) && max >= this.min ? max : this.min
+    this.step = Number.isFinite(step) && step > 0 ? step : 0
+    this.log = scale === 'logarithmic' && this.min > 0 && this.max > this.min
+  }
+  clamp(v: number) {
+    return Number.isNaN(v) ? this.min : Math.min(Math.max(v, this.min), this.max)
+  }
+  private get digits() {
+    return Math.max(digitsOf(this.step || (this.max - this.min) / 100), digitsOf(this.min), digitsOf(this.max))
+  }
+  snap(value: number) {
+    const v = this.clamp(value)
+    if (!this.step) return v
+    const lo = this.min + Math.floor((v - this.min) / this.step) * this.step
+    const hi = Math.min(lo + this.step, this.max)
+    const scale = 10 ** this.digits
+    return this.clamp(Math.round((v - lo < hi - v ? lo : hi) * scale) / scale)
+  }
+  fraction(value: number) {
+    const v = this.clamp(value)
+    if (this.max <= this.min) return 0
+    const f = this.log ? Math.log(v / this.min) / Math.log(this.max / this.min) : (v - this.min) / (this.max - this.min)
+    return Math.min(1, Math.max(0, f))
+  }
+  at(fraction: number) {
+    const f = Math.min(1, Math.max(0, fraction || 0))
+    return this.clamp(this.log ? this.min * (this.max / this.min) ** f : this.min + (this.max - this.min) * f)
+  }
+  format(v: number) {
+    return plain(v.toFixed(this.digits))
+  }
+}
+
+/** 全角的数字和符号换成半角。 */
+export const ascii = (text: string) =>
+  text.replace(/[\uFF10-\uFF19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xff10 + 48)).replace(/\uFF0B/g, '+').replace(/[\uFF0D\u2212]/g, '-').replace(/[\uFF0E\u3002]/g, '.').replace(/\uFF0C/g, ',')
+const commaDecimal = (text: string) => !text.includes('.') && text.split(',').length === 2
+export const normalize = (text: string) => {
+  const out = ascii(text)
+  return commaDecimal(out) ? out.replace(',', '.') : out
+}
+/** 用户用逗号当小数点时，写回去也用逗号。 */
+export const likewise = (text: string, like: string) => (commaDecimal(ascii(like)) ? text.replace('.', ',') : text)
+/** 正在输入的数也算：`-`、`1.`。 */
+export const isNumber = (text: string) => /^[+-]?\d*(\.\d*)?$/.test(text)
+export function parse(text: string): number | null {
+  const t = text.trim()
+  if (!isNumber(t) || !/\d/.test(t)) return null
+  const v = Number(t)
+  return Number.isFinite(v) ? v : null
+}
+export const numberText = (v: number) => (v === 0 ? '0' : String(v))
+export const clampTo = (v: number, min: number | null, max: number | null) => {
+  const low = min === null ? v : Math.max(v, min)
+  return max === null ? low : Math.min(low, max)
+}
+
+/** 加减一步之后的文字；到头了返回 null。 */
+export function stepped(text: string, up: boolean, step: number, min: number | null, max: number | null): string | null {
+  const fraction = (t: string) => t.split('.')[1]?.length || 0
+  const current = parse(text)
+  let next = (current ?? 0) + (up ? step : -step)
+  let digits = Math.max(fraction(text.trim()), fraction(String(step)))
+  if (min !== null && next < min) {
+    next = min
+    digits = Math.max(digits, fraction(String(min)))
+  }
+  if (max !== null && next > max) {
+    next = max
+    digits = Math.max(digits, fraction(String(max)))
+  }
+  if (current !== null && !(up ? next > current : next < current)) return null
+  const out = next.toFixed(digits)
+  return /^-[0.]+$/.test(out) ? out.slice(1) : out
+}

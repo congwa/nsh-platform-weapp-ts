@@ -1,0 +1,280 @@
+// 组件的行为：列表、停靠区、颜色、数据表、验证码、循环动画。挂在一棵真的树上，视图层是假的。
+import assert from 'node:assert/strict'
+import { beforeEach, test } from 'node:test'
+import './setup.ts'
+import { ColorPicker, ColorSlider } from '../../src/runtime/base/color.ts'
+import { DockArea } from '../../src/runtime/base/dock/index.ts'
+import { OtpInput } from '../../src/runtime/base/fields.ts'
+import { part } from '../../src/runtime/base/parts.ts'
+import { DataTable } from '../../src/runtime/base/table.ts'
+import { emit, Node, walk } from '../../src/runtime/core/node.ts'
+import { root as ownerRoot, signal, untracked } from '../../src/runtime/core/reactive.ts'
+import { h, insert } from '../../src/runtime/core/rt.ts'
+import { commit, islands, live, mount, onWake, resetTree, setRoot } from '../../src/runtime/core/tree.ts'
+import { List } from '../../src/runtime/elements/list.ts'
+import { fields } from '../../src/runtime/elements/input.ts'
+import '../../src/runtime/elements/scroll.ts'
+import '../../src/runtime/elements/view.ts'
+import { Animated, createAnimatedValue, createMotion } from '../../src/runtime/motion/animated.ts'
+
+const sleep = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
+const find = (node: Node, test: (n: Node) => boolean) => {
+  const out: Node[] = []
+  walk(node, (n) => void (test(n) && out.push(n)))
+  return out
+}
+const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height })
+
+let page: Node
+const host: any = { setData: (_: any, done: () => void) => void setTimeout(done, 0) }
+/** 查询节点的位置时，视图层的回答。 */
+let rectOf: (node: Node) => any = () => null
+const query = {
+  createSelectorQuery() {
+    const ids: number[] = []
+    const q: any = {
+      in: () => q,
+      select: (selector: string) => (ids.push(Number(/\d+/.exec(selector))), q),
+      boundingClientRect: () => q,
+      exec: (done: (list: any[]) => void) => setTimeout(() => done(ids.map((id) => live.get(id) && rectOf(live.get(id)!))), 0),
+    }
+    return q
+  },
+}
+;(globalThis as any).wx = new Proxy((globalThis as any).wx, { get: (wx, key) => (query as any)[key] ?? wx[key] })
+onWake(() => queueMicrotask(commit))
+beforeEach(async () => {
+  // 上一个测试发出去的数据都画完。
+  await sleep(20)
+  resetTree()
+  page = new Node('view')
+  setRoot(page)
+  islands.set(page.id, host)
+  mount(page)
+})
+const show = <T>(make: () => T) => ownerRoot(() => insert(page, untracked(make) as any))
+
+test('列表：只改内容不再报加载更多、预取和可见的行；换了行要再报', async () => {
+  const items = signal(Array.from({ length: 100 }, (_, id) => ({ id, liked: false })))
+  const calls = { more: 0, seen: [] as number[], ahead: [] as number[][] }
+  let list!: Node
+  let top = 0
+  rectOf = (node) => {
+    if (node.tag === 'listcell') return box(0, node.own.cell.line * 50 - top, 300, 50)
+    return node.tag === 'listwindow' ? box(0, -top, 300, node.own.list.count * 50) : box(0, 0, 300, 400)
+  }
+  show(() => (list = List({
+    get each() { return items() },
+    keyExtractor: (item: any) => item.id, estimatedItemSize: 50, loadMoreThreshold: 20,
+    onLoadMore: () => void calls.more++,
+    onPrefetch: ({ first, last }: any) => void calls.ahead.push([first, last]),
+    onViewableItemsChange: ({ viewableItems }: any) => void calls.seen.push(viewableItems.length),
+    children: (item: any) => h('text', null, () => String(item().liked)),
+  }) as Node))
+  await sleep(60)
+  const before = structuredClone(calls)
+  assert.deepEqual([before.more, before.seen, before.ahead.length], [1, [8], 1])
+  for (let i = 0; i < 3; i++) {
+    items.set(items().map((item, k) => (k === i ? { ...item, liked: true } : item)))
+    await sleep(30)
+  }
+  assert.deepEqual(calls, before)
+  // 滚一点：只报新进来的行。
+  const [, last] = before.ahead[0]
+  list.own.offset.y = top = 900
+  list.own.list.scrolled()
+  await sleep(30)
+  assert.deepEqual([calls.ahead.length, calls.ahead[1][0]], [2, last + 1])
+  items.set([{ id: 100, liked: false }, ...items().slice(1)])
+  await sleep(30)
+  assert.deepEqual([calls.more, calls.ahead.length], [2, 3])
+})
+
+const dock = (props: any = {}) => {
+  let api: any
+  let node!: Node
+  show(() => (node = DockArea(Object.defineProperties({
+    compact: false, defaultLayout: { center: { type: 'tabs', id: 1, panels: ['a', 'b', 'c'], activeIndex: 0 } },
+    ref: (r: any) => void (api = r), renderPanel: ({ id }: any) => part({ testID: id }),
+  }, Object.getOwnPropertyDescriptors(props)))))
+  return { api, node }
+}
+
+test('停靠区：放大再还原，面板回到原来的位置，还是同一个节点', async () => {
+  const { api, node } = dock()
+  const panel = (id: string) => find(page, (n) => n.props.testID === id).map((n) => n.id)
+  const [a] = find(page, (n) => n.props.testID === 'a')
+  const home = a.parent!.parent
+  for (const other of [false, true]) {
+    api.toggleZoom(1)
+    await sleep(5)
+    assert.deepEqual([panel('a'), a.mounted], [[a.id], true])
+    assert.ok(a.parent!.parent !== home)
+    if (other) api.selectPanel('b')
+    api.toggleZoom()
+    await sleep(5)
+    assert.deepEqual([panel('a'), a.parent?.parent === home, a.mounted, panel('b').length], [[a.id], true, true, 1])
+  }
+  assert.equal(find(node, (n) => n.props.role === 'tablist').length, 1)
+})
+
+test('停靠区：放回原处、拖到外面，什么也不变', async () => {
+  const changes: any[] = []
+  const locked = signal(false)
+  const { node } = dock({ get locked() { return locked() }, onLayoutChange: ({ layout }: any) => changes.push(layout.center.children[0].panels), onPanelDropOutside: () => changes.push('outside') })
+  const tabs = find(node, (n) => n.props.role === 'tab')
+  rectOf = (n) => (n.props.role === 'tab' ? box(tabs.indexOf(n) * 80, 0, 80, 40) : n.props.role === 'tablist' ? box(0, 0, 800, 40) : n.props.role === 'tabpanel' ? box(0, 40, 800, 560) : box(0, 0, 800, 600))
+  await sleep(5)
+  // 深处的节点由别的组件实例画。
+  walk(page, (n) => void islands.set(n.id, host))
+  const drag = async (i: number, pageX: number, pageY: number, before = () => {}) => {
+    emit(tabs[i], 'onPressIn', {})
+    emit(tabs[i], '__hold', {})
+    emit(tabs[i], 'onResponderGrant', { pageX: i * 80 + 10, pageY: 20 })
+    await sleep(10)
+    emit(tabs[i], 'onResponderMove', { pageX, pageY })
+    before()
+    emit(tabs[i], 'onResponderRelease', {})
+    await sleep(5)
+  }
+  await drag(0, 400, 320)
+  await drag(1, 100, 20)
+  await drag(1, 120, 1000)
+  // 途中被锁定。
+  await drag(0, 230, 20, () => locked.set(true))
+  locked.set(false)
+  assert.deepEqual(changes, [])
+  await drag(0, 230, 20)
+  assert.deepEqual(changes, [['b', 'c', 'a']])
+})
+
+test('颜色：黑、白、灰上拖得动每个空间的色相和饱和度', async () => {
+  for (const [space, value, channel] of [['hsl', '#000000', 'hue'], ['hsl', '#ffffff', 'hue'], ['hsl', '#808080', 'hue'], ['hsl', '#000000', 'saturation'], ['hsl', '#ffffff', 'saturation'], ['hsb', '#808080', 'hue'], ['oklch', '#808080', 'hue']]) {
+    let slider!: Node
+    let changes = 0
+    show(() => ColorPicker({ defaultValue: value, onChange: () => void changes++, get children() { return (slider = ColorSlider({ colorSpace: space, channel })) } }))
+    await sleep(5)
+    rectOf = () => box(0, 0, 100, 10)
+    emit(slider, 'onResponderGrant', { pageX: 20, pageY: 5 })
+    await sleep(5)
+    emit(slider, 'onResponderMove', { pageX: 50, pageY: 5 })
+    emit(slider, 'onResponderRelease', {})
+    const { now, max } = find(slider, (n) => !!n.props.accessibilityValue)[0].props.accessibilityValue
+    assert.deepEqual([now, changes > 0], [max / 2, true], `${space} ${value} ${channel}`)
+  }
+})
+
+test('数据表：选中的列、格子、区域和菜单标记跟着列的 key 走', async () => {
+  const columns = (...keys: string[]) => keys.map((key) => ({ key }))
+  const shown = signal(columns('a', 'b', 'c'))
+  let api: any
+  show(() => DataTable({ get columns() { return shown() }, data: [{ a: 1, b: 2, c: 3 }, {}], cellSelectable: true, ref: (r: any) => void (api = r), onContextMenu() {} }))
+  await sleep(5)
+  const after = async (selection: any, ...keys: string[]) => {
+    shown.set(columns('a', 'b', 'c'))
+    api.select(selection)
+    shown.set(columns(...keys))
+    const { row = null, column = null, range = null } = (await api.selection()) || {}
+    return range ? [range.start.column, range.end.column] : [row, column]
+  }
+  assert.deepEqual(await after({ column: 1 }, 'x', 'a', 'b', 'c'), [null, 2])
+  assert.deepEqual(await after({ row: 1, column: 2 }, 'c', 'b', 'a'), [1, 0])
+  assert.deepEqual(await after({ range: { start: { row: 0, column: 0 }, end: { row: 1, column: 1 } } }, 'x', 'a', 'b'), [1, 2])
+  assert.deepEqual(await after({ row: 1, column: 2 }, 'a', 'b'), [null, null])
+  shown.set(columns('a', 'b', 'c'))
+  assert.equal(await api.selection(), null)
+})
+
+test('验证码：应用清空后再填同一个码、开头相同的码都收得到', async () => {
+  const code = signal('')
+  const seen: string[] = []
+  let node!: Node
+  show(() => (node = OtpInput({ length: 6, get value() { return code() }, onChange: ({ value }: any) => { seen.push(value); code.set(value) } })))
+  await sleep(5)
+  const [field] = find(node, (n) => n.tag === 'input')
+  const type = async (value: string, clear = true) => {
+    fields.input(field, { value })
+    if (!clear) return
+    await sleep(20)
+    code.set('')
+    await sleep(20)
+  }
+  for (const value of ['123456', '123456', '123499', '1', '1']) await type(value)
+  assert.deepEqual(seen, ['123456', '123456', '123499', '1', '1'])
+  // 视图层还没显示改写后的内容时连着敲。
+  seen.length = 0
+  await type('a', false)
+  await type('a1', false)
+  await type('a12', false)
+  assert.deepEqual(seen, ['1', '12'])
+})
+
+test('无限循环：没人用时不占定时器，再用上时按原来的节奏接着播', async () => {
+  const real = globalThis.setTimeout
+  let ticks = 0
+  globalThis.setTimeout = ((fn: any, ms: any, ...rest: any[]) => {
+    if (ms === 16) ticks++
+    return real(fn, ms, ...rest)
+  }) as any
+  const on = signal(false)
+  try {
+    // 模块里创建的值：两个错开半遍。
+    const [a, b] = [createAnimatedValue(0), createAnimatedValue(0)]
+    const turn = (v: any) => Animated.loop(Animated.timing(v, { toValue: 1, duration: 400, easing: 'linear' }))
+    let ended = 0
+    void turn(a).start(() => ended++)
+    void Animated.sequence([Animated.delay(200), turn(b)]).start()
+    show(() => () => on() ? untracked(() => {
+      const motion = createMotion()
+      motion.play({ keyframes: { opacity: [1, 0.4] }, duration: 100, iterations: 'infinite', direction: 'alternate' })
+      return [h('view', { style: motion.style }), h('view', { style: { opacity: a } }), h('view', { style: { opacity: b } })]
+    }) : null)
+    const leave = async () => {
+      on.set(false)
+      await sleep(700)
+      ticks = 0
+      await sleep(100)
+      assert.equal(ticks, 0)
+    }
+    on.set(true)
+    await sleep(100)
+    await leave()
+    on.set(true)
+    await sleep(60)
+    const from = a.current()
+    const apart = (((from - b.current()) % 1) + 1) % 1
+    assert.ok(Math.abs(apart - 0.5) < 0.25, `错开 ${apart}`)
+    await sleep(50)
+    assert.notEqual(a.current(), from)
+    await leave()
+    // 停着的时候也停得下来，换得成别的动画。
+    a.set(5)
+    await sleep(5)
+    assert.deepEqual([a.current(), ended], [5, 1])
+    await b.timing(3, { duration: 20 })
+    assert.equal(b.current(), 3)
+  } finally {
+    on.set(false)
+    globalThis.setTimeout = real
+  }
+})
+
+test('pointerEvents：box-none 里面照常，box-only 里面不接，none 里面写了 auto 才接', async () => {
+  const outer = signal<string | undefined>('box-none')
+  const nodes: Record<string, Node> = {}
+  const box = (name: string, pointerEvents?: any, ...children: any[]) => (nodes[name] = part({ __live: () => ({ pointerEvents: typeof pointerEvents === 'function' ? pointerEvents() : pointerEvents }) }, ...children))
+  show(() => box('outer', outer, box('plain', undefined, box('deep')), box('off', 'none', box('on', 'auto')), box('inner', 'box-none', box('leaf'))))
+  // 空的是跟着上级。
+  const seen = () => Object.fromEntries(Object.keys(nodes).map((name) => [name, /pointer-events:([a-z]+)/.exec(nodes[name].data!.s)?.[1] ?? '']))
+  await sleep(5)
+  assert.deepEqual(seen(), { deep: '', plain: 'auto', on: 'auto', off: 'none', leaf: 'auto', inner: 'none', outer: 'none' })
+  outer.set('none')
+  await sleep(5)
+  assert.deepEqual(seen(), { deep: '', plain: '', on: 'auto', off: 'none', leaf: 'none', inner: 'none', outer: 'none' })
+  outer.set('box-only')
+  await sleep(5)
+  assert.deepEqual(seen(), { deep: '', plain: 'none', on: 'none', off: 'none', leaf: 'none', inner: 'none', outer: 'auto' })
+  outer.set(undefined)
+  await sleep(5)
+  assert.deepEqual(seen(), { deep: '', plain: '', on: 'auto', off: 'none', leaf: 'auto', inner: 'none', outer: '' })
+})

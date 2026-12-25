@@ -1,0 +1,324 @@
+// 样式对象 → CSS。
+// 先展开成只有长写属性的表（`Sheet`），类名、`style`、状态样式依次覆盖，最后写成一段内联样式。
+// 变换、阴影、滤镜、渐变由几个工具类拼成一个 CSS 属性，在表里分开放，写出时再合并。
+
+import { formatColor, parseColor, splitTop } from './color.ts'
+import { length, substitute, tokenText } from './theme.ts'
+
+/** 样式依赖的环境。 */
+export interface Env {
+  dark: boolean
+  width: number
+  height: number
+  rtl: boolean
+  reduceMotion: boolean
+  fontScale: number
+  /** `env()` 的值。 */
+  insets: Record<string, number>
+}
+
+export type Sheet = Record<string, any>
+
+/** 动画值：每次写 CSS 时取当前值。 */
+export interface Live { live(): number | string }
+export const isLive = (v: any): v is Live => typeof v === 'object' && v !== null && typeof v.live === 'function'
+
+const UNITLESS = new Set(['flexGrow', 'flexShrink', 'opacity', 'zIndex', 'fontWeight', 'aspectRatio', 'numberOfLines', 'gridColumn', 'gridRow', 'gridColumnStart', 'gridColumnEnd', 'gridRowStart', 'gridRowEnd'])
+const COLORS = new Set(['color', 'backgroundColor', 'borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor', 'outlineColor', 'textDecorationColor', 'caretColor', 'placeholderColor', 'selectionColor', 'tintColor', 'accentColor', 'fill', 'stroke'])
+const KEYFRAMES = new Set(['spin', 'ping', 'pulse', 'bounce'])
+
+const sides = (a: string, b = '') => ['Top', 'Right', 'Bottom', 'Left'].map((s) => a + s + b)
+const SHORTHANDS: Record<string, string[]> = {
+  margin: sides('margin'),
+  marginHorizontal: ['marginLeft', 'marginRight'],
+  marginVertical: ['marginTop', 'marginBottom'],
+  padding: sides('padding'),
+  paddingHorizontal: ['paddingLeft', 'paddingRight'],
+  paddingVertical: ['paddingTop', 'paddingBottom'],
+  gap: ['rowGap', 'columnGap'],
+  borderWidth: sides('border', 'Width'),
+  borderColor: sides('border', 'Color'),
+  borderRadius: ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius'],
+}
+/** 跟着书写方向的属性：[从左到右, 从右到左]。 */
+const LOGICAL: Record<string, [string, string]> = {
+  marginStart: ['marginLeft', 'marginRight'], marginEnd: ['marginRight', 'marginLeft'],
+  paddingStart: ['paddingLeft', 'paddingRight'], paddingEnd: ['paddingRight', 'paddingLeft'],
+  start: ['left', 'right'], end: ['right', 'left'],
+  borderStartWidth: ['borderLeftWidth', 'borderRightWidth'], borderEndWidth: ['borderRightWidth', 'borderLeftWidth'],
+  borderStartColor: ['borderLeftColor', 'borderRightColor'], borderEndColor: ['borderRightColor', 'borderLeftColor'],
+  borderTopStartRadius: ['borderTopLeftRadius', 'borderTopRightRadius'], borderTopEndRadius: ['borderTopRightRadius', 'borderTopLeftRadius'],
+  borderBottomStartRadius: ['borderBottomLeftRadius', 'borderBottomRightRadius'], borderBottomEndRadius: ['borderBottomRightRadius', 'borderBottomLeftRadius'],
+}
+/** 同一个对象里，写得具体的胜过简写，与书写顺序无关。 */
+const RANK: Record<string, number> = { margin: 0, padding: 0, gap: 0, borderWidth: 0, borderColor: 0, borderRadius: 0, flex: 0, marginHorizontal: 1, marginVertical: 1, paddingHorizontal: 1, paddingVertical: 1 }
+
+export const paint = (value: any, env: Env): string => {
+  if (typeof value !== 'string') return String(value)
+  const color = parseColor(value, (name) => tokenText(name, env.dark))
+  return color ? formatColor(color) : resolveColors(value, env)
+}
+
+/** 一段 CSS 里的 `var()`、`oklch()`、`color-mix()` 换成算好的颜色。 */
+export function resolveColors(text: string, env: Env): string {
+  if (!text.includes('(')) return text
+  let out = substitute(text, (name) => tokenText(name, env.dark)).replace(/\bin (?:ok)?(?:lab|lch|srgb|srgb-linear|hsl|xyz)(?: \w+ hue)?,\s*/g, '')
+  for (const name of ['color-mix(', 'oklch(', 'oklab(']) {
+    for (let at = out.indexOf(name); at >= 0; at = out.indexOf(name, at + 1)) {
+      let level = 0
+      let end = at
+      for (; end < out.length; end++) {
+        if (out[end] === '(') level++
+        else if (out[end] === ')' && --level === 0) break
+      }
+      const color = parseColor(out.slice(at, end + 1))
+      if (color) out = out.slice(0, at) + formatColor(color) + out.slice(end + 1)
+    }
+  }
+  return out
+}
+
+const ENV = /env\((?:--)?([\w-]+)(?:,\s*([^)]+))?\)/g
+function size(value: any, env: Env): string {
+  if (typeof value === 'number') return value === 0 ? '0' : `${+value.toFixed(3)}px`
+  let text = String(value)
+  if (text.includes('env(')) text = text.replace(ENV, (_, name) => `${env.insets[name] || 0}px`)
+  if (text.includes('var(')) text = substitute(text, (name) => tokenText(name, env.dark))
+  const n = /calc|[\d.](rem|pt)$/.test(text) ? length(text) : null
+  return n === null ? text : `${+n.toFixed(3)}px`
+}
+
+const degrees = (v: any) => (typeof v === 'number' ? v : /rad$/.test(v) ? (parseFloat(v) * 180) / Math.PI : /turn$/.test(v) ? parseFloat(v) * 360 : parseFloat(v))
+const ms = (v: any) => (typeof v === 'number' ? `${v}ms` : String(v))
+const shadowText = (layers: any, env: Env) =>
+  typeof layers === 'string'
+    ? layers === 'none' ? '' : resolveColors(layers, env)
+    : layers.map((l: any) => `${l.inset ? 'inset ' : ''}${l.x}px ${l.y}px ${l.blur || 0}px${l.spread === undefined ? '' : ` ${l.spread}px`} ${l.color ? paint(l.color, env) : 'currentColor'}`).join(',')
+
+/** 把样式（对象，或嵌套的数组）盖到 `sheet` 上。 */
+export function applyStyle(sheet: Sheet, style: any, env: Env) {
+  if (!style) return
+  if (Array.isArray(style)) {
+    for (const item of style) applyStyle(sheet, item, env)
+    return
+  }
+  if (typeof style !== 'object') return
+  const keys = Object.keys(style).filter((k) => style[k] !== undefined && style[k] !== null)
+  if (keys.some((k) => k in RANK)) keys.sort((a, b) => (RANK[a] ?? 2) - (RANK[b] ?? 2))
+  for (const key of keys) setStyle(sheet, key, style[key], env)
+}
+
+export function setStyle(sheet: Sheet, key: string, value: any, env: Env) {
+  if (key in LOGICAL) key = LOGICAL[key][env.rtl ? 1 : 0]
+  if (key in SHORTHANDS) {
+    for (const k of SHORTHANDS[key]) sheet[k] = value
+    return
+  }
+  switch (key) {
+    case 'flex': {
+      const parts = typeof value === 'number' || /^[\d.]+$/.test(value) ? [String(value), '1', '0%'] : value === 'none' ? ['0', '0', 'auto'] : value === 'auto' ? ['1', '1', 'auto'] : value === 'initial' ? ['0', '1', 'auto'] : String(value).trim().split(/\s+/)
+      sheet.flexGrow = parts[0]
+      sheet.flexShrink = parts[1] ?? '1'
+      sheet.flexBasis = parts[2] ?? '0%'
+      return
+    }
+    case 'translate': {
+      const [x, y] = Array.isArray(value) ? value : typeof value === 'string' ? splitTop(value, ' ') : [value]
+      sheet.tx = value === 'none' ? 0 : x
+      sheet.ty = value === 'none' ? 0 : (y ?? 0)
+      return
+    }
+    case 'scale': {
+      const [x, y] = Array.isArray(value) ? value : typeof value === 'string' ? splitTop(value, ' ') : [value]
+      sheet.sx = value === 'none' ? 1 : x
+      sheet.sy = value === 'none' ? 1 : (y ?? x)
+      return
+    }
+    case 'boxShadow':
+      sheet.boxShadow = value
+      sheet.shadow = sheet.ring = sheet.insetRing = sheet.insetShadow = undefined
+      return
+    case 'backgroundImage':
+      sheet.backgroundImage = value
+      sheet.gradient = undefined
+      return
+    case 'filter':
+      sheet.filters = undefined
+      break
+    case 'backdropFilter':
+      sheet.backdrops = undefined
+  }
+  sheet[key] = value
+}
+
+const read = (v: any) => (isLive(v) ? v.live() : v)
+const len = (v: any) => {
+  const n = read(v)
+  return typeof n === 'number' ? `${+n.toFixed(2)}px` : /^-?[\d.]+$/.test(n) ? `${n}px` : n
+}
+const factor = (v: any) => {
+  const n = read(v)
+  return typeof n === 'string' && n.endsWith('%') ? parseFloat(n) / 100 : +Number(n).toFixed(4)
+}
+
+function transformOf(sheet: Sheet): string {
+  const out: string[] = []
+  if (sheet.tx !== undefined || sheet.ty !== undefined) {
+    const [x, y] = [len(sheet.tx ?? 0), len(sheet.ty ?? 0)]
+    if (x !== '0px' || y !== '0px' || isLive(sheet.tx) || isLive(sheet.ty)) out.push(`translate(${x},${y})`)
+  }
+  if (sheet.rotate !== undefined && sheet.rotate !== 'none') {
+    const value = read(sheet.rotate)
+    const axis = typeof value === 'string' && /^([xyz])\s+(.+)$/.exec(value)
+    out.push(axis ? `rotate${axis[1].toUpperCase()}(${degrees(axis[2])}deg)` : `rotate(${+degrees(value).toFixed(3)}deg)`)
+  }
+  if (sheet.rx !== undefined) out.push(`rotateX(${sheet.rx}deg)`)
+  if (sheet.ry !== undefined) out.push(`rotateY(${sheet.ry}deg)`)
+  if (sheet.sx !== undefined || sheet.sy !== undefined) out.push(`scale(${factor(sheet.sx ?? 1)},${factor(sheet.sy ?? 1)})`)
+  if (sheet.kx !== undefined) out.push(`skewX(${sheet.kx}deg)`)
+  if (sheet.ky !== undefined) out.push(`skewY(${sheet.ky}deg)`)
+  const own = sheet.transform
+  if (typeof own === 'string') own !== 'none' && out.push(own)
+  else if (Array.isArray(own))
+    for (const step of own)
+      for (const [name, value] of Object.entries<any>(step)) {
+        if (name.startsWith('translate') || name === 'perspective') out.push(`${name}(${len(value)})`)
+        else if (name.startsWith('scale')) out.push(`${name}(${factor(value)})`)
+        else out.push(`${name === 'rotateZ' ? 'rotate' : name}(${+degrees(read(value)).toFixed(3)}deg)`)
+      }
+  return out.join(' ')
+}
+
+function shadowsOf(sheet: Sheet, env: Env): string {
+  const recolor = (layers: string, color?: string) => (color ? splitTop(layers).map((l) => l.replace(/(?:rgba?|hsla?)\([^)]*\)|#[0-9a-f]+$/i, color)).join(',') : layers)
+  const out: string[] = []
+  if (sheet.insetShadow) out.push(recolor(sheet.insetShadow, sheet.insetShadowColor))
+  if (sheet.insetRing) out.push(`inset 0 0 0 ${sheet.insetRing}px ${sheet.insetRingColor || 'currentColor'}`)
+  const offset = sheet.ringOffset || 0
+  if (offset && sheet.ring) out.push(`0 0 0 ${offset}px ${sheet.ringOffsetColor || '#fff'}`)
+  if (sheet.ring) out.push(`${sheet.ringInset ? 'inset ' : ''}0 0 0 ${sheet.ring + offset}px ${sheet.ringColor || 'currentColor'}`)
+  if (sheet.shadow) out.push(recolor(sheet.shadow, sheet.shadowColor))
+  if (sheet.boxShadow) out.push(shadowText(sheet.boxShadow, env))
+  return out.filter(Boolean).join(',')
+}
+
+export function gradientOf(sheet: Sheet): string {
+  if (!sheet.gradient) return ''
+  const stop = (color: string, at: string | undefined, fallback: string) => `${color} ${at || fallback}`
+  const from = sheet.from || 'rgba(0,0,0,0)'
+  const to = sheet.to || (sheet.from || sheet.via || '').replace(/^#(\w{6})$/, '#$100') || 'rgba(0,0,0,0)'
+  const stops = [stop(from, sheet.fromAt, '0%'), ...(sheet.via ? [stop(sheet.via, sheet.viaAt, '50%')] : []), stop(to, sheet.toAt, '100%')]
+  return `${sheet.gradient}${stops.join(',')})`
+}
+
+const TRANSITIONS: Record<string, string> = {
+  colors: 'color,background-color,border-color,outline-color,text-decoration-color,fill,stroke',
+  default: 'color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,opacity,box-shadow,transform,-webkit-backdrop-filter,backdrop-filter,filter',
+}
+const kebab = (key: string) => key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())
+const easing = (v: string) => (String(v).startsWith('spring(') ? 'cubic-bezier(.22,1.2,.36,1)' : v)
+
+const SKIP = new Set([
+  'tx', 'ty', 'sx', 'sy', 'rx', 'ry', 'kx', 'ky', 'rotate', 'transform', 'shadow', 'boxShadow', 'insetShadow', 'insetShadowColor', 'ring', 'ringColor', 'ringInset', 'ringOffset', 'ringOffsetColor', 'insetRing', 'insetRingColor', 'shadowColor',
+  'gradient', 'from', 'via', 'to', 'fromAt', 'viaAt', 'toAt', 'filters', 'backdrops', 'numberOfLines', 'textOverflow', 'noWrap', 'pointerEvents', 'userSelect', 'placeholderColor', 'caretColor', 'selectionColor', 'accentColor', 'tintColor', 'objectFit', 'objectPosition',
+  'glassEffect', 'glassTintColor', 'borderCurve', 'fontSmoothing', 'cursor', 'textAlignVertical', 'animationFrameRate', 'spaceX', 'spaceY', 'divideX', 'divideY', 'spaceXReverse', 'spaceYReverse', 'divideColor', 'divideStyle', 'imageRendering',
+  'transitionProperty', 'transitionDuration', 'transitionDelay', 'transitionTimingFunction', 'animationName', 'animationDuration', 'animationDelay', 'animationTimingFunction', 'animationIterationCount', 'fill', 'stroke', 'strokeWidth', 'strokeDasharray',
+])
+
+const WEBKIT = new Set(['maskImage', 'backdropFilter', 'backgroundClip', 'clipPath', 'backfaceVisibility'])
+
+/** @param text 是文字：处理行数和对齐 */
+export function toCss(sheet: Sheet, env: Env, text = false): string {
+  const out: string[] = []
+  const put = (key: string, value: string) => {
+    if (WEBKIT.has(key)) out.push(`-webkit-${kebab(key)}:${value}`)
+    out.push(`${kebab(key)}:${value}`)
+  }
+  if (sheet.display === 'flex' && sheet.flexDirection === undefined) put('flexDirection', 'row')
+  for (const key in sheet) {
+    if (SKIP.has(key)) continue
+    const value = read(sheet[key])
+    if (value === undefined || value === null) continue
+    if (COLORS.has(key)) {
+      put(key, paint(value, env))
+      continue
+    }
+    switch (key) {
+      case 'display':
+        if (!(text && value === 'flex')) put('display', value)
+        break
+      case 'fontSize':
+        put('fontSize', typeof value === 'number' ? `${+(value * env.fontScale).toFixed(2)}px` : size(value, env))
+        break
+      case 'lineHeight':
+        put('lineHeight', typeof value === 'number' ? `${+(value * env.fontScale).toFixed(2)}px` : value)
+        break
+      case 'fontFamily':
+        put('fontFamily', familyOf(substitute(String(value), (n) => tokenText(n, env.dark))))
+        break
+      case 'fontVariant':
+        put('fontVariant', Array.isArray(value) ? value.join(' ') : value)
+        break
+      case 'textShadow':
+        put('textShadow', shadowText(value, env) || 'none')
+        break
+      case 'textAlign':
+        if (value !== 'auto') put('textAlign', value)
+        break
+      case 'backgroundImage':
+      case 'maskImage':
+      case 'filter':
+      case 'backdropFilter':
+      case 'clipPath':
+        put(key, resolveColors(String(value), env))
+        break
+      case 'transformOrigin':
+        put(key, Array.isArray(value) ? value.map(len).join(' ') : value)
+        break
+      case 'writingDirection':
+        if (value !== 'auto') put('direction', value)
+        break
+      case 'aspectRatio':
+        put(key, String(value).replace(/\s/g, ''))
+        break
+      default:
+        put(key, UNITLESS.has(key) ? String(typeof value === 'number' ? +value.toFixed(4) : value) : size(value, env))
+    }
+  }
+  if (sheet.borderTopWidth || sheet.borderRightWidth || sheet.borderBottomWidth || sheet.borderLeftWidth) if (!sheet.borderStyle) put('borderStyle', 'solid')
+  if (sheet.outlineWidth && !sheet.outlineStyle) put('outlineStyle', 'solid')
+  const transform = transformOf(sheet)
+  if (transform) put('transform', transform)
+  const shadow = shadowsOf(sheet, env)
+  if (shadow) put('boxShadow', shadow)
+  const gradient = gradientOf(sheet)
+  if (gradient) put('backgroundImage', gradient)
+  if (sheet.filters) put('filter', Object.values(sheet.filters).join(' '))
+  if (sheet.backdrops) put('backdropFilter', Object.values(sheet.backdrops).join(' '))
+  if (sheet.glassEffect && sheet.glassEffect !== 'none' && !sheet.backdrops && !sheet.backdropFilter) put('backdropFilter', 'blur(20px)')
+  if (sheet.transitionProperty && sheet.transitionProperty !== 'none' && !env.reduceMotion) {
+    const names = String(sheet.transitionProperty).split(',').map((x) => TRANSITIONS[x.trim()] || (x.trim() === 'translate' || x.trim() === 'scale' || x.trim() === 'rotate' ? 'transform' : kebab(x.trim())))
+    out.push(`transition-property:${names.join(',')}`, `transition-duration:${ms(sheet.transitionDuration ?? 150)}`, `transition-timing-function:${easing(sheet.transitionTimingFunction ?? 'cubic-bezier(.4,0,.2,1)')}`)
+    if (sheet.transitionDelay) out.push(`transition-delay:${ms(sheet.transitionDelay)}`)
+  }
+  if (sheet.animationName && KEYFRAMES.has(sheet.animationName) && !env.reduceMotion) {
+    const [duration, curve] = { spin: ['1s', 'linear'], ping: ['1s', 'cubic-bezier(0,0,.2,1)'], pulse: ['2s', 'cubic-bezier(.4,0,.6,1)'], bounce: ['1s', 'linear'] }[sheet.animationName as string]
+    out.push(`animation:nsh-${sheet.animationName} ${ms(sheet.animationDuration ?? duration)} ${sheet.animationTimingFunction ?? curve} ${ms(sheet.animationDelay ?? 0)} ${sheet.animationIterationCount ?? 'infinite'}`)
+  }
+  const lines = Number(sheet.numberOfLines) || 0
+  if (text && lines === 1) out.push('overflow:hidden', 'white-space:nowrap', `text-overflow:${sheet.textOverflow === 'clip' ? 'clip' : 'ellipsis'}`)
+  else if (text && lines > 1) out.push('overflow:hidden', 'display:-webkit-box', '-webkit-box-orient:vertical', `-webkit-line-clamp:${lines}`)
+  else if (sheet.noWrap) out.push('white-space:pre')
+  return out.join(';')
+}
+
+const FAMILIES: Record<string, string> = {
+  monospace: 'ui-monospace,Menlo,Consolas,monospace',
+  sans: 'system-ui,-apple-system,"PingFang SC",sans-serif',
+  serif: 'ui-serif,Georgia,"Songti SC",serif',
+}
+FAMILIES['sans-serif'] = FAMILIES['system-ui'] = FAMILIES.system = FAMILIES.sans
+FAMILIES['ui-monospace'] = FAMILIES.mono = FAMILIES.monospace
+FAMILIES['ui-serif'] = FAMILIES.serif
+export const familyOf = (name: string) =>
+  name.includes(',') ? name.split(',').map((x) => familyOf(x.trim())).join(',') : FAMILIES[name.toLowerCase()] || (/^["'\w-]+$/.test(name) ? name : `"${name}"`)

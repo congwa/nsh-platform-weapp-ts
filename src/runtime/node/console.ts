@@ -1,0 +1,2 @@
+// `console`。
+export default console

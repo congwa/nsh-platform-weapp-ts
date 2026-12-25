@@ -1,0 +1,249 @@
+// 逻辑层没有的标准对象：自己的实现和 Node 的逐项对照。
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { test } from 'node:test'
+import * as node from 'node:url'
+import { gunzipSync as nodeGunzip, gzipSync } from 'node:zlib'
+import './setup.ts'
+import * as r from '../../src/runtime/realm/index.ts'
+import { createCrypto } from '../../src/runtime/realm/random.ts'
+import { createFetch } from '../../src/runtime/realm/fetch.ts'
+import { domainToASCII, domainToUnicode } from '../../src/runtime/node/url.ts'
+import { gunzipSync } from '../../src/runtime/node/zlib.ts'
+import { config } from '../../src/runtime/services/config.ts'
+
+const wait = (ms = 0) => new Promise((done) => setTimeout(done, ms))
+
+test('UTF-8', () => {
+  for (const s of ['', 'abc', '中文😀é', '\ud800x']) {
+    const bytes = new TextEncoder().encode(s)
+    assert.deepEqual([...new r.TextEncoder().encode(s)], [...bytes])
+    assert.equal(new r.TextDecoder().decode(bytes), new TextDecoder().decode(bytes))
+  }
+})
+
+test('base64', () => {
+  for (const n of [0, 1, 2, 3, 50]) {
+    const bytes = randomBytes(n)
+    assert.equal(r.btoa(bytes.toString('latin1')), bytes.toString('base64'))
+    assert.equal(r.atob(bytes.toString('base64')), bytes.toString('latin1'))
+  }
+})
+
+test('URL', () => {
+  for (const [url, base] of [
+    ['http://a.com'], ['http://A.com:80/x/../y?q=1 2#h k'], ['../z?a', 'http://a.com/b/c/d'], ['//h/p', 'https://a.com'], ['?x=1', 'https://a.com/p?y'],
+    ['#q', 'https://a.com/p?y'], ['myapp:foo/bar'], ['myapp://host/p?q'], ['http://u:p@h.com:8080/中文?键=值'], ['file:///a/b'], ['/x', 'http://a.com/b?c#d'],
+    ['http://a.com/./b/%2e%2e/c/'], ['mailto:a@b.c'],
+  ]) {
+    assert.equal(new r.URL(url, base).href, new URL(url, base).href)
+    assert.equal(new r.URL(url, base).origin, new URL(url, base).origin)
+  }
+  for (const url of ['', 'abc', 'http://', 'http://a b']) assert.throws(() => new r.URL(url), TypeError)
+  const query = 'a=1&b=2+3&c=%E4%B8%AD&a=4&d'
+  assert.equal(new r.URLSearchParams(query).toString(), new URLSearchParams(query).toString())
+})
+
+test('取消、克隆', () => {
+  const control = new r.AbortController()
+  let heard = 0
+  control.signal.addEventListener('abort', () => heard++)
+  control.abort()
+  control.abort()
+  assert.equal(heard, 1)
+  assert.equal(control.signal.reason.name, 'AbortError')
+  const date = new Date(5)
+  assert.deepEqual(r.structuredClone({ a: [1, { date }] }), { a: [1, { date }] })
+})
+
+test('URL：密码里的 @、中文域名、IPv4 简写、file 地址', () => {
+  for (const url of [
+    'http://a:b@c:d@h.com/x', 'http://中文.com/路径?问=答', 'https://münchen.de:8080', 'http://EXAMPLE。com/', 'http://1.1/', 'http://0x7f.1/', 'http://a%41b.com/',
+    'file://localhost/a', 'file:/a/b', ' http://a.com/x \u0001', 'http://[::1]:80/x',
+  ]) assert.equal(new r.URL(url).href, new URL(url).href)
+  for (const url of ['http://256.1.1.1/', 'http://1.2.3.4.5/', 'http://a.com:99999/', 'http://a^b/']) assert.throws(() => new r.URL(url), TypeError, url)
+  for (const domain of ['中文.com', 'bücher.example', '😀.la', 'a.com', 'xn--fiq228c.com']) {
+    assert.equal(domainToASCII(domain), node.domainToASCII(domain))
+    assert.equal(domainToUnicode(domain), node.domainToUnicode(domain))
+  }
+})
+
+test('URL：改主机时没有写端口就留着原来的，不合法的不变', () => {
+  for (const [key, value] of [['host', 'b.com'], ['host', 'b.com:81'], ['host', 'b.com:80'], ['host', ''], ['host', 'a@b'], ['host', 'b.com/x'], ['hostname', '中.com'], ['hostname', 'c.com:9'], ['hostname', 'x y']]) {
+    const [own, real]: any[] = [new r.URL('http://a.com:8080/p'), new URL('http://a.com:8080/p')]
+    own[key] = real[key] = value
+    assert.equal(own.href, real.href, `${key} = ${value}`)
+  }
+})
+
+test('TextDecoder：四种编码、断开的字符、BOM、不合法的字节', () => {
+  const samples = ['e4b8ade69687', 'eda080', 'efbbbf61', 'f09f9880ff', 'c3', 'fffe2d4e', '3dd800de', '2d4e87', '4e2d', '80a9ff', 'e282', 'f4908080']
+  for (const label of ['utf-8', 'utf-16le', 'utf-16be', 'latin1']) {
+    for (const hex of samples) {
+      const bytes = Buffer.from(hex, 'hex')
+      for (const options of [{}, { fatal: true }, { ignoreBOM: true }]) {
+        for (let cut = 0; cut <= bytes.length; cut++) {
+          const run = (Decoder: any) => {
+            const decoder = new Decoder(label, options)
+            try {
+              return [decoder.encoding, decoder.decode(bytes.subarray(0, cut), { stream: true }) + decoder.decode(bytes.subarray(cut))]
+            } catch (error: any) {
+              return error.name
+            }
+          }
+          assert.deepEqual(run(r.TextDecoder), run(TextDecoder), `${label} ${hex} ${cut} ${JSON.stringify(options)}`)
+        }
+      }
+    }
+  }
+  assert.throws(() => new r.TextDecoder('nope'), RangeError)
+})
+
+test('监听可以用 signal 去掉', () => {
+  const control = new r.AbortController()
+  const target = new r.EventTarget()
+  let heard = 0
+  target.addEventListener('x', () => heard++, { signal: control.signal })
+  target.dispatchEvent(new r.Event('x'))
+  control.abort()
+  target.dispatchEvent(new r.Event('x'))
+  target.addEventListener('x', () => heard++, { signal: control.signal })
+  target.dispatchEvent(new r.Event('x'))
+  assert.equal(heard, 1)
+})
+
+test('随机字节：先取一小池就能用，后台补到 1 MB；一次要很多也够', async () => {
+  const asked: number[] = []
+  const { ready, crypto } = createCrypto({
+    getRandomValues({ length, success, complete }) {
+      asked.push(length)
+      setTimeout(() => (success({ randomValues: randomBytes(length).buffer.slice(0) }), complete()))
+    },
+  })
+  await ready()
+  assert.deepEqual(asked, [65536, 1048576])
+  await wait(5)
+  crypto.getRandomValues(new Uint8Array(100000))
+  crypto.getRandomValues(new Uint8Array(400000))
+  assert.throws(() => crypto.getRandomValues(new Uint8Array(1 << 21)), { name: 'QuotaExceededError' })
+})
+test('随机字节：旧基础库一次给不了 1 MB 时，每次少取', async () => {
+  const { ready, crypto } = createCrypto({
+    getRandomValues: ({ length, success, fail, complete }) => setTimeout(() => (length > 65536 ? fail({}) : success({ randomValues: new ArrayBuffer(length) }), complete())),
+  })
+  await ready()
+  await wait(5)
+  crypto.getRandomValues(new Uint8Array(60000))
+  await wait(5)
+  crypto.getRandomValues(new Uint8Array(60000))
+})
+
+// fetch ---------------------------------------------------------------------
+
+/** 假的 `wx.request`：`run` 决定怎么答。 */
+function network(run: (o: any, on: any) => void) {
+  const log: any[] = []
+  const fetch = createFetch({
+    request(o: any) {
+      const on: any = {}
+      log.push(o)
+      setTimeout(() => run(o, on))
+      return { abort: () => log.push('abort'), onChunkReceived: (f: any) => (on.chunk = f), onHeadersReceived: (f: any) => (on.head = f) }
+    },
+  }, () => null)
+  return { fetch, log }
+}
+const bytes = (text: string) => new TextEncoder().encode(text).buffer
+
+test('fetch：读过 body 的应用分块接收，每一块到了就能读', async (t) => {
+  t.after(() => void (config.streams = false))
+  let on: any
+  const { fetch, log } = network((_, given) => (on = given).head({ statusCode: 200, header: { 'Content-Type': 'text/plain' } }))
+  config.streams = true
+  const response = await fetch('https://a.com/')
+  assert.equal(log[0].enableChunked, true)
+  const reader = response.body.getReader()
+  const read = async () => new TextDecoder().decode((await reader.read()).value)
+  on.chunk({ data: bytes('一') })
+  assert.equal(await read(), '一')
+  on.chunk({ data: bytes('二') })
+  assert.equal(await read(), '二')
+  log[0].success({ statusCode: 200, header: {}, data: new ArrayBuffer(0) })
+  assert.equal((await reader.read()).done, true)
+  assert.equal(response.bodyUsed, true)
+  await assert.rejects(response.text(), TypeError)
+})
+
+test('fetch：没有读 body 的应用不分块；事件流例外；微信不支持分块时 body 是一整块', async () => {
+  const { fetch, log } = network((o) => o.success({ statusCode: 200, header: {}, data: bytes('整段') }))
+  const response = await fetch('https://a.com/')
+  assert.equal(log[0].enableChunked, false)
+  const chunks: any[] = []
+  for await (const chunk of response.body) chunks.push(new TextDecoder().decode(chunk))
+  assert.deepEqual(chunks, ['整段'])
+  const events = await fetch('https://a.com/', { headers: { Accept: 'text/event-stream' } })
+  assert.equal(log[1].enableChunked, true)
+  assert.equal(await events.text(), '整段')
+})
+
+test('fetch：不想读了，请求停下；读的途中断开，流报错', async (t) => {
+  t.after(() => void (config.streams = false))
+  config.streams = true
+  const { fetch, log } = network((_, on) => (on.head({ statusCode: 200, header: {} }), on.chunk({ data: bytes('x') })))
+  for await (const _ of (await fetch('https://a.com/')).body) break
+  assert.equal(log[1], 'abort')
+  const response = await fetch('https://a.com/')
+  log[2].fail({ errMsg: 'request:fail 断开' })
+  await assert.rejects(response.text(), /断开/)
+})
+
+test('fetch：跳转报错、PATCH 说明原因、取消、流式请求体', async () => {
+  const { fetch, log } = network((o) => o.success(o.url.endsWith('/go') ? { statusCode: 302, header: { Location: '/x' } } : { statusCode: 200, header: { 'Set-Cookie': 'a=1,b=2' }, cookies: ['a=1', 'b=2'], data: o.data || bytes('') }))
+  await assert.rejects(fetch('https://a.com/go', { redirect: 'error' }), /redirect is "error"/)
+  assert.equal((await fetch('https://a.com/go', { redirect: 'manual' })).status, 302)
+  await assert.rejects(fetch('https://a.com/', { method: 'PATCH', body: '1' }), /wx\.request 不能发 PATCH/)
+  const body = new r.ReadableStream({ start: (c: any) => (c.enqueue(new Uint8Array([65])), c.enqueue(new Uint8Array([66])), c.close()) })
+  const response = await fetch('https://a.com/', { method: 'POST', body })
+  assert.deepEqual([await response.clone().text(), await response.text(), response.headers.getSetCookie()], ['AB', 'AB', ['a=1', 'b=2']])
+  // 请求结束后不再留着监听：同一个 signal 用很多次也不会越积越多。
+  const control = new r.AbortController()
+  for (let i = 0; i < 5; i++) await fetch('https://a.com/', { signal: control.signal })
+  assert.equal(control.signal._listeners.get('abort').length, 0)
+  const slow = fetch('https://a.com/', { signal: control.signal })
+  control.abort()
+  await assert.rejects(slow, { name: 'AbortError' })
+  await assert.rejects(fetch('https://a.com/', { signal: control.signal }), { name: 'AbortError' })
+  assert.equal(log.at(-1), 'abort')
+})
+
+test('Blob 的地址：fetch 读得到，作废以后读不到', async () => {
+  const url = r.URL.createObjectURL(new r.Blob(['内容'], { type: 'text/plain' }))
+  assert.match(url, /^blob:/)
+  const response = await r.fetch(url)
+  assert.deepEqual([response.headers.get('content-type'), await response.text()], ['text/plain', '内容'])
+  r.URL.revokeObjectURL(url)
+  await assert.rejects(r.fetch(url), TypeError)
+  assert.throws(() => r.URL.createObjectURL('x'), TypeError)
+})
+
+test('formData()：两种表单；Blob.stream()；data: 地址', async () => {
+  const form = new r.FormData()
+  form.append('名字', '值\r\n--x')
+  form.append('文件', new r.File([Uint8Array.of(0, 255, 13, 10, 13, 10)], 'a "1".bin', { type: 'image/png' }))
+  const back = await new r.Response(form).formData()
+  const file = back.get('文件')
+  assert.deepEqual([back.get('名字'), file.name, file.type, [...(await file.bytes())]], ['值\r\n--x', 'a "1".bin', 'image/png', [0, 255, 13, 10, 13, 10]])
+  assert.equal((await new r.Response(new r.URLSearchParams({ a: '1 2' })).formData()).get('a'), '1 2')
+  await assert.rejects(new r.Response('x').formData(), TypeError)
+  const chunks: any[] = []
+  for await (const chunk of new r.Blob(['ab']).stream()) chunks.push(...chunk)
+  assert.deepEqual(chunks, [97, 98])
+  assert.deepEqual([...(await (await r.fetch('data:,%ff%41')).bytes())], [255, 65])
+})
+
+test('gunzip：接在一起的几段都解开', () => {
+  const parts = [gzipSync('甲'), gzipSync(Buffer.alloc(70000, 5)), gzipSync('')]
+  assert.deepEqual(Buffer.from(gunzipSync(Buffer.concat(parts))), nodeGunzip(Buffer.concat(parts)))
+  assert.deepEqual(Buffer.from(gunzipSync(Buffer.concat([...parts, Buffer.alloc(3)]))), nodeGunzip(Buffer.concat(parts)))
+  assert.throws(() => gunzipSync(Buffer.concat(parts).subarray(0, -4)))
+})

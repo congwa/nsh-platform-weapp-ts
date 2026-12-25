@@ -1,2 +1,202 @@
-# nsh-platform-weapp-js
-Run Native Shell (NSH) TSX apps in WeChat Mini Programs, without WebAssembly
+# nsh-platform-weapp-ts
+
+[Native Shell](https://github.com/longbridge/nsh)（nsh）的微信小程序平台，不使用 WebAssembly：现有的 TSX 应用不改界面代码，用 `nsh package --target weapp-ts` 生成小程序工程。
+
+界面由微信排版（WXSS）。官方的 `nsh/base` 组件只有 Rust 版本，本项目用 TypeScript 按同样的接口和外观实现了一套；应用里的 `import { Button } from "nsh/base"` 不用改。
+
+另有一个用官方 wasm 引擎的版本：[nsh-platform-weapp](https://github.com/congwa/nsh-platform-weapp)（`--target weapp`）。两个可以同时安装。
+
+| | `weapp-ts`（本项目） | `weapp` |
+| --- | --- | --- |
+| 排版和组件 | 微信排版，组件是 TypeScript | 官方引擎（wasm） |
+| 官方例子 tasks 的主包 | 0.27 MB | 1.49 MB |
+| 官方 gallery | 主包 1.71 MB，三个分包 | 超过限制，不能上传 |
+| 和官方的一致性 | 接口相同，行为按官方逐项核对，nsh 更新后要跟着改 | 组件就是官方的 |
+| Rust 应用 | 不支持 | 支持的范围见它的说明 |
+
+## 使用
+
+需要 Node 22.18 以上、nsh 0.11.0 以上、基础库 2.21.1 以上，以及[微信开发者工具](https://developers.weixin.qq.com/miniprogram/dev/devtools/download.html)。
+
+```sh
+git clone https://github.com/congwa/nsh-platform-weapp-ts.git
+cd nsh-platform-weapp-ts && npm install && npm link   # 把 nsh-platform-weapp-ts 放进 PATH
+
+cd my-app
+nsh package --target weapp-ts --out dist   # 生成小程序工程，用微信开发者工具打开 dist
+nsh run --target weapp-ts                  # 生成并打开开发者工具
+nsh dev --target weapp-ts                  # 同上，源码变化时重新生成
+nsh test --target weapp-ts                 # 用 nsh 的无界面引擎运行应用的测试，不经过本项目的运行时
+```
+
+开发者工具要在“设置 → 安全”里打开服务端口。命令行工具不在默认位置时，用 `WECHAT_DEVTOOLS_CLI` 指定。
+
+## 配置
+
+应用根目录的 `weapp.json`，全部可省略：
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `appid` | 游客号 | 命令行 `--appid` 优先 |
+| `navigation` | `"default"` | `"custom"` 时应用自己画导航栏，安全区由 `safeArea()` 给出，胶囊按钮位置在 `host.params.capsule` |
+| `keyboard` | `"adjust"` | 微信把页面上推；`"resize"` 时键盘高度交给 `keyboardFrame()` |
+| `package` | `"auto"` | 主包放不下时，懒加载的代码进分包；`"main"`、`"split"` 强制 |
+| `webView` | `false` | 用 `<web-view>` 页面打开 https 链接，域名要登记为业务域名 |
+| `darkMode` | `true` | 跟随系统的深色模式 |
+| `followFontSize` | `true` | 跟随微信的字体大小 |
+| `baseUrl` | `https://app.invalid/` | 应用里相对网址的基准 |
+| `components` | `{}` | 小程序组件，见下 |
+| `host` | — | `host.call` 调用的模块，见下 |
+| `app`、`project` | `{}` | 合并进 `app.json`、`project.config.json`；`app` 里的页面和分包加在生成的后面 |
+
+再次生成时，在开发者工具里改过的 `project.config.json` 会留着，只有代码能运行所需的几项每次重写。
+
+### 能力
+
+规则和官方一样，看 `nsh.json` 的 `capabilities`：
+
+- 没有写：全部允许，但宿主方法（`host`）、TCP（`network.sockets`）、`fs/promises`、`process.exit` 除外，必须登记。
+- 写了：没有登记的一律拒绝，错误的 `code` 是 `ERR_ACCESS_DENIED`；没有登记的图片和视频不显示，触发 `onError`。
+
+### 调用微信
+
+`nsh/host` 是应用和微信之间的通道。`host.call` 和 `host.post` 用到的名字要写进 `nsh.json` 的 `capabilities.host`，没有写的会报错：
+
+```tsx
+import { host } from "nsh";
+
+const { code } = await host.call("wx.login");              // 任何 wx. 接口
+host.post("share", { title: "看看这个", path: "/item/1" }); // 转发卡片
+host.on("show", (options) => {});                          // 微信事件
+host.params.launch;                                        // 启动参数
+```
+
+没有回调的接口（名字以 `Sync`、`Manager` 结尾，`create`、`on`、`report` 开头的等）直接返回结果，要传多个参数时给数组：`host.call("wx.setStorageSync", ["key", 1])`。
+
+```jsonc
+// nsh.json
+{ "capabilities": { "host": ["wx.login", "share", "add"] } }
+```
+
+`weapp.json` 的 `host` 指向一个模块，它导出的函数按名字调用：
+
+```js
+// weapp/host.js
+exports.add = ({ a, b }, { wx, send }) => a + b
+```
+
+### 使用小程序组件
+
+地图、直播等只有微信有的组件，写成普通的小程序自定义组件放在 `weapp/` 目录里，用 `nativeComponent` 显示：
+
+```jsonc
+// weapp.json
+{ "components": { "meter": "weapp/meter/index" } }
+```
+
+```tsx
+const Meter = nativeComponent<{ value: number }, { change: { value: number } }>("meter", { props: ["value"], events: ["change"] });
+```
+
+组件从 `props` 属性读到自己的属性，从 `command` 属性读到命令 `{ name, args }`；用 `triggerEvent('event', { name, data })` 发事件，用 `triggerEvent('size', { width, height })` 报告自己的大小。完整例子在 [`test/apps/kit`](test/apps/kit)。
+
+## 工作方式
+
+```text
+打包（src/cli）
+  App.tsx ──nsh build --split──▶ 应用代码 ──与 src/runtime 一起用 esbuild 拆分──▶ 主包 + 分包
+运行（src/runtime）
+  应用代码 → 响应式图 → 节点树 ──按路径的 setData──▶ 递归组件（WXML）
+     ▲                  ◀──事件── 触摸、滚动、输入 ◀──── 页面
+     └── host / fetch / Storage ⇄ wx
+```
+
+| 目录 | 职责 |
+| --- | --- |
+| `src/cli/` | 命令行；运行 nsh、打包、分包、写工程 |
+| `src/shell/` | 小程序的页面和递归组件，只显示数据和转发事件 |
+| `src/runtime/core/` | 响应式（signal、computed、effect）、JSX 运行时、节点树、`setData` |
+| `src/runtime/style/` | Tailwind 类名、主题、颜色 → 内联 CSS |
+| `src/runtime/elements/` | 基本元素：视图、文字、图片、滚动、列表、输入框、画布、视频 |
+| `src/runtime/input/` | 触摸 → 点击、手势、滚动 |
+| `src/runtime/motion/` | 动画值、弹簧、缓动 |
+| `src/runtime/services/` | 页面栈、弹窗、测量、存储、剪贴板、音频、`host` |
+| `src/runtime/api/` | `nsh`、`nsh/mobile`、`nsh/i18n`、`nsh/updater` 等模块的导出 |
+| `src/runtime/base/` | `nsh/base` 的组件 |
+| `src/runtime/realm/`、`node/` | 逻辑层没有的标准对象（`URL`、`fetch`、`TextDecoder` 等）和 `node:` 模块 |
+
+几处做法：
+
+- **更新**：节点变了哪个字段，就只发那个字段；同一轮里的修改合成一次 `setData`。
+- **页面**：铺满窗口的 `NavStack` 每压入一屏打开一个原生页面，返回手势由微信处理。微信最多 10 层，超过 9 层的屏画在最上面的页面里。
+- **分包**：组件按文件拆分，没有用到的不进包。`lazy(() => import(…))` 的页面在主包放不下时进分包，用 `require.async` 加载。
+- **代码编辑器、富文本、终端**：文字按行画成节点，光标和选区自己画，输入由一个看不见的输入框接收。富文本的文档模型用 ProseMirror。
+- **正则**：部分安卓微信不认识 `\p{…}`，加载时就报错，整个小程序打不开。打包时把这些字面量改成运行时构造，引擎不认识就用附带的码位表；没有用到的应用不带。`weapp/` 里的文件原样复制，有这种写法时给出警告。
+- **长列表**：`List`、`DataTable`、`Tree`、编辑器只建看得见的行，滚动时重用。
+
+## 包体积
+
+nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
+
+| 应用 | 代码 | 主包 | 分包 |
+| --- | --- | --- | --- |
+| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.20 MB | 0.27 MB | — |
+| [`test/apps/kit`](test/apps/kit) | 0.28 MB | 0.35 MB | 2 KB |
+| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.77 MB | 1.84 MB | — |
+| 官方 gallery（几乎用到全部组件） | 3.51 MB | 1.71 MB | 1.62 MB、0.62 MB、33 KB |
+
+占得多的是：公式的字形 0.74 MB，富文本 0.32 MB，代码高亮。用到这些时把页面写成 `lazy`。
+
+## 和其他平台不同的地方
+
+| 能力 | 在小程序里 | 原因 |
+| --- | --- | --- |
+| Rust 写的应用 | 不支持 | 本项目只有 TypeScript 的组件 |
+| `Shader`、`ShaderEffect`、屏幕特效 | 只显示里面的内容 | 着色器是 WGSL，小程序没有 WebGPU |
+| `gpuView` | 显示为空 | 同上 |
+| 写在界面里的 `WebView` | 显示为空，用 `openUrl` 在单独的页面打开 | `<web-view>` 只能铺满页面 |
+| `fetch` 的 `PATCH` | 报错 | `wx.request` 不能发 |
+| `response.body` | 应用读了 `.body`，或请求头 `Accept` 是 `text/event-stream` 时分块到达；不支持分块的基础库整段到达。流式的请求体先读完再发 | 分不分块要在发请求时定下，微信不能暂停接收 |
+| 请求的跳转 | 由微信跟随，跳转后的主机不再检查 `capabilities` | 微信不交出中间的响应 |
+| `host.call` | 没有官方默认的 30 秒超时，要自己传 `timeout` | 微信的很多接口要等用户操作 |
+| 随机数 | 刚启动时一次最多 64 KB，之后最多 1 MB | 微信只能异步取，预先存着用 |
+| `DockArea` 的 `onPanelDropOutside` | 不触发 | 手机上没有窗口外面 |
+| 没有人用的无限循环动画 | 播完这一遍停下，再用上时接着播 | 小程序不知道值什么时候被回收 |
+| 本地通知、角标、图片写入剪贴板、屏幕取色 | 返回失败 | 微信没有接口 |
+| `onTextLayout`、`adjustsFontSizeToFit` | 不起作用 | 小程序量不到每一行文字 |
+| 普通文字和 `TextView` 的选中内容 | 能长按选择和复制，`selectedText()` 是空的，`onSelectionChange` 不触发 | 微信不告诉小程序选中了什么 |
+| 输入框的 `onCaretMove`、`onPaste`、`onCompositionChange` | 不触发 | 微信的输入框没有这些事件 |
+| `ShortcutInput`、`contextMenu`、`Scrollbar.setTheme` | 不能录快捷键；没有右键菜单；不改变滚动条 | 小程序收不到键盘按键和右键，滚动条由微信画 |
+| `InputAccessoryView` | 不显示 | 微信的键盘上方不能加内容 |
+| `nsh/updater` | 对应 `wx.getUpdateManager`，下载安装包一类的方法返回“平台不支持” | 小程序的更新由微信管理 |
+| 代码编辑器、富文本 | 光标不能用系统的手势拖动，选区用自己的手柄；富文本的换行位置可能和系统的差一两个字 | 光标、选区和折行是自己算的 |
+| 代码编辑器、`DiffView` 里很长的一行 | 记号超过 2000 个时不着色 | 每个记号是一个节点 |
+| 代码高亮 | 语法由 highlight.js 和自带的 JS/TS 分词器识别，少数记号的颜色和官方不同 | 官方用 tree-sitter |
+
+用到时开发者工具的控制台给出一次警告。
+
+## 测试
+
+```sh
+npm test            # 类型检查和单元测试
+npm run test:app    # 打包 test/apps，在无界面的 Chrome 里操作（需要 nsh 和 Chrome）
+```
+
+`test:app` 用微信开源的组件框架 [glass-easel](https://github.com/wechat-miniprogram/glass-easel) 运行生成的工程，`wx` 是假的。
+
+在这个环境里和官方 0.11.0 的网页版核对过：
+
+- 官方 gallery：手机宽度 77 页、1024 宽 76 页、48 组交互，逐张比较截图。版式和内容相同；不同的地方是上表里的能力、随机数据、几像素的行高差、惯性滚动停下的位置，以及文字折行：折行后的气泡按最大宽度占位，很窄的栏里长词断开的位置不同。
+- 正则：在不认识 `\p{…}` 的模拟环境里，带编辑器和文档的应用能打开、能操作。
+- 富文本：70 组按键（打字、回车、退格、Markdown 快捷输入）的结果逐字相同，已收进 [`test/app/typing.json`](test/app/typing.json)。
+
+**没有在微信开发者工具和真机上运行过。** 下面几项只能在那里确认：
+
+- 启动时间、内存，长列表快速滚动时 `setData` 的速度；
+- 中文输入法在代码编辑器和富文本里的表现；
+- 分包的 `require.async`、字体加载、离屏画布测字；
+- 旧系统上 `WXSS` 的差异。
+
+## 许可
+
+[Apache-2.0](LICENSE)。打进小程序的第三方代码和数据见 [NOTICE](NOTICE)。

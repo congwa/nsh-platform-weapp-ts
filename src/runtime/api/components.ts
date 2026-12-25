@@ -1,0 +1,58 @@
+// `nsh` 里的元素组件。
+
+import { renderEffect } from '../core/reactive.ts'
+import { Node } from '../core/node.ts'
+import { element, insert, prop, spread } from '../core/rt.ts'
+import { warnOnce } from '../core/tree.ts'
+import { ImageApi } from '../services/device.ts'
+
+const tag = (name: string) => (props: any): Node => {
+  const node = element(name)
+  spread(node, props)
+  if (props && 'children' in props) insert(node, () => props.children)
+  return node
+}
+
+export const View = tag('view')
+export const Text = tag('text')
+export const Scroll = tag('scroll')
+export const Overlay = tag('overlay')
+export const Canvas = tag('canvas')
+export const Video = tag('video')
+export const Image = Object.assign((props: any) => tag('image')(props), ImageApi)
+const no = () => Promise.resolve(false)
+export const WebView = Object.assign(tag('webview'), { available: no, inputAvailable: no, evaluateAvailable: no })
+
+/** 着色器：微信没有接口。效果类的照常显示里面的内容。 */
+const shader = (name: string) => (props: any) => {
+  warnOnce('shader', `小程序平台不支持着色器：<${name}> 只显示里面的内容`)
+  return tag('view')(props)
+}
+export const Shader = shader('Shader')
+export const ShaderEffect = shader('ShaderEffect')
+export const ShaderTransition = shader('ShaderTransition')
+export const ScreenEffect = (_props: any): any => null
+export const ScreenTransition = (_props: any): any => null
+
+/** 登记在 weapp.json `components` 里的小程序组件。 */
+export function nativeComponent(name: string, spec: { props: readonly string[]; events?: readonly string[] }) {
+  const own = new Set<string>(spec?.props || [])
+  return (props: any): Node => {
+    const node = element('native')
+    node.props.name = name
+    spread(node, props, Object.fromEntries([...own].map((key) => [key, 1])))
+    renderEffect(() => {
+      const given: Record<string, any> = {}
+      for (const key of own) if (props[key] !== undefined) given[key] = props[key]
+      prop(node, 'props', given)
+    })
+    return node
+  }
+}
+export const gpuView = (name: string) => () => {
+  warnOnce('gpuView', `小程序平台没有 GPU 视图：${name} 显示为空`)
+  return element('view')
+}
+export function nativeModule(specifier: string): any {
+  throw Object.assign(new Error(`小程序平台没有原生模块 ${specifier}：用 nsh/host 调用微信接口`), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' })
+}
