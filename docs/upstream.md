@@ -15,7 +15,7 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 
 写完结论后，把 [`test/compat/source.json`](../test/compat/source.json) 的 `commit` 改成这个提交。官方源码下载到缓存目录；本机有的话用 `NSH_SOURCE` 指定。
 
-## 跟进（147）
+## 跟进（150）
 
 | PR | 提交 | 结论 | 做了什么 |
 | --- | --- | --- | --- |
@@ -49,7 +49,7 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [7734](https://github.com/longbridge/nsh/pull/7734) | editor: Apply search match limit within the selection scope | 跟进 | 搜索的数量上限只算选区里的 |
 | [7738](https://github.com/longbridge/nsh/pull/7738) | rich_editor: Let a plugin's transaction hooks read the editor | 跟进 | 插件的事务钩子能读编辑器 |
 | [7740](https://github.com/longbridge/nsh/pull/7740) | core: Clear container query styles when leaving a container | 跟进 | 移出容器后不再用容器查询的样式 |
-| [7744](https://github.com/longbridge/nsh/pull/7744) | roving: Follow local layout direction for horizontal arrow keys | 跟进，未完成 | 随 [PC 键盘](plan.md)一起做；现在没有方向键 |
+| [7744](https://github.com/longbridge/nsh/pull/7744) | roving: Follow local layout direction for horizontal arrow keys | 跟进 | 标签页、工具栏、单选、切换按钮组、滑块、轮播等的左右键跟随局部书写方向（core/focus.ts 的 rtlOf，base/keys.ts）；有单元测试 |
 | [7747](https://github.com/longbridge/nsh/pull/7747) | transition: Let a spring just under critical damping come to rest | 跟进 | 阻尼略小于临界的弹簧能停下 |
 | [7763](https://github.com/longbridge/nsh/pull/7763) | core: Restyle part classes when window size crosses a breakpoint | 跟进 | 窗口宽度跨过断点时，导航栏的样式重算 |
 | [7793](https://github.com/longbridge/nsh/pull/7793) | menu: Let a system menu's item keep the menu open | 跟进 | 系统菜单的项可以让菜单不关 |
@@ -77,7 +77,7 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [7847](https://github.com/longbridge/nsh/pull/7847) | rich_editor: Keep formatting next to Unicode spaces in Markdown | 跟进 | markdown.ts 写出部分按官方 0.12.0 重写：格式两头的不换行空格、全角空格等留在标记外面，写出再读回格式不丢；12000 篇随机文档和官方程序输出逐字相同，有单元测试 |
 | [8002](https://github.com/longbridge/nsh/pull/8002) | image: Read a file again once it changed | 跟进 | Image.getSize 对应用自己写的文件每次重新读，不再返回换内容之前的大小；有单元测试。<Image> 由微信按地址读取和缓存，同一路径覆盖后会不会显示旧图没有验证 |
 | [8023](https://github.com/longbridge/nsh/pull/8023) | editor: Report the separate edits of a change in onChange | 跟进 | onChange 增加 edits（改变前文本中的 range 与 text，从后往前，相接的合并，撤销、重做、replaceAll 也报告）；新文件 editor/edit-log.ts |
-| [8031](https://github.com/longbridge/nsh/pull/8031) | keymap: Accept the window scope inside a Window without windows | 跟进 | keymap.bind 的 scope:"window" 在 <Window> 外抛 TypeError，在里面照常登记；scope、overFocused 写错也报错（api/keymap.ts、api/desktop.ts） |
+| [8031](https://github.com/longbridge/nsh/pull/8031) | keymap: Accept the window scope inside a Window without windows | 跟进 | keymap.bind 的 scope:"window" 在 <Window> 外抛 TypeError，在里面照常登记，PC 微信上能触发；scope、overFocused 写错也报错（api/keymap.ts、api/desktop.ts） |
 | [8077](https://github.com/longbridge/nsh/pull/8077) | text_view: Fix a stack overflow and flicker when a streamed fence line is held back | 跟进 | streaming.ts：流式时没写完的围栏行先不显示，前面写完的行（连同换行）原样留着，不再递归，两万行像半个围栏的代码也不慢 |
 | [8089](https://github.com/longbridge/nsh/pull/8089) | core: Limit how deep `color-mix()` nests | 跟进 | parseColor 的 color-mix() 最多套 64 层，更深的不算颜色，不再栈溢出；测试输入照官方 |
 | [8112](https://github.com/longbridge/nsh/pull/8112) | data_table: Load more again after the rows are replaced | 跟进 | 行数变过后可再次触发 onLoadMore，换成同样多的另一批行也会再要；加载失败不重复要（base/table.ts） |
@@ -154,7 +154,7 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [8963](https://github.com/longbridge/nsh/pull/8963) | list: Ask again at the start when a page keeps the row count | 跟进 | 列表总数不变、前面来了新的一页、末尾去掉同样多的行时，onLoadMoreAtStart 再触发一次；太短的列表不再问（elements/list.ts 的 pageOnTop）；测试输入照官方 |
 | [8968](https://github.com/longbridge/nsh/pull/8968) | core: Give what a slot passed on gets to the app's element | 跟进 | parts.ts 的 wire 和 rt.ts 的 share：插槽层层传下去时，角色、标签、状态、点击都落在应用的元素上，两边合并，组件的处理函数先运行，元素换掉或组件拿走时还给应用；有单元测试 |
 | [8981](https://github.com/longbridge/nsh/pull/8981) | rich_editor: Write an image's width and height in getHTML() | 跟进 | starter.ts 的图片 toDOM 写出 width、height；有单元测试 |
-| [8982](https://github.com/longbridge/nsh/pull/8982) | carousel: Keep the slide asked for among those at the end | 跟进 | carousel.ts：最后几张停在同一个位置时，要去的那一张到了还是它，不换成其中第一张、不重复通知；有单元测试；End、Home 键部分不适用 |
+| [8982](https://github.com/longbridge/nsh/pull/8982) | carousel: Keep the slide asked for among those at the end | 跟进 | carousel.ts：最后几张停在同一个位置时，要去的那一张到了还是它，不换成其中第一张、不重复通知；End、Home 在已经停在那里时不动。前者有单元测试，按键部分在 PC 微信上生效 |
 | [8986](https://github.com/longbridge/nsh/pull/8986) | terminal: Move by tab stops for CSI I and CSI Z | 跟进 | terminal/vt.ts 支持 CSI I、CSI Z，按制表位前进、后退 |
 | [9001](https://github.com/longbridge/nsh/pull/9001) | rich_editor: Keep replacements inside the search range | 跟进 | search.ts：replaceCurrent、replaceNext 只认完全在查找范围里的选中项；560 组查找替换与官方程序对照，替换结果相同；有单元测试 |
 | [9002](https://github.com/longbridge/nsh/pull/9002) | editor: Preserve trailing text during multi-caret completion | 跟进 | 多光标补全的范围原来已逐处跟着文本走；补上端点反着给、越界，以及只替换应用给的范围（editor/completion.ts） |
@@ -166,8 +166,11 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [9017](https://github.com/longbridge/nsh/pull/9017) | dock: Give the dock across from an empty one its room back | 跟进 | dock/index.ts：对面的停靠区没有可见面板时不再占它的宽度；有单元测试（官方的 1000 宽、500 和 700） |
 | [9064](https://github.com/longbridge/nsh/pull/9064) | editor: Match the Turkish i letters in the completion list | 跟进 | 补全匹配土耳其语 i/İ/ı/I，按打的那种写法排前；排序规则同官方（editor/model.ts 的 fuzzy） |
 | [9065](https://github.com/longbridge/nsh/pull/9065) | list: Keep an animated scroll's target after a jump in the same update | 跟进 | “已经在目标位置”按同一次更新里瞬移之后的位置判断，先跳走再动画滚回来时目标不丢；有单元测试 |
+| [7560](https://github.com/longbridge/nsh/pull/7560) | slider: Step onto adjacent valid values across a short last step | 跟进 | 滑块的键盘和读屏加减都按官方规则停在格子上，`max` 不在格子上也停得到，下一步回到相邻的格子（base/numeric.ts 的 stepBy）；有单元测试，数据取自官方用例 |
+| [7809](https://github.com/longbridge/nsh/pull/7809) | command: Clear root focus when switching to searchable | 跟进 | Command 打开 searchable 后，根节点放掉键盘焦点，关掉后也不接着接按键（base/listbox.ts）；有单元测试。只在 PC 微信上有 |
+| [8558](https://github.com/longbridge/nsh/pull/8558) | dock: Cancel a tab drag on Escape with modifiers held | 跟进 | 停靠区拖动标签时，Escape 连同任意修饰键都取消拖动（base/dock/index.ts）；有单元测试。只在 PC 微信上有 |
 
-## 已经一致（80）
+## 已经一致（86）
 
 | PR | 提交 | 结论 | 依据 |
 | --- | --- | --- | --- |
@@ -202,7 +205,7 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [7940](https://github.com/longbridge/nsh/pull/7940) | web: Read a text's inline views in their place in the sentence | 已经一致 | 文字里的视图就写在那个位置（cli/wxml.ts 的 inline 模板），读屏按节点先后读；没有在真机读屏上验证 |
 | [7951](https://github.com/longbridge/nsh/pull/7951) | text_view: Read lists with an open block right after a heading | 已经一致 | 绕开 Rust 解析库的毛病；本项目用 micromark，按官方 92 个用例跑过，结果符合 CommonMark（其中 16 个是官方库自己的偏差，不跟）；补了测试 |
 | [7966](https://github.com/longbridge/nsh/pull/7966) | core: Settle list structure before queued row computations | 已经一致 | List.setItems 先去掉和挪动行，再换数据，行里的计算不会对着已经删掉的行跑 |
-| [8008](https://github.com/longbridge/nsh/pull/8008) | menu: Leave the focus in an autoFocus input the choice made | 已经一致 | 官方改的是菜单关闭时归还键盘焦点；本项目 menu.ts、popup.ts 关闭时不动焦点，选中后新出现的 autoFocus 输入框留着焦点（读代码得出，没有实测） |
+| [8008](https://github.com/longbridge/nsh/pull/8008) | menu: Leave the focus in an autoFocus input the choice made | 已经一致 | 菜单关上时，焦点还在里面才还给触发器；选中后应用把焦点给了别处就留在别处（core/focus.ts、base/menu.ts）；有单元测试 |
 | [8012](https://github.com/longbridge/nsh/pull/8012) | core: Report the system's color scheme while the app forces another | 已经一致 | core/env.ts 里系统深浅色单独存，应用强制某个配色时照样更新，换回 system 立刻用系统现在的 |
 | [8130](https://github.com/longbridge/nsh/pull/8130) | js: Cache intrinsic WeakRef and drop fetch borrow before deref | 已经一致 | realm/events.ts 和 realm/fetch.ts 不用 WeakRef，应用改全局变量影响不到 |
 | [8131](https://github.com/longbridge/nsh/pull/8131) | js: Stop global AbortController and WeakRef overrides from forging AbortSignal aborts | 已经一致 | AbortSignal.any 直接用模块里的类和强引用（realm/events.ts），不读全局的 AbortController、WeakRef |
@@ -251,8 +254,14 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [9021](https://github.com/longbridge/nsh/pull/9021) | js: Keep AbortSignal.any signals alive while they have listeners | 已经一致 | 来源强引用跟随者（realm/events.ts 的 _followers），有监听的信号不会被回收；强制回收后实际跑过 |
 | [9040](https://github.com/longbridge/nsh/pull/9040) | rich_editor: Give long code its colors when its text or its language changes meanwhile | 已经一致 | 这里着色是同步算的（view.ts 的 colorsOf），语法加载好后按当时的语言和文字重算；实跑 3000 行代码：加载途中从 js 换成 python、再改字，颜色都对 |
 | [9053](https://github.com/longbridge/nsh/pull/9053) | editor: Leave the hidden input where it is while the text scrolls | 已经一致 | 隐藏输入框放在滚动内容里，位置只随光标和排版变，滚动时不更新（editor/index.ts 的 input）；只看了代码，没有真机验证 |
+| [8399](https://github.com/longbridge/nsh/pull/8399) | scroll: Leave a focused view that fills the viewport in place | 已经一致 | 焦点移到的视图用 nearest 对齐滚进来，已经盖满可视区的不动（input/scroll.ts 的 reveal）；读代码得出，没有实测 |
+| [8494](https://github.com/longbridge/nsh/pull/8494) | core: Notice when menu items leave the tree together | 已经一致 | 菜单每次打开都按当前的节点重新排项，关上再打开后用方向键从末一项往上走正常；有单元测试 |
+| [8505](https://github.com/longbridge/nsh/pull/8505) | calendar: Keep the keyboard on the days when a JS matcher disables one | 已经一致 | 匹配函数同步得到结果，方向键直接跳过禁用的日子，焦点留在日子上（base/calendar.ts）；有单元测试 |
+| [8587](https://github.com/longbridge/nsh/pull/8587) | web: Reach sticky rows in their place with Tab | 已经一致 | 焦点顺序由平台按节点树走，不看 DOM，吸顶的行在自己的位置上（core/focus.ts）；读代码得出，没有实测 |
+| [8607](https://github.com/longbridge/nsh/pull/8607) | web: Keep the focus in a row that sticks, and let Shift+Tab leave the page | 已经一致 | 焦点记在节点上，行变成吸顶时不会丢；没有浏览器焦点（core/focus.ts）；读代码得出，没有实测 |
+| [8779](https://github.com/longbridge/nsh/pull/8779) | overlay: Keep an overlay after a list's last row in the Tab order | 已经一致 | 没有锚点的浮层按节点树排在列表后面，有锚点的接在锚点后面（core/focus.ts 的 stops）；接在锚点后面有单元测试，列表后面的读代码得出 |
 
-## 不适用（362）
+## 不适用（353）
 
 ### 小程序没有这个能力，或手机上不会发生
 
@@ -261,7 +270,6 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [7508](https://github.com/longbridge/nsh/pull/7508) | text: Show the full text of truncated text on hover | 不适用 | 鼠标悬停 |
 | [7541](https://github.com/longbridge/nsh/pull/7541) | color_picker: Ignore screen color pick when disabled while pending | 不适用 | 屏幕取色 |
 | [7556](https://github.com/longbridge/nsh/pull/7556) | web_view: Open pages of a URL scheme the app serves | 不适用 | 界面里的 `WebView` |
-| [7560](https://github.com/longbridge/nsh/pull/7560) | slider: Step onto adjacent valid values across a short last step | 不适用 | 只改键盘和读屏的加减，拖动时本来就对齐到有效的值 |
 | [7577](https://github.com/longbridge/nsh/pull/7577) | js: Parse empty and whitespace strings as zero in Intl.NumberFormat | 不适用 | `setTimeout`、`Intl` 由微信提供 |
 | [7591](https://github.com/longbridge/nsh/pull/7591) | js: Convert timer delays to numbers as browsers do | 不适用 | `setTimeout`、`Intl` 由微信提供 |
 | [7606](https://github.com/longbridge/nsh/pull/7606) | picker: Fill in the size of dropped files on the web | 不适用 | 从别的程序拖文件进来 |
@@ -273,7 +281,6 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [7731](https://github.com/longbridge/nsh/pull/7731) | input: Place the caret where a press passed on lands on Linux and Windows | 不适用 | 系统的光标手柄，这里的光标自己画 |
 | [7762](https://github.com/longbridge/nsh/pull/7762) | core: Go on from where a shared element shows when its move is interrupted | 不适用 | `sharedElement`，本项目没有实现 |
 | [7789](https://github.com/longbridge/nsh/pull/7789) | fetch: Follow redirects by the same rules on every platform | 不适用 | 跳转由 `wx.request` 跟随 |
-| [7809](https://github.com/longbridge/nsh/pull/7809) | command: Clear root focus when switching to searchable | 不适用 | 键盘焦点 |
 | [7834](https://github.com/longbridge/nsh/pull/7834) | notifications: Show an image beside a notification's text | 不适用 | 本地通知 |
 | [7863](https://github.com/longbridge/nsh/pull/7863) | scroll: Add wheelMomentum to scroll views | 不适用 | 触摸板、滚轮 |
 | [7866](https://github.com/longbridge/nsh/pull/7866) | rich_editor: Move the caret on screen in right-to-left text on Linux | 不适用 | 键盘移动光标 |
@@ -285,24 +292,24 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [7898](https://github.com/longbridge/nsh/pull/7898) | text_view: Keep column positions when copying a spanning cell | 不适用 | 选中文字的复制由系统做，得到纯文本，不经过 Markdown |
 | [7899](https://github.com/longbridge/nsh/pull/7899) | text_view: Keep a paragraph of hyphens as text when copied | 不适用 | 选中文字的复制由系统做，得到纯文本，不经过 Markdown |
 | [7916](https://github.com/longbridge/nsh/pull/7916) | scroll: Do not hand a touchpad scroll to a view removed since it began | 不适用 | 触摸板、滚轮 |
-| [7917](https://github.com/longbridge/nsh/pull/7917) | rich_editor: Pass an unused Escape on to the app's shortcut | 不适用 | 键盘快捷键 |
-| [7990](https://github.com/longbridge/nsh/pull/7990) | rich_editor: Pass unused shortcuts on to the app's bindings | 不适用 | 键盘快捷键 |
+| [7917](https://github.com/longbridge/nsh/pull/7917) | rich_editor: Pass an unused Escape on to the app's shortcut | 不适用 | 富文本没用上的 Escape 交给应用；编辑器有焦点时输入框也有焦点，微信不报告按键 |
+| [7990](https://github.com/longbridge/nsh/pull/7990) | rich_editor: Pass unused shortcuts on to the app's bindings | 不适用 | 富文本没用上的快捷键交给应用；编辑器有焦点时输入框也有焦点，微信不报告按键 |
 | [7907](https://github.com/longbridge/nsh/pull/7907) | text_view: Copy typeset display formula blocks as their TeX source | 不适用 | 只改复制公式得到的 TeX 和 Web 平台的选区；选中文字的复制由微信做，得到纯文本，不经过 Markdown |
 | [7983](https://github.com/longbridge/nsh/pull/7983) | core: Draw the texts of an inline view again when it is shown | 不适用 | 官方自绘文字的重画和旧页面图层的释放先后；小程序里显示由 WebView 完成 |
 | [7986](https://github.com/longbridge/nsh/pull/7986) | core: Show the next page before the old one is freed | 不适用 | 官方自绘文字的重画和旧页面图层的释放先后；小程序里显示由 WebView 完成 |
 | [8013](https://github.com/longbridge/nsh/pull/8013) | input: Add spellCheck to Input, separate from autoCorrect | 不适用 | spellCheck 是拼写检查的下划线；微信的 input、textarea 没有这个属性，传了不起作用，和 autoCorrect 一样 |
-| [8029](https://github.com/longbridge/nsh/pull/8029) | rich_editor: Close the dialog around an editor on an unused Escape | 不适用 | 富文本没用上的 Escape 交给外层弹窗，靠硬件键盘；小程序里编辑器只收到回车、退格和文字（keys.ts、view.ts 的 press），弹窗也收不到 Escape |
-| [8037](https://github.com/longbridge/nsh/pull/8037) | core: Keep the focus ring of views far along a nested scroll view outside | 不适用 | 键盘焦点环在嵌套滚动区里的裁剪；手机上没有键盘焦点环 |
+| [8029](https://github.com/longbridge/nsh/pull/8029) | rich_editor: Close the dialog around an editor on an unused Escape | 不适用 | 富文本没用上的 Escape 交给外层弹窗；编辑器有焦点时输入框也有焦点，微信不报告按键 |
+| [8037](https://github.com/longbridge/nsh/pull/8037) | core: Keep the focus ring of views far along a nested scroll view outside | 不适用 | 系统键盘焦点环在嵌套滚动区里的裁剪；小程序的视图没有系统焦点环，只有应用写的 focus-visible 样式 |
 | [8042](https://github.com/longbridge/nsh/pull/8042) | Show a horizontal I-beam for `cursor: vertical-text` | 不适用 | cursor: vertical-text 的指针样子；触摸屏没有指针，cursor-* 不输出 |
 | [8043](https://github.com/longbridge/nsh/pull/8043) | keymap: Keep the keys of the main window's focus in that window | 不适用 | 多个窗口之间的快捷键归属；小程序只有一个窗口 |
 | [8076](https://github.com/longbridge/nsh/pull/8076) | shader: Keep the default cross-fade from darkening over transparency | 不适用 | 着色器和 GPU 视图的修改；小程序没有 WebGPU，Shader 只显示里面的内容，gpuView 为空 |
-| [8109](https://github.com/longbridge/nsh/pull/8109) | keymap: Keep the forFocus keys of a window's view in that window | 不适用 | 窗口各自的 forFocus 快捷键；小程序没有窗口，也收不到按键 |
+| [8109](https://github.com/longbridge/nsh/pull/8109) | keymap: Keep the forFocus keys of a window's view in that window | 不适用 | 几个窗口之间 forFocus 快捷键的归属；小程序只有一个窗口，forFocus 本身在 PC 微信上生效 |
 | [8152](https://github.com/longbridge/nsh/pull/8152) | text_view: Copy a short header row as a full one | 不适用 | 只改复制表格得到的 Markdown，复制由微信做 |
 | [8182](https://github.com/longbridge/nsh/pull/8182) | text_view: Keep a copied list tight around a nested list | 不适用 | 只改复制嵌套列表得到的 Markdown，复制由微信做 |
 | [8183](https://github.com/longbridge/nsh/pull/8183) | text_view: Keep spaces outside copied emphasis marks | 不适用 | 只改复制强调文字得到的 Markdown，复制由微信做 |
 | [8184](https://github.com/longbridge/nsh/pull/8184) | text_view: Keep highlight colors and image sizes when copying | 不适用 | 只改复制高亮颜色和图片大小得到的 Markdown，复制由微信做 |
 | [8185](https://github.com/longbridge/nsh/pull/8185) | text_view: Keep copied line breaks inside table cells and headings | 不适用 | 只改复制格子和标题里换行得到的 Markdown，复制由微信做 |
-| [8190](https://github.com/longbridge/nsh/pull/8190) | terminal: Send the control bytes for Space, slash and underscore | 不适用 | Ctrl+空格等组合键发给终端的字节；小程序收不到硬件按键（README 表已写） |
+| [8190](https://github.com/longbridge/nsh/pull/8190) | terminal: Send the control bytes for Space, slash and underscore | 不适用 | Ctrl+空格等组合键发给终端的字节；终端的按键走输入框，输入框有焦点时微信不报告按键 |
 | [8192](https://github.com/longbridge/nsh/pull/8192) | input: Keep vowel signs and Hangul finals with their letters | 不适用 | 官方自绘输入框的光标移动；输入框由微信处理。代码编辑器的分字已经按 \p{M} 带上元音符号，单独写的韩文字母（非完整音节）没有合并 |
 | [8236](https://github.com/longbridge/nsh/pull/8236) | popup: Settle open and closing popups when Reduce Motion turns on | 不适用 | 微信没有“减弱动态效果”的接口，env.ts 的 reduceMotion 恒为 false，不会中途打开 |
 | [8260](https://github.com/longbridge/nsh/pull/8260) | selection: Select and copy the texts of a page that have no view | 不适用 | 选中没有原生视图的文字（合并绘制的文字）；小程序里每段文字都是真的节点 |
@@ -314,36 +321,31 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [8385](https://github.com/longbridge/nsh/pull/8385) | storage: Take removed values off the disk soon after they are removed | 不适用 | 官方存储文件的落盘方式；小程序用微信的 Storage，归 js 组 |
 | [8396](https://github.com/longbridge/nsh/pull/8396) | scroll: Let a touchpad scroll's first points pick its view | 不适用 | 鼠标、滚轮、触摸板的行为，小程序里是触摸滚动，由 scroll-view 处理：触摸板开头几个点选哪个滚动区 |
 | [8397](https://github.com/longbridge/nsh/pull/8397) | scroll: Pick the view a key scrolls as a wheel does | 不适用 | 鼠标、滚轮、触摸板的行为，小程序里是触摸滚动，由 scroll-view 处理：按键滚哪个滚动区 |
-| [8399](https://github.com/longbridge/nsh/pull/8399) | scroll: Leave a focused view that fills the viewport in place | 不适用 | 鼠标、滚轮、触摸板的行为，小程序里是触摸滚动，由 scroll-view 处理：键盘焦点让滚动区移动 |
 | [8403](https://github.com/longbridge/nsh/pull/8403) | storage: Rewrite the file in steps after a removal | 不适用 | 官方存储文件的落盘方式；小程序用微信的 Storage，归 js 组 |
 | [8420](https://github.com/longbridge/nsh/pull/8420) | core: List the animated transform operands as unitless | 不适用 | 只在官方的单位检查清单里加一行 |
 | [8432](https://github.com/longbridge/nsh/pull/8432) | rich_editor: Drag to select whole words and paragraphs | 不适用 | 双击、三击后按住拖动扩大选区是鼠标手势；小程序的编辑器用选区两端的手柄调整，没有按住拖选 |
 | [8456](https://github.com/longbridge/nsh/pull/8456) | webview: Let only the page read what its URL scheme serves | 不适用 | WebView 组件的隐私模式、权限、下载、请求和 javascript: 地址；写在界面里的 WebView 显示为空，不装任何地址 |
 | [8470](https://github.com/longbridge/nsh/pull/8470) | scroll: Give a view switched on under resting fingers its whole gesture | 不适用 | 触控板的手指停着时打开滚动，只涉及 macOS、Linux 和 GPUI |
 | [8471](https://github.com/longbridge/nsh/pull/8471) | core: Fix a panic when a long view's tooltip or input scroll bar is replaced | 不适用 | 自绘平台上长文字的 tooltip 和输入框滚动条被替换时崩溃；输入框由微信画，没有悬停提示 |
-| [8477](https://github.com/longbridge/nsh/pull/8477) | keymap: Keep forFocus keys bound at mount in the first window | 不适用 | 窗口的 forFocus 快捷键；小程序没有窗口，也收不到按键 |
+| [8477](https://github.com/longbridge/nsh/pull/8477) | keymap: Keep forFocus keys bound at mount in the first window | 不适用 | 几个窗口之间 forFocus 快捷键的归属；小程序只有一个窗口，挂载时绑的 forFocus 快捷键在 PC 微信上生效 |
 | [8484](https://github.com/longbridge/nsh/pull/8484) | input: Keep a scroll on the onWheel listener that observes its start | 不适用 | 鼠标、滚轮、触摸板的行为，小程序里是触摸滚动，由 scroll-view 处理：onWheel 不触发 |
 | [8490](https://github.com/longbridge/nsh/pull/8490) | core: Tell file drags their moves and modifier keys | 不适用 | 文件拖放只在桌面和网页有；onFileDrag* 传进来不报错，也不会调用 |
-| [8494](https://github.com/longbridge/nsh/pull/8494) | core: Notice when menu items leave the tree together | 不适用 | 关掉再打开菜单后用方向键选择；硬件按键没有接入 |
 | [8499](https://github.com/longbridge/nsh/pull/8499) | text_view: Check oversized TeX by key in the formula cache test | 不适用 | 只改公式缓存的测试 |
-| [8505](https://github.com/longbridge/nsh/pull/8505) | calendar: Keep the keyboard on the days when a JS matcher disables one | 不适用 | 日历的键盘焦点和 JS 匹配函数的异步答案；本项目没有接入按键派发，匹配函数同步得到结果 |
 | [8529](https://github.com/longbridge/nsh/pull/8529) | term: Send the mouse to a program that tracks it | 不适用 | 鼠标上报给终端里的程序；官方对手指触摸也不上报，手机上只有触摸 |
 | [8531](https://github.com/longbridge/nsh/pull/8531) | core: Drop a drag only where the views around the destination show it | 不适用 | 系统拖放的落点；小程序没有 onDrop 这一类的拖放 |
-| [8533](https://github.com/longbridge/nsh/pull/8533) | core: Cancel a drag on Escape with modifiers held | 不适用 | 桌面和网页上按 Escape 取消拖动；手机上没有按键，本项目没有系统拖放 |
-| [8558](https://github.com/longbridge/nsh/pull/8558) | dock: Cancel a tab drag on Escape with modifiers held | 不适用 | 停靠区拖动时按 Escape；本项目没有接入按键派发 |
+| [8533](https://github.com/longbridge/nsh/pull/8533) | core: Cancel a drag on Escape with modifiers held | 不适用 | 按 Escape 取消系统拖放；本项目没有系统拖放 |
 | [8559](https://github.com/longbridge/nsh/pull/8559) | text: Make a headless line as tall as the views in it | 不适用 | 无界面测试里一行的高度；文字由 WebView 排版 |
 | [8562](https://github.com/longbridge/nsh/pull/8562) | js: Skip unchanged window state, title bar and focus signals | 不适用 | 桌面窗口的状态信号；这里 windowState 总是 null |
 | [8599](https://github.com/longbridge/nsh/pull/8599) | gpu: Draw GPU views on Android phones without Vulkan | 不适用 | 着色器和 GPU 视图的修改；小程序没有 WebGPU，Shader 只显示里面的内容，gpuView 为空 |
 | [8609](https://github.com/longbridge/nsh/pull/8609) | core: End the hover of a view whose class stopped reading it | 不适用 | 悬停状态的结束；触摸屏没有悬停 |
 | [8611](https://github.com/longbridge/nsh/pull/8611) | network: Use the proxy set in Windows for fetch, images and the updater | 不适用 | Windows 的系统代理；小程序的请求由微信发 |
-| [8612](https://github.com/longbridge/nsh/pull/8612) | scroll: Read right-to-left scroll views, and rows on Linux and macOS, from the right on desktop | 不适用 | 桌面上 Tab 和读屏的先后 |
+| [8612](https://github.com/longbridge/nsh/pull/8612) | scroll: Read right-to-left scroll views, and rows on Linux and macOS, from the right on desktop | 不适用 | 官方各桌面后端按左边缘排先后；本项目的 Tab 按节点树走，和书写方向无关，读屏按微信自己的顺序 |
 | [8615](https://github.com/longbridge/nsh/pull/8615) | tooltip: Wait for the pointer's own move | 不适用 | tooltip 等鼠标自己移动才出现；触摸屏没有悬停，本项目的 Tooltip 只由 open 控制 |
 | [8636](https://github.com/longbridge/nsh/pull/8636) | core: Drop two needless conversions in the list tests | 不适用 | 只改官方的测试、无界面运行环境或 CI |
 | [8668](https://github.com/longbridge/nsh/pull/8668) | button: Say how a button that is off keeps the focus | 不适用 | 只改 Button 关闭时键盘焦点的文档说明，没有行为改动 |
 | [8683](https://github.com/longbridge/nsh/pull/8683) | layout_animation: Finish a removal's animation when its views are deleted meanwhile | 不适用 | LayoutAnimation 的 delete 动画；这里去掉的视图直接消失，没有这个动画 |
 | [8758](https://github.com/longbridge/nsh/pull/8758) | webview: Refuse javascript: sources, and post web messages to the app's HTML only | 不适用 | WebView 组件的隐私模式、权限、下载、请求和 javascript: 地址；写在界面里的 WebView 显示为空，不装任何地址 |
 | [8771](https://github.com/longbridge/nsh/pull/8771) | core: Keep an audio test from racing the file it writes | 不适用 | 只改官方的测试、无界面运行环境或 CI |
-| [8779](https://github.com/longbridge/nsh/pull/8779) | overlay: Keep an overlay after a list's last row in the Tab order | 不适用 | 浮层在列表最后一行后面时的 Tab 顺序；没有 Tab |
 | [8806](https://github.com/longbridge/nsh/pull/8806) | core: Get the Core workflow past the tests of #8671 | 不适用 | 只改官方的测试、无界面运行环境或 CI |
 | [8849](https://github.com/longbridge/nsh/pull/8849) | text_view: Keep URLs whole where a plugin turns tables off | 不适用 | 插件关掉表格语法时的网址；本项目的 TextView 没有能改语法的插件 |
 | [8887](https://github.com/longbridge/nsh/pull/8887) | text_view: Keep a sized image after a hard break in its paragraph | 不适用 | 只改复制带大小的图片得到的 Markdown，复制由微信做 |
@@ -354,11 +356,11 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [8994](https://github.com/longbridge/nsh/pull/8994) | title_bar: Add app padding to window control insets | 不适用 | 给桌面窗口按钮留的左右边距加上应用的 padding；小程序没有窗口按钮，TitleBar 不预留左右，应用的 padding 照常生效 |
 | [8998](https://github.com/longbridge/nsh/pull/8998) | core: Skip shader transitions when reduce_motion is enabled | 不适用 | 着色器和 GPU 视图的修改；小程序没有 WebGPU，Shader 只显示里面的内容，gpuView 为空 |
 | [8999](https://github.com/longbridge/nsh/pull/8999) | core: Allow reactive bindings for ShaderView duration and fallback | 不适用 | 着色器和 GPU 视图的修改；小程序没有 WebGPU，Shader 只显示里面的内容，gpuView 为空 |
-| [9016](https://github.com/longbridge/nsh/pull/9016) | rich_editor: Stop at the requested word edge when moving by word | 不适用 | 硬件键盘按词移动光标；小程序的编辑器收不到方向键 |
+| [9016](https://github.com/longbridge/nsh/pull/9016) | rich_editor: Stop at the requested word edge when moving by word | 不适用 | 按词移动光标；编辑器有焦点时输入框也有焦点，微信不报告按键 |
 | [9029](https://github.com/longbridge/nsh/pull/9029) | core: Start shader transitions with the props set after their value | 不适用 | 着色器和 GPU 视图的修改；小程序没有 WebGPU，Shader 只显示里面的内容，gpuView 为空 |
 | [9036](https://github.com/longbridge/nsh/pull/9036) | core: Compile the core once for the tests' text engines | 不适用 | 只改官方的测试、无界面运行环境或 CI |
-| [9060](https://github.com/longbridge/nsh/pull/9060) | terminal: Send the Insert key to the program | 不适用 | Insert 键发给终端的字节；小程序收不到硬件按键（README 表已写） |
-| [9066](https://github.com/longbridge/nsh/pull/9066) | time_field: Cross the AM/PM boundary when stepping the hour at 12 | 不适用 | 只改时间框用上下键步进跨上午下午；本项目的 TimeField 没有步进 |
+| [9060](https://github.com/longbridge/nsh/pull/9060) | terminal: Send the Insert key to the program | 不适用 | Insert 键发给终端的字节；终端的按键走输入框，输入框有焦点时微信不报告按键 |
+| [9066](https://github.com/longbridge/nsh/pull/9066) | time_field: Cross the AM/PM boundary when stepping the hour at 12 | 不适用 | 时间框用上下键步进跨上午下午；本项目的 TimeField 是输入框，有焦点时微信不报告按键，也没有步进 |
 
 ### 浏览器排版，本来就对
 
@@ -414,16 +416,14 @@ node scripts/upstream.ts <提交>    # 列出改过的官方用例、缺结论�
 | [8302](https://github.com/longbridge/nsh/pull/8302) | web: Load the WebGPU drawing backend on the first GPU view | 不适用 | 小程序没有 WebGPU |
 | [8473](https://github.com/longbridge/nsh/pull/8473) | web: Give a web view's page the keyboard on focus() | 不适用 | 小程序的 web-view 占满整页，没有给里面网页焦点的接口 |
 | [8480](https://github.com/longbridge/nsh/pull/8480) | web: Let a web view's page fill the screen and write the clipboard | 不适用 | 全屏和剪贴板的权限由微信的 web-view 管，没有可写的属性 |
-| [8485](https://github.com/longbridge/nsh/pull/8485) | web: Close what is open on Escape and on a press in a web view's page | 不适用 | 网页上按 Escape、点进 WebView 的页面时关掉浮层；手机上没有 Escape，写在界面里的 WebView 显示为空 |
+| [8485](https://github.com/longbridge/nsh/pull/8485) | web: Close what is open on Escape and on a press in a web view's page | 不适用 | 在 WebView 的页面里按 Escape、点按时关掉浮层；写在界面里的 WebView 在小程序里显示为空。页面自己的浮层在 PC 微信上按 Escape 会关 |
 | [8500](https://github.com/longbridge/nsh/pull/8500) | web: Hold a web view's navigations to webview.hosts | 不适用 | web-view 能打开的域名由小程序后台的业务域名管；这里的跳转没有接口可以拦 |
 | [8501](https://github.com/longbridge/nsh/pull/8501) | web: Show a web view's new source when it comes before the first page | 不适用 | iframe 换地址时 Chrome 的问题；小程序用微信的 web-view |
 | [8541](https://github.com/longbridge/nsh/pull/8541) | web: Give random bytes to the Rust crates of every web app | 不适用 | 给网页应用里的 Rust 包用；小程序不跑 Rust |
 | [8549](https://github.com/longbridge/nsh/pull/8549) | web: Preserve filters in shader pictures | 不适用 | 着色器读界面画面用的：小程序没有着色器 |
 | [8552](https://github.com/longbridge/nsh/pull/8552) | web: Take the whole screen back for an alert or a dialog | 不适用 | 浏览器全屏元素和弹窗的关系；小程序的弹窗和 web-view 不在同一页 |
 | [8579](https://github.com/longbridge/nsh/pull/8579) | web: Delete the web view hosts test's profile with `rm`, not `rmSync` | 不适用 | 只改官方的测试 |
-| [8587](https://github.com/longbridge/nsh/pull/8587) | web: Reach sticky rows in their place with Tab | 不适用 | Tab 键的先后；小程序收不到 Tab |
-| [8607](https://github.com/longbridge/nsh/pull/8607) | web: Keep the focus in a row that sticks, and let Shift+Tab leave the page | 不适用 | Tab 键和浏览器焦点；小程序收不到 Tab |
-| [8608](https://github.com/longbridge/nsh/pull/8608) | web: Read a right-to-left horizontal scroll view from its right | 不适用 | Tab 和选中文字在从右到左滚动区里的先后；读屏按微信自己的顺序，没有 Tab |
+| [8608](https://github.com/longbridge/nsh/pull/8608) | web: Read a right-to-left horizontal scroll view from its right | 不适用 | 官方网页后端按左边缘排先后；本项目的 Tab 按节点树走，和书写方向无关，读屏和选中文字按微信自己的顺序 |
 | [8623](https://github.com/longbridge/nsh/pull/8623) | web: Keep the focus in an app of another origin when an alert opens | 不适用 | 应用嵌在别的网页的 iframe 里才有 |
 | [8666](https://github.com/longbridge/nsh/pull/8666) | web: Keep scroll bars on the edge of a view that zooms in | 不适用 | 官方网页版自己画的滚动条的位置；这里滚动条由微信显示 |
 | [8718](https://github.com/longbridge/nsh/pull/8718) | web: Keep an app's focus while its host lifts the iframe for an alert | 不适用 | 应用嵌在别的网页的 iframe 里才有 |

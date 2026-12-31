@@ -1,0 +1,5 @@
+{
+  "package": "split",
+  "components": { "probe": "weapp/probe/index" },
+  "host": "weapp/host.js"
+}

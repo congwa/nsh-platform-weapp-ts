@@ -1,8 +1,8 @@
 # nsh-platform-weapp-ts
 
-简体中文 | [English](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0/README.en.md)
+简体中文 | [English](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0-beta.1/README.en.md)
 
-> A WeChat Mini Program platform for [Native Shell](https://github.com/longbridge/nsh) (nsh), without WebAssembly. Existing TSX apps keep their UI code. Install with `npm install -g nsh-platform-weapp-ts`, then run `nsh package --target weapp-ts`. Version 0.12.x follows nsh 0.12.0. Not yet run in WeChat DevTools or on real devices. [Read the English documentation](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0/README.en.md).
+> A WeChat Mini Program platform for [Native Shell](https://github.com/longbridge/nsh) (nsh), without WebAssembly. Existing TSX apps keep their UI code. Install with `npm install -g nsh-platform-weapp-ts@beta`, then run `nsh package --target weapp-ts`. Version 0.12.x follows nsh 0.12.0. Not yet run in WeChat DevTools or on real devices. [Read the English documentation](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0-beta.1/README.en.md).
 
 [Native Shell](https://github.com/longbridge/nsh)（nsh）的微信小程序平台，不使用 WebAssembly：现有的 TSX 应用不改界面代码，用 `nsh package --target weapp-ts` 生成小程序工程。
 
@@ -17,8 +17,8 @@
 | | `weapp-ts`（本项目） | `weapp` |
 | --- | --- | --- |
 | 排版和组件 | 微信排版，组件是 TypeScript | 官方引擎（wasm） |
-| 官方例子 tasks 的主包 | 0.31 MB | 1.49 MB |
-| 官方 gallery | 主包 1.50 MB，两个分包 | 超过限制，不能上传 |
+| 官方例子 tasks 的主包 | 0.30 MB | 1.49 MB |
+| 官方 gallery | 主包 1.55 MB，两个分包 | 超过限制，不能上传 |
 | 和官方的一致性 | 接口相同，行为按官方逐项核对，nsh 更新后要跟着改 | 组件就是官方的 |
 | Rust 应用 | 不支持 | 支持的范围见它的说明 |
 
@@ -27,7 +27,8 @@
 需要 Node 22.18 以上、nsh 0.11.0 以上、基础库 2.21.1 以上，以及[微信开发者工具](https://developers.weixin.qq.com/miniprogram/dev/devtools/download.html)。
 
 ```sh
-npm install -g nsh-platform-weapp-ts
+npm install -g nsh-platform-weapp-ts@beta   # 测试版，对照官方 0.12.0
+npm install -g nsh-platform-weapp-ts        # 0.11.1，对照官方 0.11.0
 
 cd my-app
 nsh package --target weapp-ts --out dist   # 生成小程序工程，用微信开发者工具打开 dist
@@ -44,11 +45,11 @@ nsh test --target weapp-ts                 # 用 nsh 的无界面引擎运行应
 
 | 本项目 | 对照的官方版本 | 说明 |
 | --- | --- | --- |
-| 0.12.0 | 0.12.0（[`7b4d3a7`](https://github.com/longbridge/nsh/tree/v0.12.0)） | 跟进官方 0.12.0，改动见 [`CHANGELOG.md`](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0/CHANGELOG.md) |
+| 0.12.0-beta.1 | 0.12.0（[`7b4d3a7`](https://github.com/longbridge/nsh/tree/v0.12.0)） | 测试版，跟进官方 0.12.0，改动见 [`CHANGELOG.md`](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0-beta.1/CHANGELOG.md) |
 | 0.11.1 | 0.11.0（[`02c8f4f`](https://github.com/longbridge/nsh/tree/v0.11.0)） | npm 上的第一个版本；增加英文说明，运行时代码和 0.11.0 相同 |
 | 0.11.0 | 0.11.0（[`02c8f4f`](https://github.com/longbridge/nsh/tree/v0.11.0)） | 只在 GitHub 上 |
 
-0.12.0 用 nsh 0.11.0、0.11.1、0.12.0 的命令行各跑过一遍应用测试，都通过。组件的行为以官方 0.12.0 为准，应用还在用 0.11 的命令行时也一样。
+0.12.0-beta.1 用 nsh 0.11.0、0.11.1、0.12.0 的命令行各跑过一遍应用测试，都通过。组件的行为以官方 0.12.0 为准，应用还在用 0.11 的命令行时也一样。
 
 ## 配置
 
@@ -159,10 +160,10 @@ nsh 0.12.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 
 | 应用 | 代码 | 主包 | 分包 |
 | --- | --- | --- | --- |
-| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.23 MB | 0.31 MB | — |
-| [`test/apps/kit`](test/apps/kit) | 0.32 MB | 0.39 MB | 2 KB |
-| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.86 MB | 1.94 MB | — |
-| 官方 gallery（几乎用到全部组件） | 3.74 MB | 1.50 MB | 1.81 MB、1.09 MB |
+| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.23 MB | 0.30 MB | — |
+| [`test/apps/kit`](test/apps/kit) | 0.33 MB | 0.40 MB | 2 KB |
+| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.87 MB | 1.94 MB | — |
+| 官方 gallery（几乎用到全部组件） | 3.78 MB | 1.55 MB | 1.77 MB、1.11 MB |
 
 占得多的是：公式的字形 0.74 MB，富文本 0.32 MB，代码高亮。用到这些时把页面写成 `lazy`。
 
@@ -192,14 +193,22 @@ nsh 0.12.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 | 普通文字和 `TextView` 的选中内容 | 能长按选择和复制，`selectedText()` 是空的，`onSelectionChange` 不触发 | 微信不告诉小程序选中了什么 |
 | 输入框的 `onCaretMove`、`onPaste`、`onCompositionChange` | 不触发 | WebView 渲染下微信的输入框没有这些事件（组字事件只有 Skyline 有） |
 | 输入框的 `onSelectionChange` | 输入时报告光标位置；只移动光标、只改选区时不报告 | 微信的选区事件只有 Skyline 有 |
-| 硬件键盘、`keymap`、`ShortcutInput` | 按键不触发，不能录快捷键 | 手机上的微信不报告按键；PC 端有 `wx.onKeyDown`，还没有接入，见[计划](docs/plan.md) |
-| 代码编辑器里要按键的操作：逐词接受行内补全、用上下键选代码片段的选项 | 不起作用；点选可用 | 小程序收不到键盘按键 |
+| 硬件键盘：焦点、方向键、`onKeyDown`、`keymap`、`ShortcutInput` | 只在 Windows、macOS 的微信（基础库 3.6.0 以上）里有；手机上按键不触发，不能录快捷键 | 手机上的微信不报告按键 |
+| 光标在输入框、代码编辑器、富文本、终端里时的按键：快捷键、Escape、逐词接受行内补全、用上下键选代码片段的选项 | 不触发；代码片段的选项可以点选 | 输入框有焦点时微信不报告按键 |
 | `DataTable` 复制选中的区域 | 只有制表符分隔的文字，没有 HTML 表格 | `wx.setClipboardData` 只能写文字 |
-| 输入框的 `spellCheck`、`autoCorrect`，`keyboardType="ascii-capable"` | 不起作用 | 微信的输入框没有对应的属性 |
-| `accessibilityLevel`、分隔条的方向 | 不传给读屏 | WXML 里没有写 `aria-level`、`aria-orientation` |
+| 输入框的 `spellCheck`、`autoCorrect`、`autoCapitalize`、`autoComplete`、`pasteBehavior`、`pasteMaxSize`，文字和输入框的 `selectionColor`，`keyboardType` 的 `email-address`、`ascii-capable` | 不起作用，键盘用普通的 | 微信的输入框没有对应的属性 |
+| `keyboardShouldPersistTaps` | 不起作用 | 点输入框外面收不收键盘由微信决定 |
+| `textOverflow: "ellipsis-start"` | 省略号在末尾 | CSS 只能放在末尾 |
+| 滚动区的 `scrollbarInset`、`disableIntervalMomentum`、`bouncesZoom` | 不起作用 | 滚动条和惯性由微信处理；缩放是自己画的，到头就停 |
+| 吸顶的标题 | 后一个盖住前一个，不是推走 | 用 CSS 的 `sticky` |
+| `Dialog` 的 `presentation`、`supportedOrientations` | 总是铺满窗口，不能往下滑关闭；要下滑的用 `Sheet` | 是 iOS 的弹出方式 |
+| 系统材质、玻璃效果、连续圆角（`backdropMaterial`、`glassEffect`、`borderCurve`） | 不起作用 | 只有苹果的系统有 |
+| 安全区 | 只有整个窗口的，没有单个页面、弹窗的 | 微信只报告窗口的 |
+| `performance.now()` | 只精确到毫秒 | 微信的时间没有小数 |
+| `accessibilityLiveRegion`、`accessibilityLevel`、分隔条的方向，`onAccessibilityAction` | 不起作用 | WXML 的无障碍属性里没有对应的，微信也不报告读屏的动作 |
 | `contextMenu`（0.11.0 叫 `selectionMenu`，两个名字都收） | 没有右键菜单 | 小程序收不到右键 |
 | `Scrollbar.setTheme`、`scrollbar={外观}` | 不改变滚动条；要自己的样子，另放一个 `<Scrollbar>` | 滚动区自带的滚动条由微信画 |
-| `tooltip` | `<Tooltip open>` 才显示，别的内容不显示 | 触摸屏没有悬停，官方在手机上也不显示 |
+| `tooltip` | `<Tooltip open>` 才显示，别的内容不显示；Windows 的微信里，键盘焦点也会让 `<Tooltip>` 显示 | 触摸屏没有悬停，官方在手机上也不显示 |
 | 鼠标悬停才有的：代码编辑器的 `onHover`、`onHoverEnd`，日历的 `data-range-preview-*` | 不触发 | 触摸屏没有悬停 |
 | `spring(…)` 过渡、`revealSpring` | 时长和官方相同；来回晃几次的弹簧只有第一下是准的 | 用一条最接近的 `cubic-bezier`，旧的 WebView 没有 `linear()` |
 | `backdropStyle`、`backdropClass` 里的不透明度 | 生效，淡入到这个值为止 | 官方的淡入动画会盖过它，最后总是 1 |
@@ -217,6 +226,7 @@ nsh 0.12.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 ```sh
 npm test            # 类型检查和单元测试
 npm run test:app    # 打包 test/apps，在无界面的 Chrome 里操作（需要 nsh 和 Chrome）
+npm run test:compat # 打包官方的兼容用例，照官方的脚本逐步对照；`-- base/base-tabs` 只跑一个
 ```
 
 `test:app` 用微信开源的组件框架 [glass-easel](https://github.com/wechat-miniprogram/glass-easel) 运行生成的工程，`wx` 是假的。
@@ -228,18 +238,27 @@ npm run test:app    # 打包 test/apps，在无界面的 Chrome 里操作（需�
 
 在这个环境里和官方核对过：
 
-- 官方兼容用例（12 月 25 日的主干 `4e741f256`，0.12.0 新增和改过的用例还没有运行）：8 组 6273 步，5749 步一致，524 步不同。不同的是上表里的能力、行内文字和折行的位置、收不到的按键，以及时间只精确到毫秒（`performance.now()`）。`roving-direction` 要方向键，没有运行。
+- 官方 0.12.0 的兼容用例：8 组 274 个用例、6794 步，6449 步一致，345 步不同。每一处不同的原因在 [`test/compat/expected.json`](test/compat/expected.json)，都是上表里的能力和运行环境的差别。按键按 macOS 的微信模拟。
 - 官方 0.11.0 的 gallery：手机宽度 77 页、1024 宽 76 页、48 组交互，逐张比较截图。版式和内容相同；不同的地方是上表里的能力、随机数据、几像素的行高差、惯性滚动停下的位置，以及文字折行：折行后的气泡按最大宽度占位，很窄的栏里长词断开的位置不同。
 - 官方 0.12.0 的 gallery：手机宽度 77 页都能打开，没有报错；和跟进 0.12.0 之前的画面逐张比较，只有实时数据和动画不同。没有和官方 0.12.0 的网页版比较。
 - 正则：在不认识 `\p{…}` 的模拟环境里，带编辑器和文档的应用能打开、能操作。
 - 富文本：70 组按键（打字、回车、退格、Markdown 快捷输入）的结果逐字相同，已收进 [`test/app/typing.json`](test/app/typing.json)。
+
+### 已验证的环境
+
+<!-- devices:start -->
+还没有。
+<!-- devices:end -->
+
+用 [`test/apps/device`](test/apps/device) 检查：`npm run test:device -- --package` 打包，在开发者工具里打开，用手机或电脑上的微信扫码，做完后复制结果。
 
 **没有在微信开发者工具和真机上运行过。** 下面几项只能在那里确认：
 
 - 启动时间、内存，长列表快速滚动时 `setData` 的速度；
 - 中文输入法在代码编辑器和富文本里的表现；
 - 分包的 `require.async`、字体加载、离屏画布测字；
-- 旧系统上 `WXSS` 的差异。
+- 旧系统上 `WXSS` 的差异；
+- 电脑上微信的键盘：Ctrl、Command 自己的按下和抬起会不会报告（不报告时，带它们的快捷键不触发），Tab 会不会同时移动微信自己的焦点。
 
 ## 许可
 

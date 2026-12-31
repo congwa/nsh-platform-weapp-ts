@@ -6,7 +6,7 @@ import { chainOf, elementOf, setStateRule, type Data, type Node, walk } from './
 import { applyStyle, isLive, toCss, type Env, type Live, type Sheet } from '../style/css.ts'
 import { applyRules, DEPS, parseClasses, PLACE, STATE, type Rules, type Scope } from '../style/tailwind.ts'
 
-export const env: Env = { dark: false, width: 375, height: 667, rtl: false, reduceMotion: false, fontScale: 1, insets: {}, snapMargin: 0 }
+export const env: Env = { dark: false, width: 375, height: 667, rtl: false, reduceMotion: false, fontScale: 1, insets: {}, snapMargin: 0, pixelRatio: 1 }
 
 /** 应用的根节点。启动时设上。 */
 export let root: Node = null
@@ -239,6 +239,10 @@ export function setStates(node: Node, states: number, on: boolean) {
   node.states = next
   if (!node.mounted) return
   if (node.rules && (node.rules.deps & DEPS.state || STATE_STYLES.some(([name, state]) => states & (state | STATE.disabled) && node.props[name]))) touch(node)
+  regroup(node)
+}
+/** `group` 变了，里面 `group-*` 的样式跟着变。 */
+function regroup(node: Node) {
   if (node.rules && node.rules.group !== null) for (const child of node.children) walk(child, (n) => void (n.rules && n.rules.deps & DEPS.group && touch(n)))
 }
 const PROJECTED = STATE.checked | STATE.indeterminate | STATE.disabled | STATE.selected | STATE.expanded | STATE.focused | STATE.pressed
@@ -261,7 +265,7 @@ setStateRule((node, name) => {
     for (const key of Object.keys(ARIA)) setStates(node, ARIA[key], state[key] === true)
     setStates(node, STATE.indeterminate, state.checked === 'mixed')
     if ('disabled' in state) setStates(node, STATE.disabled, !!state.disabled || !!node.props.disabled)
-  }
+  } else if (name.startsWith('data-') && node.mounted) regroup(node)
 })
 
 /** 值得跟踪按下状态的节点：样式会因此改变。 */

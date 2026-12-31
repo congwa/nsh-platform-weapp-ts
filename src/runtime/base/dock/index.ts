@@ -2,6 +2,7 @@
 //
 // 布局是应用的数据：每次改动用 `onLayoutChange` 报出去。每个面板只创建一次，挪到哪里都是同一个节点，状态不丢。
 
+import { keymap } from '../../api/keymap.ts'
 import { root as ownerRoot } from '../../core/reactive.ts'
 import { windowSize } from '../../core/env.ts'
 import { warnOnce } from '../../core/tree.ts'
@@ -148,6 +149,15 @@ export function DockArea(props: Props): Node {
   const drag = signal<{ panel: string; from: number | null; at: { x: number; y: number }; drop: Drop | null } | null>(null)
   // 拖动途中被锁定或放大：取消。
   effect(() => void ((props.locked || zoomed() !== null) && untracked(drag) && drag.set(null)))
+  const dragging = computed(() => !!drag())
+  // 拖动途中按 Escape（按着什么修饰键都算）：取消，松手什么也不变。
+  effect(() => {
+    if (!dragging()) return
+    for (let held = 0; held < 16; held++) {
+      const mods = ['ctrl+', 'alt+', 'shift+', 'cmd+'].filter((_, i) => held & (1 << i)).join('')
+      keymap.bind(`${mods}escape`, () => drag.set(null), { overFocused: true })
+    }
+  })
   /** `from` 是量的时候标签栏滚到哪里。 */
   let zones: { strip: Strip; bar: Box | null; view: Box | null; from: number; content: Box | null; tabs: [string, Box][] }[] = []
   const tabOf = (panel: string): Tab | null => {
@@ -429,10 +439,11 @@ export function DockArea(props: Props): Node {
       const motion = sheetMotion(open, () => at)
       const close = () => setOpen(at, false)
       const bottom = at === 'bottom'
+      effect(() => void (open() && keymap.bind('escape', close)))
       // 面板的节点留着，只是不显示。
       return part(
         { __base: { ...FILL, overflow: 'hidden', zIndex: 2 }, __live: () => (motion.shown() ? {} : { display: 'none' }), pointerEvents: () => (open() ? 'auto' : 'none') },
-        part({ ...look(props, 'backdrop'), __base: FILL, __fade: fading(motion.fade), onPress: close, accessibilityElementsHidden: true }),
+        part({ ...look(props, 'backdrop'), __base: FILL, __fade: fading(motion.fade), onPress: close, focusable: false, accessibilityElementsHidden: true }),
         part(
           {
             role: 'dialog', ...look(props, bottom ? 'sheet' : 'drawer'),

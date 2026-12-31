@@ -5,6 +5,7 @@ import { formatColor, fromLinear, hslToRgb, parseColor, rgbToOklab, type Rgba } 
 import { tokenText } from '../style/theme.ts'
 import { decimal } from './numeric.ts'
 import { grab } from './grab.ts'
+import { onKeys } from './keys.ts'
 import { bits, computed, context, effect, FILL, host, look, part, show, signal, untracked, type Node, type Props, type Signal } from './parts.ts'
 
 type Triple = [number, number, number]
@@ -208,6 +209,12 @@ export function ColorPicker(props: Props) {
   return host(props, { disabled: () => !!props.disabled }, PickerContext.Provider({ value: picker, get children() { return props.children } }))
 }
 
+/** 滑块的键：`x`、`y` 是左右、上下走几步；Shift 和翻页一次十步。 */
+const thumbKeys = (x: (by: number) => void, y: (by: number) => void) => ({
+  right: () => x(1), left: () => x(-1), up: () => y(1), down: () => y(-1),
+  'shift+right': () => x(10), 'shift+left': () => x(-10), 'shift+up': () => y(10), 'shift+down': () => y(-10),
+  pageup: () => y(10), pagedown: () => y(-10),
+})
 const pct = (f: number) => `${+(f * 100).toFixed(3)}%`
 
 export function ColorArea(props: Props) {
@@ -227,6 +234,19 @@ export function ColorArea(props: Props) {
   let node: Node = null
   const shade = (to: string) => `linear-gradient(to bottom,rgba(0,0,0,0),#000),linear-gradient(to ${to},#fff,rgba(255,255,255,0))`
   const hue = () => new Model([0, 0, 0], 1).withTriple('hsb', [picker.model().hsb[0], 100, 100]).css(true)
+  const nudge = (x: number, y: number) => {
+    const now = picker.model()
+    const [hue, s, b] = now.triple('hsb')
+    const cut = (v: number) => Math.min(100, Math.max(0, Math.round(v)))
+    picker.set(now.withTriple('hsb', [hue, cut(s + x), cut(b + y)]))
+    picker.end()
+  }
+  const thumb = part({
+    ...look(props, 'thumb'), disabled, focusable: true, role: 'adjustable', accessibilityLabel: () => props.accessibilityLabel,
+    accessibilityValue: () => ({ min: 0, max: 100, now: picker.model().hsb[2], text: picker.model().hex }),
+    __base: () => ({ position: 'absolute', pointerEvents: 'none', translate: ['-50%', '-50%'], left: pct(at('saturation')), top: pct(1 - at('brightness')), __rtl: { left: pct(1 - at('saturation')) }, ...(props.fillThumb ? { backgroundColor: picker.model().css(true) } : {}) }),
+  })
+  onKeys(thumb, thumbKeys((by) => nudge(by, 0), (by) => nudge(0, by)))
   node = host(
     props,
     {
@@ -244,11 +264,7 @@ export function ColorArea(props: Props) {
       }),
     },
     part({ ...look(props, 'panel'), __states: () => bits({ disabled: disabled() }), __base: () => ({ ...FILL, overflow: 'hidden', pointerEvents: 'none', backgroundColor: hue(), backgroundImage: shade('right'), __rtl: { backgroundImage: shade('left') } }) }),
-    part({
-      ...look(props, 'thumb'), disabled, role: 'adjustable', accessibilityLabel: () => props.accessibilityLabel,
-      accessibilityValue: () => ({ min: 0, max: 100, now: picker.model().hsb[2], text: picker.model().hex }),
-      __base: () => ({ position: 'absolute', pointerEvents: 'none', translate: ['-50%', '-50%'], left: pct(at('saturation')), top: pct(1 - at('brightness')), __rtl: { left: pct(1 - at('saturation')) }, ...(props.fillThumb ? { backgroundColor: picker.model().css(true) } : {}) }),
-    }),
+    thumb,
   )
   return node
 }
@@ -313,7 +329,7 @@ export function ColorSlider(props: Props) {
     part({ __base: () => ({ ...FILL, backgroundImage: `linear-gradient(to ${vertical() ? 'top' : 'right'},${colors()})`, __rtl: vertical() ? {} : { backgroundImage: `linear-gradient(to left,${colors()})` } }) }),
   )
   const thumb = part({
-    ...look(props, 'thumb'), disabled, role: 'adjustable', accessibilityLabel: () => props.accessibilityLabel,
+    ...look(props, 'thumb'), disabled, focusable: true, role: 'adjustable', accessibilityLabel: () => props.accessibilityLabel,
     accessibilityValue: () => ({ min: 0, max: spec().max, now: value(), text: decimal(value(), spec().digits) }),
     __base: () => {
       const [r, f] = [rail(), fraction()]
@@ -322,6 +338,13 @@ export function ColorSlider(props: Props) {
     },
     ...gesture(true),
   })
+  const put = (to: number) => {
+    const [[space, channel], { max, digits }] = [pair(), spec()]
+    picker.set(picker.model().withChannel(space, channel, Number(Math.min(max, Math.max(0, to)).toFixed(digits))))
+    picker.end()
+  }
+  const nudge = (by: number) => put(value() + by * spec().step)
+  onKeys(thumb, { ...thumbKeys(nudge, nudge), home: () => put(0), end: () => put(spec().max) }, { fixed: untracked(vertical) })
   return host(props, { disabled, skip: { accessibilityLabel: 1 }, ...gesture(false) }, track, thumb)
 }
 
@@ -365,7 +388,7 @@ export function ColorSwatch(props: Props) {
   return host(
     props,
     {
-      disabled, role: 'button', __base: { overflow: 'hidden' }, accessibilityLabel: () => props.accessibilityLabel ?? hexOf(shown()),
+      disabled, role: 'button', focusable: () => !!given(), __base: { overflow: 'hidden' }, accessibilityLabel: () => props.accessibilityLabel ?? hexOf(shown()),
       accessibilityState: () => ({ selected: !!given() && !!picker && hexOf(given()) === picker.model().hex }), selectedStyle: () => props.selectedStyle,
       onPress: () => {
         const color = untracked(given)

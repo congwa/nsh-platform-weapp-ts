@@ -2,7 +2,7 @@
 
 import { Node } from '../core/node.ts'
 import { showDialog } from '../services/dialogs.ts'
-import { barDisabled } from './controls.ts'
+import { barDisabled, barItem } from './controls.ts'
 import { batch } from '../core/reactive.ts'
 import { h, host, spread, untracked, type Props } from './parts.ts'
 
@@ -59,10 +59,10 @@ export { choose as chooseItem }
 
 export function MenuButton(props: Props) {
   const disabled = barDisabled(props)
-  return host(props, {
+  return barItem(host(props, {
     disabled, role: 'button', accessibilityState: { hasPopup: true },
     onPress: () => {
       if (untracked(() => props.items)?.length) void choose(() => props.items, (id) => props.onSelect?.({ id }), untracked(() => props.title) ?? undefined)
     },
-  }, () => props.children)
+  }, () => props.children), disabled)
 }

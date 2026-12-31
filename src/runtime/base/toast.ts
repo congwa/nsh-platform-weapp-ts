@@ -1,5 +1,6 @@
 // 提示条：一条、一叠，和管它们先后的 `ToastManager`。
 
+import { keymap } from '../api/keymap.ts'
 import { reduceMotion } from '../core/env.ts'
 import { each } from '../core/rt.ts'
 import { AnimatedValue, type AnimatedNode } from '../motion/animated.ts'
@@ -84,6 +85,9 @@ export function ToastStack(props: Props) {
   }
   const all = computed(() => nodes().map((n) => heightOf(n)()))
   changes(expanded, () => props.onExpandedChange?.({ expanded: true }), () => props.onExpandedChange?.({ expanded: false }))
+  // 有通知时 Escape 交给应用关；在后面打开的弹出层先关。
+  const escapes = computed(() => (props.closeOnEscape ?? true) && nodes().length > 0)
+  effect(() => void (escapes() && keymap.bind('escape', () => props.onCancel?.())))
   const height = () => {
     const { expandedGap: gap, collapsedPeek: peek } = motion()
     const list = all()

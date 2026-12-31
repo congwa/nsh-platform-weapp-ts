@@ -1,0 +1,107 @@
+name: 发布
+
+# 推送 v0.12.0 这样的标签时：核对版本，跑全部检查，发到 npm，建 GitHub Release。
+# v0.12.0-beta.1 这样的发到 npm 的 beta，不占 latest。
+#
+# npm 用可信发布（OIDC），仓库里没有令牌。npmjs.com 上这个包的 Trusted Publisher 要填：
+# 用户 congwa、仓库 nsh-platform-weapp-ts、工作流文件 release.yml，环境留空，允许的动作勾上 npm publish。
+# 新建的配置默认只允许 npm stage publish；2 天内没有成功发布过就失效，要重新建。
+# 见 https://docs.npmjs.com/trusted-publishers
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# 写明 bash 时带 pipefail，管道里前面的命令失败也算失败。
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  version:
+    name: 核对版本
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      dist-tag: ${{ steps.version.outputs.dist-tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: version
+        run: node scripts/release.ts check "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
+
+  check:
+    needs: version
+    uses: ./.github/workflows/check.yml
+
+  npm:
+    name: 发到 npm
+    needs: [version, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # 可信发布用它换临时的凭据
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 可信发布要 npm 11.5.1、Node 22.14 以上；Node 24 自带的 npm 够新。
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm ci
+      # 在终端里手动发过的版本不重复发，接着建 GitHub Release。
+      # 只有明确的“没有这个版本”才发；网络之类的错误照常失败。
+      - run: |
+          name=$(node -p "require('./package.json').name")
+          version=${GITHUB_REF_NAME#v}
+          status=$(curl -sS --retry 3 -o "$RUNNER_TEMP/npm.json" -w '%{http_code}' "https://registry.npmjs.org/$name/$version")
+          case "$status" in
+            200)
+              published=$(node -p "require(process.env.RUNNER_TEMP + '/npm.json').gitHead ?? ''")
+              if [ -n "$published" ] && [ "$published" != "$GITHUB_SHA" ]; then
+                echo "npm 上的 $version 来自提交 $published，标签指的是 $GITHUB_SHA" >&2; exit 1
+              fi
+              echo "$version 已经在 npm 上，不再发布" ;;
+            404) npm publish --access public --tag "$DIST_TAG" ;;
+            *) echo "查不到 npm 上有没有 $version：HTTP $status" >&2; exit 1 ;;
+          esac
+        env:
+          DIST_TAG: ${{ needs.version.outputs.dist-tag }}
+
+  github:
+    name: 建 GitHub Release
+    needs: [version, npm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: |
+          node scripts/release.ts notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then echo "Release 已经有了"; exit 0; fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --prerelease="$PRERELEASE"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}

@@ -3,6 +3,7 @@
 // 滚动是一个横竖都能滚的 `scroll-view`；标题行和固定的列用 `position: sticky` 停在边上，不跟着 JS 走。
 // 行和列按槽位复用：滚过去的那一格换成新的内容，不重建节点。
 
+import { blur, keyboard } from '../core/focus.ts'
 import { warnOnce } from '../core/tree.ts'
 import { each } from '../core/rt.ts'
 import { scrollTo } from '../input/scroll.ts'
@@ -11,8 +12,10 @@ import { measureAll } from '../services/measure.ts'
 import { textWidth } from '../services/text.ts'
 import { edgeSpeed, ROLL_MS } from './autoscroll.ts'
 import { api, batch, bits, clamp, cleanup, computed, drawn, effect, host, NO_REF, kept, part, show, signal, untracked, type Accessor, type Node, type Props, type Sheet } from './parts.ts'
+import { focus, focused, mod, onKeys, type Table } from './keys.ts'
 import { overscan, sameRange, slots } from './slots.ts'
 import { Columns, SORT_WIDTH } from './table-columns.ts'
+import { extendSelection, stepSelection, tabSelection, type Nav, type Position, type Selection } from './table-keys.ts'
 
 /** 浏览器画不了更高的内容；行再多也只滚这么长，位置另外换算。 */
 const MAX_EXTENT = 3_000_000
@@ -20,8 +23,6 @@ const FIT_ROWS = 500
 const COPY_ROWS = 100_000
 const MOVE_SLOP = 4
 
-type Position = { row: number; column: number }
-type Selection = { row?: number | null; column?: number | null; range?: { start: Position; end: Position; active?: Position | null } | null } | null
 type Zone = 'fixed' | 'scroll' | 'end'
 
 const textOf = (v: any) => (v === null || v === undefined || (typeof v === 'number' && Number.isNaN(v)) ? '' : String(v))
@@ -204,27 +205,43 @@ export function DataTable(props: Props) {
     if (report) props.onSelectionChange?.({ selection: s && { row: s.row ?? null, column: s.column ?? null, range: s.range ?? null } })
   }
   const canSelect = (def: number) => untracked(defs)[def]?.selectable ?? true
+  /** 电脑上按着的修饰键。Shift 和 Ctrl（Command）加点击可以留给应用自己选。 */
+  const pressed = () => {
+    const { shift, control, alt, platform } = keyboard.modifiers
+    const second = keyboard.clicks ? control : platform
+    return { keys: { shift, control, alt, platform }, second, selects: (props.selectOnModifierPress ?? true) || !(second || shift) }
+  }
   const press = (row: number, column: number | null, header: boolean, clicks: number) => {
+    focus(root)
     active.set(null)
+    const { keys, second, selects } = untracked(pressed)
     const now = untracked(selection)
     const cells = untracked(cellsSelect)
     if (column !== null && cells) {
-      if (canSelect(column)) {
-        const again = now?.row === row && now?.column === column
-        select(again && clicks !== 2 && !untracked(hasLead) && untracked(rowsSelect) ? { row } : { row, column })
+      if (canSelect(column) && selects) {
+        if (keys.shift && !second && untracked(() => props.cellRangeSelectable)) {
+          const at = now?.range || { start: now?.row != null && now.column != null ? { row: now.row, column: now.column } : { row, column } }
+          select({ range: { ...at, end: { row, column } } })
+        } else {
+          const again = now?.row === row && now?.column === column
+          select(again && clicks !== 2 && !untracked(hasLead) && untracked(rowsSelect) ? { row } : { row, column })
+        }
       }
-    } else if (untracked(rowsSelect)) select({ row })
+    } else if (selects && untracked(rowsSelect)) select({ row })
     const at = header ? null : column
-    props.onRowPress?.({ row, column: at, clicks, shift: false, control: false, alt: false, platform: false })
+    props.onRowPress?.({ row, column: at, clicks, ...keys })
     if (clicks === 2) props.onDoublePress?.({ target: { row, column: at } })
   }
   const pressTitle = (def: number, clicks: number) => {
-    if (untracked(columnsSelect) && canSelect(def)) select({ column: def })
-    props.onColumnPress?.({ column: def, clicks, shift: false, control: false, alt: false, platform: false })
+    focus(root)
+    const { keys, selects } = untracked(pressed)
+    if (selects && untracked(columnsSelect) && canSelect(def)) select({ column: def })
+    props.onColumnPress?.({ column: def, clicks, ...keys })
     if (clicks === 2) props.onDoublePress?.({ target: { row: null, column: def } })
   }
   const menu = (row: number | null, column: number | null, at: { x: number; y: number }) => {
     if (!props.onContextMenu) return
+    focus(root)
     active.set({ row, column: row !== null && !untracked(cellsSelect) ? null : column })
     props.onContextMenu({ row, column, x: at.x, y: at.y })
   }
@@ -334,7 +351,7 @@ export function DataTable(props: Props) {
     return part(
       {
         ...looks(() => ['cell', inColumn() && 'cellColumnSelected', chosen() && 'cellSelected', marked() && 'cellActive'], () => (there() ? toneClass(row(), def()) : '')),
-        role: 'cell',
+        role: 'cell', focusable: false,
         __states: () => bits({ selected: chosen() || inColumn() }),
         __base: () => ({
           position: 'absolute', top: 0, height: '100%', left: there() ? leftOf(zone, columns().atOf(def())) : 0, width: there() ? columns().widths[def()] : 0, overflow: 'hidden',
@@ -356,6 +373,7 @@ export function DataTable(props: Props) {
     part(
       {
         ...looks(() => ['rowHeader', inRange(row()) && 'rowHeaderHighlighted']),
+        focusable: false,
         __base: () => ({ position: 'absolute', left: 0, top: 0, bottom: 0, width: lead(), flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }),
         onPress: (e: any) => press(untracked(row), null, true, clicksOf(e)),
       },
@@ -383,7 +401,7 @@ export function DataTable(props: Props) {
       )
     return part(
       {
-        role: 'row', accessibilityState: () => ({ selected: chosen() }),
+        role: 'row', focusable: false, accessibilityState: () => ({ selected: chosen() }),
         __base: () => ({ position: 'absolute', left: 0, right: 0, top: headerHeight(), height: rowHeight(), flexDirection: 'row' }),
         __live: () => (row() < 0 ? { display: 'none' } : { translate: [0, row() * rowHeight() - shift()] }),
         onPress: (e: any) => press(untracked(row), null, false, clicksOf(e)),
@@ -436,7 +454,7 @@ export function DataTable(props: Props) {
     return part(
       {
         ...looks(() => ['headerCell', sorted() && 'headerCellSorted', chosen() && 'headerCellSelected', held() >= 0 && held() === columns().atOf(def()) && 'headerCellDragging'], () => column().headerClass),
-        role: 'columnheader', accessibilityState: () => ({ selected: chosen() }),
+        role: 'columnheader', focusable: false, accessibilityState: () => ({ selected: chosen() }),
         __base: () => ({ position: 'absolute', top: 0, height: '100%', left: leftOf(zone, columns().atOf(def())), width: columns().widths[def()], flexDirection: 'row', alignItems: 'center', overflow: 'hidden', justifyContent: JUSTIFY[align()] }),
         onPress: (e: any) => {
           if (grabbed) return void (grabbed = false)
@@ -484,14 +502,14 @@ export function DataTable(props: Props) {
             { ...looks(() => ['headerContent']), __base: { flexGrow: 1, flexShrink: 1, flexBasis: 0, flexDirection: 'row', alignItems: 'center', minWidth: 0 } },
             label(),
             sortable
-              ? part({ ...looks(() => ['sortIndicator']), role: 'button', testID: () => `sort:${column().key}`, __base: { position: 'relative', flexShrink: 0, width: SORT_WIDTH, height: SORT_WIDTH }, onPress: () => sortNext(untracked(def)) }, arrow('ascending', sorted), arrow('descending', sorted))
+              ? part({ ...looks(() => ['sortIndicator']), role: 'button', focusable: false, testID: () => `sort:${column().key}`, __base: { position: 'relative', flexShrink: 0, width: SORT_WIDTH, height: SORT_WIDTH }, onPress: () => sortNext(untracked(def)) }, arrow('ascending', sorted), arrow('descending', sorted))
               : null,
           ))
       },
       show(resizing, () =>
         part(
           {
-            class: 'group', role: 'splitter', __base: { position: 'absolute', top: 0, bottom: 0, right: 0, width: 9, flexDirection: 'row', justifyContent: 'flex-end' }, hitSlop: { left: 10 },
+            class: 'group', role: 'splitter', focusable: false, __base: { position: 'absolute', top: 0, bottom: 0, right: 0, width: 9, flexDirection: 'row', justifyContent: 'flex-end' }, hitSlop: { left: 10 },
             onStartShouldSetResponder: () => true,
             onResponderGrant(e: any) {
               startWidth = model.widths[untracked(def)]
@@ -645,7 +663,7 @@ export function DataTable(props: Props) {
   const root = host(
     props,
     {
-      skip: { ...NO_REF, class: 1, style: 1 }, role: 'grid', ...(() => {
+      skip: { ...NO_REF, class: 1, style: 1 }, role: 'grid', focusable: true, ...(() => {
         const base = looks(() => ['root'])
         return { class: () => [base.class(), props.class].filter(Boolean).join(' '), style: () => [base.style(), props.style] }
       })(),
@@ -699,6 +717,84 @@ export function DataTable(props: Props) {
     if (def < 0) warnOnce(`table.${method}:${key}`, `DataTable.${method}：没有列 ${key}`)
     return def
   }
+  const revealRow = (row: number) => {
+    const h = untracked(rowHeight)
+    const from = untracked(contentY)
+    const to = reveal(from, untracked(bodyView), row * h, (row + 1) * h)
+    if (to !== from) goTo(untracked(scrollX), to, false)
+  }
+  const revealColumn = (def: number, animated: boolean) => {
+    const at = model.atOf(def)
+    if (at < model.fixed || at >= model.end) return
+    const room = untracked(() => view().width - lead()) - model.fixedWidth - model.endWidth
+    const from = untracked(scrollX)
+    const to = reveal(from, room, model.starts[at] - model.fixedWidth, model.starts[at + 1] - model.fixedWidth)
+    if (animated || to !== from) goTo(to, untracked(contentY), animated)
+  }
+  const copy = () => {
+    const s = untracked(selection)
+    if (!s) return
+    let text = ''
+    if (s.range) {
+      const { start, end } = s.range
+      if (start.row === end.row && start.column === end.column) return void Clipboard.writeText(untracked(() => cellText(start.row, start.column)))
+      const [a, b] = [model.atOf(start.column), model.atOf(end.column)].sort((x, y) => x - y)
+      const [from, to] = [start.row, end.row].sort((x, y) => x - y)
+      const lines: string[] = []
+      for (let row = from; row <= Math.min(to, from + COPY_ROWS - 1); row++) lines.push(model.order.slice(a, b + 1).map((def) => textAt(row, def)).join('\t'))
+      text = lines.join('\n')
+    } else if (s.row != null && s.column != null) text = untracked(() => cellText(s.row, s.column))
+    else if (s.row != null) text = model.order.map((def) => untracked(() => cellText(s.row, def))).join('\t')
+    else {
+      const lines: string[] = []
+      for (let row = 0; row < Math.min(untracked(count), COPY_ROWS); row++) lines.push(untracked(() => cellText(row, s.column)))
+      text = lines.join('\n')
+    }
+    void Clipboard.writeText(text)
+  }
+
+  // 键盘 ----------------------------------------------------------------------
+  const nav = (): Nav => ({
+    rows: count(), columns: model.order.filter(canSelect), row: rowsSelect(), column: columnsSelect(), cell: cellsSelect(),
+    page: Math.max(1, Math.floor(bodyView() / rowHeight())), wrap: props.loopSelection ?? true,
+  })
+  /** 选中走到的，滚到看得见；范围跟着动的那一头。 */
+  const goSelect = (next: Selection) => {
+    if (!next) return
+    select(next)
+    const { row, column } = next.range?.end || next
+    if (row != null) revealRow(row)
+    if (column != null) revealColumn(column, false)
+  }
+  const sortColumn = () => {
+    const s = selection()
+    if (s && !s.range && s.row == null && defs()[s.column]?.sortable) sortNext(s.column)
+  }
+  const keys = () => {
+    if (focused() !== root) return null
+    const now = selection()
+    const table: Table = {
+      escape: () => (now ? select(null) : blur(root)),
+      enter() {
+        const row = now?.range ? (now.range.active || now.range.start).row : now?.row
+        if (row != null) props.onRowActivate?.({ row })
+        else sortColumn()
+      },
+      space: sortColumn,
+      [`${mod()}c`]: copy,
+    }
+    for (const by of ['up', 'down', 'left', 'right', 'pageup', 'pagedown', 'home', 'end']) {
+      table[by] = () => goSelect(stepSelection(nav(), now, by))
+      if (props.cellRangeSelectable) table[`shift+${by}`] = () => goSelect(extendSelection(nav(), now, by) || stepSelection(nav(), now, by))
+    }
+    // 走出头一格、末一格时不接，焦点离开这张表。
+    for (const [key, back] of [['tab', false], ['shift+tab', true]] as const) {
+      const next = tabSelection(nav(), now, back)
+      if (next) table[key] = () => goSelect(next)
+    }
+    return table
+  }
+  onKeys(root, keys, { fixed: true })
   api(props, root, {
     scrollOffset: async () => ({ x: untracked(scrollX), y: untracked(contentY) }),
     scrollToOffset: (offset: any, animated?: boolean | null) => goTo(Math.max(0, offset.x || 0), Math.min(untracked(contentMax), Math.max(0, offset.y || 0)), animated ?? true),
@@ -708,10 +804,7 @@ export function DataTable(props: Props) {
     },
     scrollToColumn(key: string, animated?: boolean | null) {
       const def = defOf(key, 'scrollToColumn')
-      const at = model.atOf(def)
-      if (at < model.fixed || at >= model.end) return
-      const room = untracked(() => view().width - lead()) - model.fixedWidth - model.endWidth
-      goTo(reveal(untracked(scrollX), room, model.starts[at] - model.fixedWidth, model.starts[at + 1] - model.fixedWidth), untracked(contentY), animated ?? true)
+      revealColumn(def, animated ?? true)
     },
     selection: async () => {
       const s = untracked(selection)
@@ -721,11 +814,7 @@ export function DataTable(props: Props) {
     select(next?: Selection) {
       select(next ?? null, false)
       const row = next?.row ?? next?.range?.start.row
-      if (typeof row !== 'number') return
-      const h = untracked(rowHeight)
-      const from = untracked(contentY)
-      const to = reveal(from, untracked(bodyView), row * h, (row + 1) * h)
-      if (to !== from) goTo(untracked(scrollX), to, false)
+      if (typeof row === 'number') revealRow(row)
     },
     visibleRows: async () => ({ start: untracked(visibleRows)[0], end: untracked(visibleRows)[1] }),
     visibleColumns: async () => ({ start: untracked(visibleColumns)[0], end: untracked(visibleColumns)[1] }),
@@ -745,28 +834,9 @@ export function DataTable(props: Props) {
       for (let row = start ?? 0; row < last; row++) rows.push(model.order.map((def) => untracked(() => cellText(row, def))))
       return { headers: model.order.map((def) => untracked(() => titleOf(def))), rows }
     },
-    copy() {
-      const s = untracked(selection)
-      if (!s) return
-      let text = ''
-      if (s.range) {
-        const { start, end } = s.range
-        if (start.row === end.row && start.column === end.column) return void Clipboard.writeText(untracked(() => cellText(start.row, start.column)))
-        const [a, b] = [model.atOf(start.column), model.atOf(end.column)].sort((x, y) => x - y)
-        const [from, to] = [start.row, end.row].sort((x, y) => x - y)
-        const lines: string[] = []
-        for (let row = from; row <= Math.min(to, from + COPY_ROWS - 1); row++) lines.push(model.order.slice(a, b + 1).map((def) => textAt(row, def)).join('\t'))
-        text = lines.join('\n')
-      } else if (s.row != null && s.column != null) text = untracked(() => cellText(s.row, s.column))
-      else if (s.row != null) text = model.order.map((def) => untracked(() => cellText(s.row, def))).join('\t')
-      else {
-        const lines: string[] = []
-        for (let row = 0; row < Math.min(untracked(count), COPY_ROWS); row++) lines.push(untracked(() => cellText(row, s.column)))
-        text = lines.join('\n')
-      }
-      void Clipboard.writeText(text)
-    },
-    focus() {}, blur() {},
+    copy,
+    focus: () => focus(root),
+    blur: () => blur(root),
     menuTarget: async () => untracked(active),
     clearMenuTarget: () => active.set(null),
   })

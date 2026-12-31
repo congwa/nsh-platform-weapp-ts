@@ -1,0 +1,10 @@
+{
+  "name": "设备测试",
+  "id": "test.nsh.weapp.device",
+  "capabilities": {
+    "clipboard": true,
+    "picker": true,
+    "audio": true,
+    "host": ["environment", "startup", "errors", "keys", "record", "replay"]
+  }
+}

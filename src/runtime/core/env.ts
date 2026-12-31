@@ -1,7 +1,7 @@
 // 环境：窗口、安全区、深浅色、语言、网络、前后台、键盘。
 // 值放在信号里，样式用的一份写进 `env`。
 
-import { batch, computed, signal, untracked } from './reactive.ts'
+import { batch, computed, context, signal, untracked } from './reactive.ts'
 import { config, device } from '../services/config.ts'
 import { env, root, touchAll } from './tree.ts'
 import { installTailwind } from '../style/tailwind.ts'
@@ -19,6 +19,8 @@ export const safeArea = signal<Edges>({ top: 0, right: 0, bottom: 0, left: 0 }, 
 export const keyboardFrame = signal({ height: 0, duration: 0 }, { equals: (a, b) => a.height === b.height })
 export const pixelRatio = signal(2)
 export const lifecycle = signal<'active' | 'inactive' | 'background'>('active')
+/** 在 `<Window>` 里面。 */
+export const inWindow = context(false)
 export const wakeCount = signal(0)
 export const network = signal({ online: true, kind: 'unknown', expensive: false, constrained: false, cellularData: 'unknown' })
 export const reduceMotion = signal(false)
@@ -120,6 +122,7 @@ export function syncEnv(): boolean {
     rtl: untracked(rightToLeft),
     reduceMotion: untracked(reduceMotion),
     fontScale: untracked(fontScale),
+    pixelRatio: untracked(pixelRatio),
   }
   const insets: Record<string, number> = { 'keyboard-inset-height': untracked(keyboardFrame).height, 'titlebar-area-height': 0, 'titlebar-area-x': 0, 'titlebar-area-y': 0, 'titlebar-area-width': size.width }
   for (const side of ['top', 'right', 'bottom', 'left'] as const) insets[`safe-area-inset-${side}`] = inset[side]
@@ -169,7 +172,11 @@ export function startEnv() {
   syncEnv()
 }
 
+/** 应用关掉时运行。 */
+export const onStop: (() => void)[] = []
+
 export function stopEnv() {
+  for (const fn of onStop) fn()
   for (const [name, listener] of listeners.splice(0)) if (typeof wx[name] === 'function') wx[name](listener)
 }
 

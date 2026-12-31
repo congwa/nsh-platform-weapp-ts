@@ -348,6 +348,8 @@ test('换掉整段文本：选区跟着自己的文字，不停在代理对中�
   assert.deepEqual(after('abcd', 'abcdef', 4, 4), [4, 4])
   assert.deepEqual(after('abcd', 'a---cd', 2, 2), [4, 4])
   assert.deepEqual(after('ab', 'other', 2, 2), [5, 5])
+  // 选区落在换掉的内容里：按字节数对应，和官方一样，一个汉字算三个。
+  assert.deepEqual(after('abcd', 'a中a', 0, 2), [0, 1])
   assert.deepEqual(after('ab', 'other', 0, 2), [0, 5])
   assert.deepEqual(after('a->', 'a→', 3, 3), [2, 2])
   assert.deepEqual(after('hello', 'HELLO', 1, 3), [1, 3])

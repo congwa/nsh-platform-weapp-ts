@@ -65,7 +65,7 @@ const wx = (window.wx = {
   getFileSystemManager: () => fs,
   getWindowInfo: () => ({ windowWidth: innerWidth, windowHeight: innerHeight, screenWidth: innerWidth, screenHeight: innerHeight, pixelRatio: devicePixelRatio, statusBarHeight: 0, safeArea: { top: 0, left: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight } }),
   getAppBaseInfo: () => ({ language: options.language || 'zh_CN', theme, fontSizeSetting: 16, SDKVersion: '3.8.0' }),
-  getDeviceInfo: () => ({ platform: 'ios', system: 'iOS 17.0', model: 'harness' }),
+  getDeviceInfo: () => ({ platform: options.platform || 'ios', system: { windows: 'Windows 11', mac: 'macOS 15.0' }[options.platform] || 'iOS 17.0', model: 'harness' }),
   /** 节点编号在整个应用里唯一，直接按 id 找。 */
   createSelectorQuery: () => {
     const asked = []
@@ -194,10 +194,31 @@ const wx = (window.wx = {
   },
   exitMiniProgram: () => log.push(['exit']),
 })
-for (const name of ['WindowResize', 'ThemeChange', 'NetworkStatusChange', 'KeyboardHeightChange', 'AppShow', 'AppHide', 'Error', 'UnhandledRejection']) {
+for (const name of ['WindowResize', 'ThemeChange', 'NetworkStatusChange', 'KeyboardHeightChange', 'KeyDown', 'KeyUp', 'AppShow', 'AppHide', 'Error', 'UnhandledRejection']) {
   wx[`on${name}`] = (f) => (listeners[name] = [...(listeners[name] || []), f])
   wx[`off${name}`] = (f) => (listeners[name] = (listeners[name] || []).filter((x) => x !== f))
 }
+// 电脑的键盘 --------------------------------------------------------------
+// `wx.onKeyDown`、`wx.onKeyUp`：`key`、`code` 和 Web 的一样，只有 Alt、Shift 两个修饰键的字段（文档写的类型是字符串）；
+// 焦点在 `input`、`textarea` 里时不报告。运行时只在 `platform` 是 windows、mac 时监听：打开应用时传 `{ platform: 'mac' }`。
+const heldKeys = new Set()
+/** 发一次按键。`type` 是 'down' 或 'up'。返回有没有报告。 */
+window.keyboard = (type, key, code = '', at = document.activeElement) => {
+  if (type === 'down') heldKeys.add(key)
+  else heldKeys.delete(key)
+  if (/^(input|textarea)$/i.test(at?.tagName || '')) return false
+  window.fire(type === 'down' ? 'KeyDown' : 'KeyUp', { key, code, altKey: String(heldKeys.has('Alt')), shiftKey: String(heldKeys.has('Shift')), timeStamp: performance.now() })
+  return true
+}
+/** 有几个按键的监听：手机上一个也没有。 */
+window.keyboardListeners = () => ['KeyDown', 'KeyUp'].reduce((n, name) => n + (listeners[name] || []).length, 0)
+for (const [event, type] of [['keydown', 'down'], ['keyup', 'up']]) {
+  document.addEventListener(event, (e) => {
+    // 小程序的页面自己不处理 Tab、空格和方向键。
+    if (window.keyboard(type, e.key, e.code, e.target)) e.preventDefault()
+  })
+}
+
 const blobs = new Map()
 const urlOf = (src) => {
   if (user.has(src)) {
@@ -408,12 +429,20 @@ for (const [tag, { template, properties: own = {}, observers = {}, methods = {},
 
 // 组件和页面 -------------------------------------------------------------
 window.stats = { setData: 0, bytes: 0 }
+/** `options.performance`：装上假的测速接口。平时没有，和不支持的基础库一样。 */
+const updates = new WeakMap()
+if (options.performance) wx.getPerformance = () => ({ getEntries: () => [['appLaunch', 'navigation', 321.4], ['evaluateScript', 'script', 45], ['firstRender', 'render', 67]].map(([name, entryType, duration]) => ({ name, entryType, startTime: 0, duration })) })
 const count = (instance) => {
   const { setData } = instance
+  if (options.performance) instance.setUpdatePerformanceListener = (_, listener) => void updates.set(instance, listener)
   instance.setData = (data, done) => {
-    window.stats.setData++
+    const id = ++window.stats.setData
     window.stats.bytes += JSON.stringify(data).length
-    return setData.call(instance, JSON.parse(JSON.stringify(data)), done)
+    const at = Date.now()
+    setData.call(instance, JSON.parse(JSON.stringify(data)), done)
+    const listener = updates.get(instance)
+    if (listener) listener({ updateProcessId: id, isMergedUpdate: false, pendingStartTimestamp: at, updateStartTimestamp: at, updateEndTimestamp: Date.now() })
+    else window.stats.unheard = (window.stats.unheard || 0) + 1
   }
 }
 const backend = new glassEasel.CurrentWindowBackendContext()

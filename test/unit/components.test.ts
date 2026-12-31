@@ -239,6 +239,8 @@ test('代码编辑器：应用晚一步传回来的文本不盖掉后来打的�
 test('代码编辑器：行号由应用写，只问看得见的行和首尾', () => {
   const asked = new Set<number>()
   const { nodes } = mounted(() => Editor({ defaultValue: 'a\n'.repeat(999) + 'b', lineNumbers: (line: number) => (asked.add(line), `#${line}`) } as any))
+  // 行号栏跟滚动区一样高，应用写在它上面的底色才铺得满。
+  assert.ok(nodes.some((n: any) => n.props.__base?.paddingLeft === 12 && n.props.__base.alignSelf === 'stretch'))
   const texts = nodes.filter((n) => n.tag === 'raw').map((n) => n.props.text)
   assert.ok(texts.includes('#0'), texts.slice(0, 10).join())
   assert.ok(asked.has(999) && asked.size < 300, String(asked.size))

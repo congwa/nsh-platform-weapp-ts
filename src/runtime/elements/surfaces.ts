@@ -2,6 +2,7 @@
 
 import { batch } from '../core/reactive.ts'
 import { chainOf, defineElement, emit, isNode, type Node } from '../core/node.ts'
+import { setLayers } from '../core/focus.ts'
 import { afterCommit, env, revision, touch } from '../core/tree.ts'
 import { safeArea } from '../core/env.ts'
 import { untracked } from '../core/reactive.ts'
@@ -154,6 +155,8 @@ function position(node: Node) {
   touch(node)
   batch(() => emit(node, 'onPosition', { placement: side, bounds: pageBounds(node), available }))
 }
+
+setLayers(floats)
 
 const PLACING = ['anchor', 'placement', 'align', 'offset', 'margin']
 const moved = new Set<Node>()

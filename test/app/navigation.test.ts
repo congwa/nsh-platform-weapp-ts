@@ -27,6 +27,20 @@ test('抽屉：打开，点遮罩关闭', skip, async () => {
   await p.until(`!pages.at(-1).element.innerText.includes('抽屉里的字')`)
 })
 
+test('抽屉：拉一点会弹回去，往下拉过头才关闭', skip, async () => {
+  await p.tap('抽屉')
+  await p.waitText('抽屉里的字')
+  await sleep(500)
+  const top = () => p.evaluate(`(() => { const all = [...pages.at(-1).element.querySelectorAll('*')].filter((e) => e.innerText?.trim() === '抽屉里的字'); return all.at(-1).getBoundingClientRect().top })()`)
+  const y = await top()
+  await p.drag([187, y + 5], [187, y + 20], { ms: 400 })
+  await sleep(500)
+  assert.ok(Math.abs((await top()) - y) < 1)
+  await p.drag([187, y + 5], [187, 660])
+  await p.until(`!pages.at(-1).element.innerText.includes('抽屉里的字')`)
+  assert.equal(await p.evaluate('pages.length'), 1)
+})
+
 test('对话框：点遮罩关闭', skip, async () => {
   await p.tap('对话框')
   await p.waitText('对话框里的字')

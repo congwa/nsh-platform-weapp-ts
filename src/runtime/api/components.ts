@@ -69,6 +69,8 @@ export function gpuView(name: string, spec?: { props?: readonly string[]; events
     return node
   }
 }
-export function nativeModule(specifier: string): any {
+/** `found` 由打包时写进来（`cli/bundle.ts`）：官方自带的模块能按名字取到。 */
+export function nativeModule(specifier: string, found?: object): any {
+  if (found) return found
   throw Object.assign(new ReferenceError(`小程序平台没有原生模块 ${specifier}：用 nsh/host 调用微信接口`), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' })
 }

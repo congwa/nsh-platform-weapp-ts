@@ -208,7 +208,12 @@ export interface Mark {
   points?: () => unknown
   dot?: { x: Pair; y: Pair }
 }
-export interface Hit { at(p: Point): number | null; center(row: number): Point | null }
+export interface Hit {
+  at(p: Point): number | null
+  center(row: number): Point | null
+  /** 格子图：方向键从这一行走到旁边的那一格。 */
+  grid?: (from: number | null, step: string) => number | null
+}
 
 export interface PlotContext {
   props: Props
@@ -229,6 +234,8 @@ export interface PlotContext {
   hits: Signal<Hit[]>
   interactive(): boolean
   hovered: Signal<number | null>
+  /** 悬停是键盘走到的：换一行时滑过去。 */
+  glide(): any
   cross: { x: Pair; y: Pair }
   fade: Pair
   appear: Appear
@@ -332,21 +339,24 @@ export function hoverDot(plot: PlotContext, props: Props, x: () => any, y: () =>
   )
 }
 
-/** 跟着悬停的那一行走的位置；键盘以外都直接过去。 */
+/** 跟着悬停的那一行走的位置；键盘走到的滑过去，别的直接过去。 */
 export function follower(plot: PlotContext, place: (row: number) => Point | null) {
   const x = new Pair()
   const y = new Pair()
   const mine = new Pair()
+  let shown: number | null = null
   effect(() => {
     const row = plot.hovered()
     const at = row === null ? null : place(row)
+    const spring = shown === null || shown === row ? null : untracked(plot.glide)
+    shown = at && row
     if (!at) {
       if (row !== null) mine.set(0)
       return
     }
     mine.set(1)
-    x.set(at.x)
-    y.set(at.y)
+    x.move(at.x, spring)
+    y.move(at.y, spring)
   })
   return { x, y, mine, opacity: () => plot.fade.view.mul(mine.view) }
 }

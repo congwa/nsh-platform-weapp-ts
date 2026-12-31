@@ -18,6 +18,8 @@ export interface Env {
   insets: Record<string, number>
   /** 浮层离窗口边至少多远（`setSnapToWindowMargin`）。 */
   snapMargin: number
+  /** 每个点几个像素，选 `@2x`、`@3x` 的图片。 */
+  pixelRatio: number
 }
 
 export type Sheet = Record<string, any>
@@ -335,6 +337,8 @@ export function toCss(sheet: Sheet, env: Env, text = false): string {
   }
   if (sheet.borderTopWidth || sheet.borderRightWidth || sheet.borderBottomWidth || sheet.borderLeftWidth) if (!sheet.borderStyle) put('borderStyle', 'solid')
   if (sheet.outlineWidth && !sheet.outlineStyle) put('outlineStyle', 'solid')
+  // 只写线的样式时是 CSS 的默认宽度：外壳的样式里归零了。
+  if (sheet.outlineStyle && sheet.outlineStyle !== 'none' && sheet.outlineWidth === undefined) put('outlineWidth', '3px')
   // 默认样式里轮廓是透明的，过渡从 0 宽、透明开始。
   if (sheet.outlineWidth && !sheet.outlineColor) put('outlineColor', 'currentcolor')
   const transform = transformOf(sheet)

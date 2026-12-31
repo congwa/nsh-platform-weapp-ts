@@ -3,6 +3,7 @@
 
 import { batch } from '../core/reactive.ts'
 import { chainOf, contains, elementOf, emit, listens, type Node } from '../core/node.ts'
+import { keyboard } from '../core/focus.ts'
 import { grip, live, setStates, touch, tracksPress, env } from '../core/tree.ts'
 import { STATE } from '../style/tailwind.ts'
 import { AnimatedValue } from '../motion/animated.ts'
@@ -124,11 +125,10 @@ function chainAt(id: number): Node[] {
   return chain.filter((n, i) => i > 0 || pressable(n))
 }
 
-const MODIFIERS = { control: false, alt: false, shift: false, platform: false, altGraph: false }
 const pressEvent = (node: Node, f: { x: number; y: number; clicks: number }) => ({
   position: { x: f.x - (node.rect?.left || 0), y: f.y - (node.rect?.top || 0) },
   pagePosition: { x: f.x, y: f.y },
-  modifiers: MODIFIERS,
+  modifiers: { ...keyboard.modifiers },
   clickCount: f.clicks || 1,
 })
 
@@ -458,7 +458,7 @@ function movePair() {
   animated(node.props.rotation?.angle)?.set(pair.fromAngle + pair.rotation)
   if (node.hears('onPinch')) {
     const page = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-    emit(node, 'onPinch', { position: { x: page.x - (node.rect?.left || 0), y: page.y - (node.rect?.top || 0) }, pagePosition: page, delta: pair.scale / before - 1, phase: 'move', modifiers: MODIFIERS })
+    emit(node, 'onPinch', { position: { x: page.x - (node.rect?.left || 0), y: page.y - (node.rect?.top || 0) }, pagePosition: page, delta: pair.scale / before - 1, phase: 'move', modifiers: { ...keyboard.modifiers } })
   }
 }
 function endPair() {

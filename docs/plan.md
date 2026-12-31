@@ -7,19 +7,18 @@
 | 项目 | 情况 |
 | --- | --- |
 | 对照的官方版本 | 0.12.0（`7b4d3a743`），结论见 [`upstream.md`](upstream.md) |
-| 官方兼容用例 | 主干 `4e741f256` 的 8 组 6273 步，5749 步一致，524 步不同，每一步都有原因；0.12.0 新增和改过的没有运行 |
-| 仓库里的测试 | 单元测试 312 项、应用测试 62 项，都在本机运行，没有 CI |
-| 运行兼容用例的脚本 | 不在仓库里 |
+| 官方兼容用例 | 0.12.0 的 8 组 274 个用例、6794 步，6449 步一致，345 步不同，每一步都有原因 |
+| 仓库里的测试 | 单元测试 392 项、应用测试 74 项；CI 的工作流写好了，还没有在 GitHub 上运行过 |
+| 运行兼容用例的脚本 | `npm run test:compat` |
 | 微信开发者工具、真机 | 没有运行过 |
-| 安装 | `npm install -g nsh-platform-weapp-ts`，npm 上的版本是 0.11.1 |
+| 安装 | `npm install -g nsh-platform-weapp-ts`，npm 上的正式版是 0.11.1；测试版用 `nsh-platform-weapp-ts@beta` |
 
 要解决的问题：
 
 | 问题 | 影响 |
 | --- | --- |
 | 没有在微信里运行过，启动、输入法、分包、`setData` 速度都不知道 | 高 |
-| 兼容用例不能由别人重跑，524 步的原因没有随代码保存 | 高 |
-| PC 端微信能报告按键，本项目没有接入：不能用 Tab 移动焦点，快捷键、方向键不起作用 | 中 |
+| PC 端的键盘只在模拟环境里试过，Ctrl、Command 自己的按下微信报不报告还不知道 | 中 |
 
 ## 一、终态设计
 
@@ -49,7 +48,7 @@ test/compat/
 
 - `below:<选择器>` 指画在它下面的前一个兄弟节点，`parent:<选择器>` 指它外面的视图，与官方一致。
 - 现在“另外核对过”的 174 步写进 `checks/`，每一步直接查页面上的位置、样式、文字或画布命令，运行后算一致或不一致。
-- `Dialog` 的取消和下滑关闭用真实触摸和返回操作驱动，5 个默认值用行为检查：点遮罩、下滑、返回后是否关闭，以及打开时的位置和大小。
+- `Dialog` 的 5 个默认值用行为检查：取消、点遮罩、下滑后是否关闭，以及打开时的位置和大小。点遮罩关闭、`Sheet` 下滑关闭和弹回，在应用测试里用真实触摸驱动。小程序里的 `Dialog` 总是铺满窗口，手指下滑不会关闭它。
 - `expected.json` 的每一条是 `{ case, step, reason }`。原因只能取这几种：
 
 | `reason` | 含义 |
@@ -85,15 +84,15 @@ test/compat/
 微信从基础库 3.6.0 起有 `wx.onKeyDown` 和 `wx.onKeyUp`，只在 PC 端有效。焦点在 `input`、`textarea` 里时不触发，用户操作过窗口之后才触发。
 
 ```text
-wx.onKeyDown ─▶ services/keyboard.ts ─▶ core/focus.ts ─▶ 焦点节点 ─▶ 上级 ─▶ keymap ─▶ 默认动作
-                 修饰键、重复             焦点、顺序         onKeyDown             应用的快捷键
+wx.onKeyDown ─▶ services/keyboard.ts ─▶ keymap、组件的按键 ─▶ 焦点节点 ─▶ 上级 ─▶ 默认动作
+                 修饰键、重复             应用的快捷键、方向键   onKeyDown（core/focus.ts）
 ```
 
 | 部分 | 做法 |
 | --- | --- |
 | `services/keyboard.ts` | 有这两个接口、平台是 `windows` 或 `mac` 时监听。事件里没有 `ctrlKey` 和 `metaKey`，由这两个键自己的按下和抬起记录；进入后台时清空。没抬起又按下的算重复 |
 | `core/focus.ts` | 保存当前焦点。顺序是节点树的先后，只算 `focusable`、没有禁用、画在屏幕上的节点。有弹窗时只在最上层里移动，关闭后回到打开前的节点 |
-| 派发 | 先给焦点节点，再逐级往上；没有人处理时交给 `keymap`，最后是默认动作 |
+| 派发 | 和官方 0.12.0 相同：`overFocused` 的快捷键、组件自己的按键、浮层的 Escape、其余 `keymap` 和动作、打字查找、焦点节点的 `onKeyDown` 逐级往上、默认动作 |
 | 默认动作 | Tab、Shift+Tab 移动焦点；Enter、空格点击；Esc 关闭最上层弹窗 |
 | 组件 | `Tabs`、`Toolbar`、`RadioGroup`、`ToggleGroup`、`Menu`、`Select`、`Listbox`、`Tree`、`DataTable`、`Slider`、`Carousel`、`Plot` 按官方规则处理方向键、Home、End |
 | `ShortcutInput` | 有键盘时能录入，没有时仍只显示 |
@@ -130,38 +129,38 @@ wx.onKeyDown ─▶ services/keyboard.ts ─▶ core/focus.ts ─▶ 焦点节�
 
 - 包名 `nsh-platform-weapp-ts`，`npm i -g nsh-platform-weapp-ts` 后就能用 `nsh package --target weapp-ts`。
 - 推送 `v*` 标签时，GitHub Actions 运行全部检查，用可信发布（OIDC）发到 npm，并建 GitHub Release。仓库里不存 npm 令牌。
-- 版本号的前两位和对照的官方版本相同，第三位自己递增。本次版本是 `0.12.0`。`CHANGELOG.md` 写新增、修复、不兼容的改动和对照的官方版本。
+- 版本号的前两位和对照的官方版本相同，第三位自己递增。本次版本是 `0.12.0`，设备测试完成前先发 `0.12.0-beta.N`。`CHANGELOG.md` 写新增、修复、不兼容的改动和对照的官方版本。
 
 ## 二、完整交付清单
 
 **测试**
 
-- [ ] `test/compat/`：`run.ts`、`steps.ts`、`checks/`、`expected.json`
-- [ ] `checks/` 覆盖现在另外核对的 174 步
-- [ ] `test/apps/device`、`scripts/devices.ts`
-- [ ] `test/device/run.ts`：用 `miniprogram-automator` 驱动开发者工具
+- [x] `test/compat/`：`run.ts`、`steps.ts`、`checks/`、`expected.json`
+- [x] `checks/` 覆盖原来另外核对的步骤
+- [x] `test/apps/device`、`scripts/devices.ts`
+- [x] `test/device/run.ts`：用 `miniprogram-automator` 驱动开发者工具
 - [ ] `test/device/results/`：开发者工具、iOS、安卓、PC 端各一份
-- [ ] 单元测试：焦点顺序、弹窗内的焦点、修饰键记录、按键派发、`keymap`
-- [ ] 测试环境的假 `wx` 加上 `onKeyDown`、`onKeyUp`，兼容用例的 `key` 指令由它发出
+- [x] 单元测试：焦点顺序、弹窗内的焦点、修饰键记录、按键派发、`keymap`
+- [x] 测试环境的假 `wx` 加上 `onKeyDown`、`onKeyUp`，兼容用例的 `key` 指令由它发出
 
 **运行时**
 
-- [ ] `services/keyboard.ts`、`core/focus.ts`
-- [ ] `keymap` 接上派发，`ShortcutInput` 能录入
-- [ ] 设计第 4 节列出的 12 个组件的方向键
+- [x] `services/keyboard.ts`、`core/focus.ts`
+- [x] `keymap` 接上派发，`ShortcutInput` 能录入
+- [x] 设计第 4 节列出的 12 个组件的方向键
 - [x] 设计第 5 节表中的条目（7744 随方向键一起做）
 - [ ] 设备测试发现的问题全部修好；微信本身做不到的写进 README
 
 **工程**
 
-- [ ] `.github/workflows/check.yml`：类型检查、单元测试、应用测试、兼容用例。兼容用例的 `base` 分 4 片，其余 6 组合成 3 个任务。nsh 用官方 Linux 发布包，固定版本并核对 sha256
-- [ ] `.github/workflows/release.yml`
+- [x] `.github/workflows/check.yml`：类型检查、单元测试、应用测试、兼容用例。兼容用例的 `base` 分 4 片，其余 7 组合成 3 个任务，另有一个用 nsh 0.11.0 跑应用测试。nsh 用官方 Linux 发布包，固定版本并核对 sha256
+- [x] `.github/workflows/release.yml`
 - [x] `scripts/upstream.ts`、`test/compat/source.json`
-- [ ] `package.json`：`test:compat`、`test:device` 命令，版本 `0.12.0`
+- [x] `package.json`：`test:compat`、`test:device` 命令，版本 `0.12.0-beta.1`
 
 **文档**
 
-- [ ] README：安装方式、键盘、已验证的环境、兼容用例的结果
+- [x] README：安装方式、键盘、已验证的环境、兼容用例的结果
 - [x] `docs/upstream.md`
 - [x] `CHANGELOG.md`
 
@@ -170,13 +169,13 @@ wx.onKeyDown ─▶ services/keyboard.ts ─▶ core/focus.ts ─▶ 焦点节�
 ### 自动化检查
 
 - [ ] `npm test`、`npm run test:app`、`npm run test:compat` 在 CI 和本机都通过
-- [ ] 兼容用例没有“新的不同”和“预期已过期”；`expected.json` 每一条都有原因，README 有对应的说明
-- [ ] 没有“另外核对过”这一类：174 步都由脚本判断
-- [ ] 现在因为键盘和焦点不同的 79 步中，与输入框无关的 59 步改为一致；其余 20 步属于 `base-editor-props`、`base-editor`、`base-terminal-options`、`base-rich-editor-readonly-input`、`events-input`，原因记为 `input-keys`
+- [x] 兼容用例没有“新的不同”和“预期已过期”；`expected.json` 每一条都有原因，README 有对应的说明
+- [x] 没有“另外核对过”这一类：每一步都由脚本判断
+- [x] 键盘和焦点的步骤里，与输入框无关的都一致；其余 16 步的焦点在输入框里，原因记为 `input-keys`
 - [x] `docs/upstream.md` 没有缺结论的提交
-- [ ] 0.12.0 新增和改动的官方用例全部运行（到 `4e741f256` 为止的只剩 `base/roving-direction`，要方向键）
+- [x] 0.12.0 新增和改动的官方用例全部运行
 - [x] 官方 gallery 每一页都能打开，没有报错（0.12.0，手机宽度 77 页）
-- [x] tasks 的主包不超过 0.31 MB，gallery 的主包不超过 2 MB（0.307 MB、1.50 MB）
+- [x] tasks 的主包不超过 0.31 MB，gallery 的主包不超过 2 MB（0.30 MB、1.55 MB）
 - [x] 在空目录里执行 `npm i -g nsh-platform-weapp-ts` 后，能打包官方的 tasks 例子（0.11.1）
 
 ### 设备测试
@@ -198,7 +197,7 @@ wx.onKeyDown ─▶ services/keyboard.ts ─▶ core/focus.ts ─▶ 焦点节�
 | --- | --- |
 | 中文输入法在输入框、代码编辑器、富文本里打字、选词、删除 | 不丢字、不重复，光标位置对 |
 | 键盘弹出，`keyboard` 分别为 `adjust`、`resize` | 输入框不被挡住 |
-| `Dialog`、`Sheet` 下滑关闭，点遮罩关闭 | 跟手，松开后关闭或弹回；遮罩停在应用写的不透明度，关闭时淡出 |
+| `Sheet` 下滑关闭，`Dialog`、`Sheet` 点遮罩关闭 | 跟手，松开后关闭或弹回；遮罩停在应用写的不透明度，关闭时淡出 |
 | `DockArea` 的抽屉打开和关闭 | 遮罩同时淡入淡出 |
 | 分栏、滑块、标签拖动 | 按下后能一直拖到松手 |
 | 快速滚动长列表 | 停下后没有空白 |

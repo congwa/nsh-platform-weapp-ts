@@ -34,16 +34,40 @@ export class Range {
   clamp(v: number) {
     return Number.isNaN(v) ? this.min : Math.min(Math.max(v, this.min), this.max)
   }
+  private get keyStep() {
+    return this.step || (this.max - this.min) / 100
+  }
   private get digits() {
-    return Math.max(digitsOf(this.step || (this.max - this.min) / 100), digitsOf(this.min), digitsOf(this.max))
+    return Math.max(digitsOf(this.keyStep), digitsOf(this.min), digitsOf(this.max))
+  }
+  private round(v: number) {
+    const scale = 10 ** this.digits
+    return this.clamp(Math.round(v * scale) / scale)
+  }
+  /** 从 `v` 走一步：停在格子上，不在格子上时先到最近的那一格；`max` 自己也算一格。 */
+  stepBy(value: number, up: boolean) {
+    const [from, step] = [this.clamp(value), this.keyStep]
+    if (!this.step) return this.clamp(from + (up ? step : -step))
+    if (this.max <= this.min) return this.min
+    const k = (from - this.min) / step
+    if ((this.max - this.min) / step >= 9e15) return this.snap(from + (up ? step : -step))
+    const near = Math.round(k)
+    const exact = Math.abs(from - this.round(this.min + near * step)) <= step * 1e-9
+    const next = up ? (exact ? near + 1 : Math.ceil(k)) : exact ? near - 1 : Math.floor(k)
+    return this.round(this.min + Math.max(0, next) * step)
+  }
+  /** 翻页：走全长的十分之一，至少一步。 */
+  page(value: number, up: boolean) {
+    const from = this.clamp(value)
+    const next = this.snap(this.at(this.fraction(from) + (up ? 0.1 : -0.1)))
+    return next === this.snap(from) ? this.stepBy(from, up) : next
   }
   snap(value: number) {
     const v = this.clamp(value)
     if (!this.step) return v
     const lo = this.min + Math.floor((v - this.min) / this.step) * this.step
     const hi = Math.min(lo + this.step, this.max)
-    const scale = 10 ** this.digits
-    return this.clamp(Math.round((v - lo < hi - v ? lo : hi) * scale) / scale)
+    return this.round(v - lo < hi - v ? lo : hi)
   }
   fraction(value: number) {
     const v = this.clamp(value)

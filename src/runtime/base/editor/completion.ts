@@ -239,7 +239,7 @@ export function completions(props: Props, o: Around) {
       {
         class: () => o.looks('completionItem', on() && 'selectedCompletionItem').class(), style: () => o.looks('completionItem', on() && 'selectedCompletionItem').style(),
         __base: () => ({ height: o.lineHeight(), flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: GAP, paddingHorizontal: PAD, ...(on() ? { backgroundColor: token('accent'), color: token('accent-foreground') } : {}) }),
-        onPress: press,
+        focusable: false, onPress: press,
       },
       ...children,
     )

@@ -13,6 +13,8 @@ export const high = (s: Sel) => Math.max(s.a, s.h)
 const at = (n: number): Sel => ({ a: n, h: n })
 const WORD = /[\p{L}\p{N}_]/u
 const isLow = (c: string) => c >= '\udc00' && c <= '\udfff'
+/** 一个字的 UTF-8 长度。 */
+const wide = (char: string) => (char.length > 1 ? 4 : char < '\u0080' ? 1 : char < '\u0800' ? 2 : 3)
 
 /** 编辑之后一个位置到了哪里。`after`：正好在这里插入时，跟着到插入内容的后面。 */
 export function mapped(pos: number, edits: Edit[], after: boolean): number {
@@ -676,8 +678,16 @@ export class Model {
       // 在文本末尾接着写时，光标留在原处。
       if (pos >= to && (b > 0 || a < to) && (after || pos > a)) return pos - to + end
       if (pos <= a) return pos
-      pos = Math.min(pos, end)
-      return isLow(next[pos] || '') ? pos - 1 : pos
+      // 落在换掉的内容里时，位置按 UTF-8 的字节数对应，不停在一个字的中间，和官方一样。
+      let left = 0
+      for (const char of old.slice(a, pos)) left += wide(char)
+      let at = a
+      for (const char of next.slice(a, end)) {
+        left -= wide(char)
+        if (left < 0) break
+        at += char.length
+      }
+      return at
     }
     // 紧挨在选区前面插入的不选中。
     const after = this.sels.map((s) => ({ a: place(s.a, s.a < s.h), h: place(s.h, s.h < s.a) }))

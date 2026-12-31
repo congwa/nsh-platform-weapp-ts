@@ -39,6 +39,16 @@ export function placeImage(fit: string, position: string, natural: Size | null, 
 interface Size { width: number; height: number }
 interface Picture { uri: string; natural: Size | null; loaded: boolean; settled: boolean; inherits: boolean; refused?: any; shown?: string; mask?: string; watched?: () => void }
 const uriOf = (src: any): string => (typeof src === 'string' ? src : src?.url || '')
+/** 按屏幕的像素比选的那个文件：不小于像素比的最小一份，没有就用最大的。1 倍的是文件本身。 */
+export function variantOf(src: any, ratio: number): string {
+  const uri = uriOf(src)
+  if (!src?.scales?.length || !uri.startsWith('asset:/') || /[?#]/.test(uri)) return uri
+  const scales = [...src.scales].sort((a, b) => a - b)
+  const scale = scales.find((s) => s >= ratio) ?? scales.at(-1)
+  if (scale === 1) return uri
+  const [, stem, end = ''] = /^(.*\/[^/]+?)(\.[^./]*)?$/.exec(uri)
+  return `${stem}@${scale}x${end}`
+}
 
 export function inkOf(node: Node, sheet: Sheet): Ink {
   const color = (v: any) => (v === undefined || v === 'currentColor' ? undefined : v === 'none' ? 'none' : paint(isLive(v) ? v.live() : v, env))
@@ -47,7 +57,7 @@ export function inkOf(node: Node, sheet: Sheet): Ink {
 }
 
 function box(node: Node, sheet: Sheet, own: Picture) {
-  const size: Size | null = own.natural || node.props.src?.size || null
+  const size: Size | null = own.natural
   if (!size) return
   // 没有给大小时用图片自己的；只给一边时按比例。
   const wide = sheet.width !== undefined && sheet.width !== 'auto'
@@ -68,10 +78,12 @@ defineElement('image', {
     const uri = uriOf(p.src)
     const own: Picture = (node.own ||= { uri: '', natural: null, loaded: false, settled: false, inherits: false })
     if (own.uri !== uri) {
-      Object.assign(own, { uri, natural: null, loaded: false, settled: false, refused: mediaDenied('the image', uri), shown: '', mask: '' })
+      Object.assign(own, { uri, natural: p.src?.size || null, loaded: false, settled: false, refused: mediaDenied('the image', uri), shown: '', mask: '' })
       if (uri) emitSoon(node, 'onLoadStart')
       if (own.refused) emitSoon(node, 'onError', { message: own.refused.message, code: own.refused.code })
     }
+    // 换了像素比只换文件，不重新报。
+    const file = variantOf(p.src, env.pixelRatio)
     common(node, out)
     own.inherits = isSvg(uri)
     const ink = own.inherits ? inkOf(node, sheet) : undefined
@@ -85,18 +97,18 @@ defineElement('image', {
     if (sheet.imageRendering === 'pixelated') extra.push('image-rendering:pixelated')
     if (p.fadeDuration > 0) extra.push(own.loaded ? `transition:opacity ${p.fadeDuration}ms linear` : 'opacity:0')
     // `blob:` 地址常在 `onLoad` 里作废：已经显示的图片留着。
-    own.shown = own.refused ? '' : imageSource(uri, ink) || own.shown || ''
+    own.shown = own.refused ? '' : imageSource(file, ink) || own.shown || ''
     const m: any = { u: own.shown, m: mode, z: '', t: '', p: '', r: '' }
     if (sheet.tintColor !== undefined && m.u) {
       const size = { fill: '100% 100%', 'scale-down': 'contain', none: 'auto' }[fit as string] || fit
-      own.mask = embeddedSource(uri, ink) || own.mask
+      own.mask = embeddedSource(file, ink) || own.mask
       const mask = `url("${own.mask}") ${sheet.objectPosition || 'center'} / ${size} no-repeat`
       m.t = `background-color:${paint(isLive(sheet.tintColor) ? sheet.tintColor.live() : sheet.tintColor, env)};-webkit-mask:${mask};mask:${mask}`
       extra.push('opacity:0')
     }
     m.z = extra.join(';')
     if (p.placeholder && !own.settled && !mediaDenied('the placeholder', uriOf(p.placeholder))) {
-      m.p = imageSource(uriOf(p.placeholder), ink)
+      m.p = imageSource(variantOf(p.placeholder, env.pixelRatio), ink)
       m.r = placeImage(fit, sheet.objectPosition, null, null).mode
     }
     out.m = m
@@ -110,7 +122,8 @@ export const images = {
     const own: Picture = node.own
     if (!own) return
     own.loaded = true
-    own.natural = { width: Number(detail.width) || 0, height: Number(detail.height) || 0 }
+    // 打包进来的图片，大小按点写在源里，和选了哪一份无关。
+    own.natural = node.props.src?.size || { width: Number(detail.width) || 0, height: Number(detail.height) || 0 }
     setTimeout(() => {
       own.settled = true
       if (node.mounted) touch(node)

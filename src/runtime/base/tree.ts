@@ -1,7 +1,10 @@
 // 树：展开的行排成一列，只创建屏幕附近的。
 
 import { List } from '../elements/list.ts'
-import { api, computed, drawn, effect, h, host, look, NO_REF, part, untracked, valueOf, type Node, type Props } from './parts.ts'
+import { api, bits, computed, drawn, effect, h, host, look, NO_REF, part, signal, untracked, valueOf, type Node, type Props } from './parts.ts'
+import { blur, focus } from '../core/focus.ts'
+import { onKeys, stepIn, typeahead } from './keys.ts'
+import { fold } from './listbox.ts'
 
 interface Item { id: string; label: string; depth: number; folder: boolean; disabled: boolean; parent: Item | null; children: Item[] }
 
@@ -55,20 +58,77 @@ export function Tree(props: Props) {
     props.onExpandedChange?.({ expanded: ids })
     ;(next ? props.onExpand : props.onCollapse)?.({ id: item.id })
   }
+  const select = (item: Item) => {
+    if (untracked(selected) === item.id) return
+    selected.keep(item.id)
+    props.onSelectedChange?.({ selected: item.id })
+  }
   const press = (item: Item, clicks: number) => {
     if (untracked(() => props.disabled) || item.disabled) return
-    if (untracked(selected) !== item.id) {
-      selected.keep(item.id)
-      props.onSelectedChange?.({ selected: item.id })
-    }
+    select(item)
     setOpen(item, !untracked(open).has(item.id))
+    focus(root)
     props.onItemPress?.({ id: item.id, clicks })
     if (clicks === 2) props.onAction?.({ id: item.id })
+  }
+  // 键盘 ----
+  const focused = signal(false)
+  /** 选中的那一行；它收在里面时是露着的上级，没有选中时是第一个能选的。 */
+  const cursor = computed(() => {
+    const all = rows()
+    for (let n = items().get(selected()); n; n = n.parent) if (all.includes(n)) return n
+    return all.find((r) => !r.disabled) || null
+  })
+  const goTo = (item: Item) => {
+    select(item)
+    bring(item.id)
+  }
+  const enabled = () => untracked(rows).filter((r) => !r.disabled)
+  /** 从选中的那一行（没有时从头）走；它自己禁用时按它前面那一行算。 */
+  const move = (by: string) => {
+    const list = enabled()
+    const now = untracked(selected) == null ? null : untracked(cursor)
+    if (!list.length) return
+    const order = untracked(rows)
+    const at = now ? list.filter((r) => order.indexOf(r) <= order.indexOf(now)).length - 1 : -1
+    goTo(list[stepIn(list.length, now?.disabled && by === 'up' ? at + 1 : at, by)])
+  }
+  const orSelect = (item: Item) => void (untracked(selected) == null && goTo(item))
+  const isOpen = (item: Item) => untracked(open).has(item.id)
+  const at = (run: (item: Item) => void) => () => {
+    const item = untracked(cursor)
+    if (item) run(item)
+  }
+  const keys = {
+    down: () => move('down'), up: () => move('up'), home: () => move('home'), end: () => move('end'),
+    right: at((item) => {
+      if (!item.folder || item.disabled) return orSelect(item)
+      if (!isOpen(item)) return setOpen(item, true)
+      const child = item.children.find((c) => !c.disabled)
+      if (child) goTo(child)
+    }),
+    left: at((item) => {
+      if (item.folder && !item.disabled && isOpen(item)) setOpen(item, false)
+      else if (item.parent && !item.parent.disabled) goTo(item.parent)
+      else orSelect(item)
+    }),
+    enter: at((item) => {
+      if (item.disabled) return
+      if (item.folder) setOpen(item, !isOpen(item))
+      else props.onAction?.({ id: item.id })
+    }),
+    space: () => (ahead.typing() ? typed(' ') : at((item) => void (item.disabled || setOpen(item, !isOpen(item))))()),
+  }
+  const ahead = typeahead(fold)
+  const typed = (text: string) => {
+    const list = enabled()
+    const next = list[ahead.find(text, list.map((r) => r.label), untracked(selected) == null ? -1 : list.indexOf(untracked(cursor)))]
+    if (next) goTo(next)
   }
   const row = (item: () => Item) =>
     part(
       {
-        ...look(props, 'item'), role: 'treeitem', accessibilityLabel: () => item().label, accessibilityLevel: () => item().depth + 1,
+        ...look(props, 'item'), role: 'treeitem', focusable: false, __states: () => bits({ focused: focused() && cursor() === item(), selected: selected() === item().id, disabled: !!props.disabled || item().disabled, expanded: open().has(item().id) }), accessibilityLabel: () => item().label, accessibilityLevel: () => item().depth + 1,
         disabled: () => !!props.disabled || item().disabled,
         accessibilityState: () => ({ selected: selected() === item().id, disabled: !!props.disabled || item().disabled, ...(item().folder ? { expanded: open().has(item().id) } : {}) }),
         onPress: (e: any) => press(untracked(item), e?.clickCount || 1),
@@ -80,7 +140,7 @@ export function Tree(props: Props) {
     )
   const root = host(
     props,
-    { role: 'tree', skip: { ...NO_REF, disabled: 1 } },
+    { role: 'tree', skip: { ...NO_REF, disabled: 1 }, focusable: () => !props.disabled, onFocus: () => { focused.set(true); at((item) => bring(item.id))() }, onBlur: () => focused.set(false) },
     part(
       { tag: 'scroll', ...look(props, 'list'), __base: { flexGrow: 1, flexShrink: 1, minHeight: 0 } },
       List({
@@ -95,6 +155,10 @@ export function Tree(props: Props) {
       }),
     ),
   )
+  onKeys(root, () => (untracked(() => props.disabled) ? null : keys), { typed: (text) => !untracked(() => props.disabled) && (typed(text), true) })
+  effect(() => {
+    if (props.disabled) untracked(() => blur(root))
+  })
   api(props, root, {
     focus: () => root.focus?.(),
     revealItem(id: string) {

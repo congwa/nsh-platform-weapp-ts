@@ -23,8 +23,14 @@ const HOST = new Set([
 ])
 const HANDLER = /^(on[A-Z]|__hold$)/
 
-/** 给已有的节点加上属性和处理函数。函数属性会跟踪。 */
+const read = (value: any) => (typeof value === 'function' ? value() : value)
+
+/** 给已有的节点加上属性和处理函数。函数属性会跟踪。`pointerEvents` 是样式，写在这里的放进 `__base`。 */
 export function dress(node: Node, own: Props) {
+  if ('pointerEvents' in own) {
+    const { pointerEvents, __base, ...rest } = own
+    own = { ...rest, __base: () => ({ ...read(__base), pointerEvents: read(pointerEvents) }) }
+  }
   for (const name of Object.keys(own)) {
     const value = own[name]
     if (HANDLER.test(name)) hear(node, name, value)

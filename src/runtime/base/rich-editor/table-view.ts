@@ -86,6 +86,7 @@ export function grips(core: Core, tree: Blocks, boxOf: (id: number) => Box | und
       {
         // 把手很小，按的范围大一圈。
         hitSlop: 10, __base: () => ({ position: 'absolute', left: box().x, top: box().y, width: box().width, height: box().height, alignItems: 'center', justifyContent: 'center', zIndex: 2 }),
+        focusable: false,
         onPress() {
           const { pos, row, col, way } = untracked(spot)
           const table = core.state.doc.nodeAt(pos)

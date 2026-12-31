@@ -1,8 +1,11 @@
 // 日历和日期选择。日期在里面是从 1970-01-01 起的天数，页是 `年 × 12 + 月`。
 
 import { timeParts, readTime, writeTime } from './fields.ts'
+import { setStop } from '../core/focus.ts'
+import { whenPainted } from '../core/tree.ts'
+import { focus, focused, onKeys, type Table } from './keys.ts'
 import { dropdown, openState, triggerRef, type Reason } from './popup.ts'
-import { computed, drawn, effect, h, host, look, kept, part, show, signal, texts, untracked, wire, type Accessor, type Props, named, UNNAMED } from './parts.ts'
+import { computed, drawn, effect, h, host, look, kept, part, show, signal, texts, untracked, wire, type Accessor, type Node, type Props, named, UNNAMED } from './parts.ts'
 
 const DAY = 864e5
 const YEARS = 20
@@ -67,8 +70,14 @@ interface Entry { kind: string; value: number; date: string | null; year: number
 const entry = (kind: string, value = 0, more: Partial<Entry> = {}): Entry => ({ kind, value, date: null, year: 0, month: 0, today: false, outside: false, ...more })
 const sameEntry = (a: any, b: any) => !!a && !!b && Object.keys(a).every((k) => a[k] === b[k])
 
-/** 日历的内容：头、一页或几页的日子、选月份、选年份。 */
-export function calendarParts(props: Props, value: () => Picked, changed: (next: Picked) => void) {
+/** 加减几个月，日子超出时停在月底。 */
+const addMonths = (day: number, by: number) => {
+  const page = pageOf(day) + by
+  return Math.min(firstOf(page) + split(day).d - 1, firstOf(page + 1) - 1)
+}
+
+/** 日历的内容：头、一页或几页的日子、选月份、选年份。`focusDays`：打开时焦点给日子（弹出层里）。 */
+export function calendarParts(props: Props, value: () => Picked, changed: (next: Picked) => void, focusDays = false) {
   const now = today()
   const start = untracked(value).start ?? readDay(untracked(() => props.defaultMonth)) ?? now
   const page = signal(pageOf(start))
@@ -125,6 +134,104 @@ export function calendarParts(props: Props, value: () => Picked, changed: (next:
     draft.set(null)
     changed(next)
   }
+
+  // 键盘 ----
+  // 日子、月份、年份各是一个停靠点，方向键在里面走。
+  /** 键盘走到的那一天，或者那个月、那一年；离开就忘掉。 */
+  const cursor = signal<number | null>(null)
+  /** 只选了开头时，范围预览到哪一天。 */
+  const reach = signal<number | null>(null)
+  const off = (day: number) => matches(props.disabledMatcher, day)
+  /** 每一格的节点：日子按 `第几页 × 42 + 第几格`，月份、年份按数。 */
+  let cells = new Map<number, Node>()
+  const cellOf = (day: number) => {
+    const offset = pageOf(day) - page()
+    return cells.get(offset * 42 + day - firstShown(pageOf(day), firstDay()))
+  }
+  const [firstDayShown, afterShown] = [() => firstOf(page()), () => firstOf(page() + months())]
+  const onPage = (day: number | null) => day !== null && day >= firstDayShown() && day < afterShown()
+  /** 停在哪天：键盘走到的、选中的、今天、头一天；禁用的往后找，再往前找。 */
+  const stopDay = (): number => {
+    const at = cursor()
+    if (onPage(at) && !off(at)) return at
+    const day = [shown().start, now].find(onPage) ?? firstDayShown()
+    for (let d = day; d < afterShown(); d++) if (!off(d)) return d
+    for (let d = day; d >= firstDayShown(); d--) if (!off(d)) return d
+    return day
+  }
+  const yearsShown = (): [number, number] => [yearStart(), Math.min(yearStart() + YEARS, years()[1])]
+  const stopPick = (): number => {
+    const at = cursor()
+    const { year, month } = monthOf(page())
+    if (view() === 'month') return at ?? month
+    const [from, to] = yearsShown()
+    return [at, year].find((y) => y !== null && y >= from && y < to) ?? from
+  }
+  const stopNode = () => untracked(() => (view() === 'day' ? cellOf(stopDay()) : cells.get(stopPick())))
+  const landing = () => whenPainted(() => focus(stopNode() || null))
+  /** 能走到的格子，`key` 是登记的编号。 */
+  const stopAt = (node: Node, key: number) => {
+    cells.set(key, node)
+    setStop(node, { here: () => stopNode() === node, heir: () => stopNode() || null })
+    return node
+  }
+  const focusProps = (at: () => number, day: boolean) => ({
+    onFocus: () => {
+      cursor.set(untracked(at))
+      if (day) reach.set(untracked(at))
+    },
+    onBlur: () => {
+      const next = focused()
+      if (![...cells.values()].includes(next)) cursor.set(null)
+    },
+  })
+  /** 从 `from` 走到 `to`；禁用的每次再走 `skip` 天，最多一年。 */
+  const goDay = (to: number, from: number, skip: number) => {
+    for (let n = 0; n <= 366 / Math.abs(skip) && to !== from && off(to); n++) to += skip
+    if (to !== from && off(to)) return
+    if (!onPage(to)) page.set(to < firstDayShown() ? pageOf(to) : pageOf(to) - months() + 1)
+    cursor.set(to)
+    reach.set(to)
+    landing()
+  }
+  const dayKeys = (): Table => {
+    const go = (step: (day: number) => number, skip: number) => () => {
+      const from = stopDay()
+      goDay(step(from), from, skip)
+    }
+    const back = (day: number) => (split(day).w + 7 - (firstDay() % 7)) % 7
+    return {
+      left: go((d) => d - 1, -1), right: go((d) => d + 1, 1), up: go((d) => d - 7, -7), down: go((d) => d + 7, 7),
+      home: go((d) => d - back(d), 1), end: go((d) => d + 6 - back(d), -1),
+      pageup: go((d) => addMonths(d, -1), -1), pagedown: go((d) => addMonths(d, 1), 1),
+      'shift+pageup': go((d) => addMonths(d, -12), -1), 'shift+pagedown': go((d) => addMonths(d, 12), 1),
+    }
+  }
+  const pickKeys = (): Table => {
+    const isMonth = view() === 'month'
+    const per = isMonth ? 3 : 5
+    const [low, high] = isMonth ? [1, 13] : years()
+    const first = isMonth ? 1 : yearStart()
+    const go = (step: (at: number) => number) => () => {
+      const from = stopPick()
+      const to = step(from)
+      if (to < low || to >= high || to === from) return
+      if (!isMonth) yearPage.set(alignedYears(to))
+      cursor.set(to)
+      landing()
+    }
+    const rowStart = (v: number) => first + Math.floor((v - first) / per) * per
+    return {
+      left: go((v) => v - 1), right: go((v) => v + 1), up: go((v) => v - per), down: go((v) => v + per),
+      home: go(rowStart), end: go((v) => Math.min(rowStart(v) + per, high) - 1),
+      ...(isMonth ? {} : { pageup: go((v) => Math.max(v - YEARS, low)), pagedown: go((v) => Math.min(v + YEARS, high - 1)) }),
+    }
+  }
+  const keyed = (node: Node) => {
+    onKeys(node, () => (view() === 'day' ? dayKeys() : pickKeys()))
+    return node
+  }
+  if (focusDays) landing()
 
   const item = (e: Accessor<Entry>, own: Props, text: () => string) =>
     part({ ...look(props, 'item'), ...own }, drawn(() => props.renderItem, e, () => h('text', null, text)))
@@ -192,14 +299,19 @@ export function calendarParts(props: Props, value: () => Picked, changed: (next:
       return day < p.start || day > p.end ? '' : `${day === p.start ? 'start ' : ''}${day === p.end ? 'end ' : ''}${day > p.start && day < p.end ? 'middle' : ''}`
     })
     const has = (name: string) => () => mark().includes(name) || undefined
-    return part(
+    const preview = (name: string) => () => {
+      const [p, day, to] = [shown(), date(), reach()]
+      if (!p.range || p.start === null || p.end !== null || to === null || to < p.start) return undefined
+      return (name === 'start' ? day === p.start : name === 'end' ? day === to : day > p.start && day < to) || undefined
+    }
+    return stopAt(part(
       {
         ...look(props, 'item'), __base: COLUMN, role: 'button', disabled, accessibilityLabel: () => iso(date()), accessibilityState: () => ({ selected: !!mark(), disabled: disabled() }),
-        'data-range-start': has('start'), 'data-range-end': has('end'), 'data-range-middle': has('middle'), 'data-today': () => e().today || undefined, 'data-outside': () => e().outside || undefined,
-        onPress: () => choose(untracked(date)),
+        'data-range-start': has('start'), 'data-range-end': has('end'), 'data-range-middle': has('middle'), 'data-range-preview-start': preview('start'), 'data-range-preview-end': preview('end'), 'data-range-preview-middle': preview('middle'), 'data-today': () => e().today || undefined, 'data-outside': () => e().outside || undefined,
+        onPress: () => choose(untracked(date)), ...focusProps(date, true),
       },
       drawn(() => props.renderItem, () => (visible() ? e() : undefined), () => h('text', null, () => String(e().value))),
-    )
+    ), offset * 42 + at)
   }
   const month = (offset: number) => {
     const weekday = (at: number) => {
@@ -217,25 +329,32 @@ export function calendarParts(props: Props, value: () => Picked, changed: (next:
   const chooser = (kind: 'month' | 'year', at: () => number) => {
     const e = entryOf(() => (kind === 'month' ? entry('month', at(), { year: monthOf(page()).year, month: at() }) : entry('year', at(), { year: at() })))
     const text = () => String(at())
-    return item(e, {
-      role: 'button', __base: COLUMN, accessibilityLabel: text, accessibilityState: () => ({ selected: monthOf(page())[kind] === at() }),
+    const node: Node = item(e, {
+      role: 'button', __base: COLUMN, accessibilityLabel: text, accessibilityState: () => ({ selected: monthOf(page())[kind] === at() }), ...focusProps(at, false),
       onPress: () => {
+        const held = focused() === node
         const to = untracked(at)
         const { year, month } = monthOf(untracked(page))
         page.set(kind === 'month' ? year * 12 + to - 1 : to * 12 + month - 1)
         view.set('day')
+        // 键盘选的，焦点接着在日子上。
+        if (held) landing()
       },
     }, text)
+    return stopAt(node, untracked(at))
   }
   const filler = () => part({ __base: COLUMN })
   const grid = (cells: any[], columns: number) => {
     const rows = []
     for (let i = 0; i < cells.length; i += columns) rows.push(row({}, ...cells.slice(i, i + columns), ...Array.from({ length: Math.max(0, columns - (cells.length - i)) }, filler)))
-    return body(...rows)
+    return keyed(body(...rows))
   }
   const yearCells = () => {
     const [from, to] = [yearStart(), Math.min(yearStart() + YEARS, years()[1])]
-    return untracked(() => grid(Array.from({ length: to - from }, (_, i) => chooser('year', () => from + i)), 5))
+    return untracked(() => {
+      cells = new Map()
+      return grid(Array.from({ length: to - from }, (_, i) => chooser('year', () => from + i)), 5)
+    })
   }
   const titles = computed(() => {
     const n = months()
@@ -243,13 +362,16 @@ export function calendarParts(props: Props, value: () => Picked, changed: (next:
   })
   const days = () => {
     const n = months()
-    return untracked(() => part({ ...look(props, 'body'), __base: { flexDirection: 'row' } }, ...Array.from({ length: n }, (_, i) => month(i))))
+    return untracked(() => {
+      cells = new Map()
+      return keyed(part({ ...look(props, 'body'), __base: { flexDirection: 'row' } }, ...Array.from({ length: n }, (_, i) => month(i))))
+    })
   }
   return [
     part({ ...look(props, 'header'), __base: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' } }, nav(true), titles, nav(false)),
     () => {
       const v = view()
-      return v === 'day' ? days : v === 'month' ? untracked(() => grid(Array.from({ length: 12 }, (_, i) => chooser('month', () => i + 1)), 3)) : yearCells
+      return v === 'day' ? days : v === 'month' ? untracked(() => ((cells = new Map()), grid(Array.from({ length: 12 }, (_, i) => chooser('month', () => i + 1)), 3))) : yearCells
     },
   ]
 }
@@ -388,7 +510,7 @@ export function DatePicker(props: Props) {
       )
     return [
       () => props.header,
-      part(look(props, 'content'), presets, part({}, part(look(props, 'calendar'), calendarParts(props, date, choose)), show(editsTime, time))),
+      part(look(props, 'content'), presets, part({}, part(look(props, 'calendar'), calendarParts(props, date, choose, !sheet)), show(editsTime, time))),
       () => props.footer,
     ]
   }
@@ -397,13 +519,15 @@ export function DatePicker(props: Props) {
     props, { skip: { disabled: 1, ...UNNAMED } },
     wire(() => props.trigger, (n) => {
       ref.node.set(n)
+      const wipe = () => void (!isOpen() && props.cleanable && clear())
+      onKeys(n, { delete: wipe, backspace: wipe })
       return {
-        ...ref.own, role: 'combobox', ...named(props), disabled: () => !enabled(), __expanded: () => isOpen(),
+        ...ref.own, role: 'combobox', focusable: true, ...named(props), disabled: () => !enabled(), __expanded: () => isOpen(),
         accessibilityState: () => ({ ...props.accessibilityState, expanded: isOpen(), hasPopup: true, disabled: !enabled() }), accessibilityValue: written,
         onPress: () => void (untracked(enabled) && open.request(!untracked(isOpen), 'triggerPress')),
       }
     }),
-    show(() => props.cleanable && date().start !== null, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: clear }, clearing)),
+    show(() => props.cleanable && date().start !== null, () => part({ ...look(props, 'clearButton'), role: 'button', focusable: false, disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: clear }, clearing)),
     dropdown({
       props, open: isOpen, anchor: ref.node, width: ref.width,
       dismiss: (reason) => {

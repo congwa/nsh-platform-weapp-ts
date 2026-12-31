@@ -10,6 +10,8 @@ import { measureAll } from '../services/measure.ts'
 const REST_MS = 120
 /** 动画滚动还没有第一个滚动事件时等这么久。 */
 const GLIDE_MS = 400
+/** 滚动动画半路没有动静时，最多再等几个 `REST_MS`。 */
+const STALLS = 5
 const REFRESH_HOLD_MS = 400
 
 export interface Scroll {
@@ -87,7 +89,9 @@ function scrollEvent(node: Node) {
   const { content, zoom } = stateOf(node)
   return { offset: seenOffset(node), contentSize: { ...(content || viewport(node)) }, size: viewport(node), zoomScale: zoom }
 }
+/** 压着没报的滚动赶在它前面报；应用没有听这个事件就不提前。 */
 const tell = (node: Node, name: string) => {
+  if (!node.hears(name)) return
   flushLate(node)
   emit(node, name, { offset: seenOffset(node) })
 }
@@ -208,11 +212,20 @@ export function scrollTo(node: Node, x: number, y: number, animated = true) {
   if (animated) rest(node, GLIDE_MS)
 }
 
-function rest(node: Node, ms = REST_MS) {
+/** 应用要的位置到了，或者已经滚到头。 */
+function arrived(node: Node): boolean {
+  const { want, offset, content } = stateOf(node)
+  if (!want || !content || !node.rect) return true
+  const at = (to: number, now: number, room: number) => Math.abs(Math.min(to, Math.max(0, room)) - now) < 1
+  return at(want.x, offset.x, content.width - viewport(node).width) && at(want.y, offset.y, content.height - viewport(node).height)
+}
+/** 一会儿没有动静就是停了。微信不说滚动动画什么时候结束：半路卡一下时还没到，再等几次。 */
+function rest(node: Node, ms = REST_MS, patience = STALLS) {
   const s = stateOf(node)
   clearTimeout(s.timer)
   s.timer = setTimeout(() => {
     if (s.dragging || !node.mounted) return
+    if (s.gliding && patience > 0 && !arrived(node)) return rest(node, REST_MS, patience - 1)
     s.gliding = false
     batch(() => {
       if (s.next) {

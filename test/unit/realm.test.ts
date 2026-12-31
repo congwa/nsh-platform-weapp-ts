@@ -342,7 +342,8 @@ test('Buffer：各种编码和 Node 一致，官方认的别名都认', async ()
     assert.equal(Own.from(all).toString(name), Buffer.from(all).toString(name), name)
   }
   assert.deepEqual([...Own.from('a€', 'cp1252')], [97, 0x80])
-  assert.equal(Own.from(all).toString('windows-1252'), new TextDecoder('windows-1252').decode(all))
+  // 不和 `TextDecoder` 比：Node 22.18 的把 0x80–0x9f 原样输出。
+  assert.equal(Own.from(all.subarray(0x7f, 0xa1)).toString('windows-1252'), '\x7f€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”•–—˜™š›œ\x9džŸ\xa0')
   assert.deepEqual([...Own.from('你', 'utf16be')], [0x4f, 0x60])
   assert.equal(Own.from('你', 'utf16be').toString('utf-16be'), '你')
   assert.deepEqual([Own.isEncoding('ISO-8859-1'), Own.isEncoding('gbk')], [true, false])

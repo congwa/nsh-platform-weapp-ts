@@ -3,9 +3,9 @@
 版本号的前两位和对照的官方 nsh 相同，第三位由本项目自己递增。
 The first two numbers match the official nsh version; the third is this project's own.
 
-## 0.12.0
+## 0.12.0-beta.1
 
-对照官方 [nsh 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0)（`7b4d3a743`）。0.11.0 以来每个相关提交的结论在 [`docs/upstream.md`](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0/docs/upstream.md)。没有在微信开发者工具和真机上运行过。
+对照官方 [nsh 0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0)（`7b4d3a743`）。0.11.0 以来每个相关提交的结论在 [`docs/upstream.md`](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0-beta.1/docs/upstream.md)。没有在微信开发者工具和真机上运行过。
 
 ### 不兼容的改动
 
@@ -47,9 +47,28 @@ The first two numbers match the official nsh version; the third is this project'
 - `DataTable`：拖动列到边缘时自动滚动。
 - 终端：重复字符、制表位和组合字符。
 
+### 键盘（Windows、macOS 的微信）
+
+- Tab 和 Shift+Tab 移动焦点，弹窗打开时焦点留在里面，关闭后归还；`focus-visible` 只在用键盘时生效。
+- `onKeyDown`、`onKeyUp`、`keymap` 和 `ShortcutInput` 可以用；菜单、选项列表、标签页、滑块、日历、表格等组件支持方向键，方向跟随书写方向。
+- 光标在输入框里时微信不报告按键，代码编辑器、富文本、终端里的快捷键仍然没有。
+- 没有在电脑上的微信里试过。
+
+### 修复
+
+- 部件上的 `pointerEvents` 不生效，提示、滚动条、图表会挡住下面的点按。
+- 图片可以用 `@2x`、`@3x` 的文件。
+- `group` 的 `data-*` 改变后，`group-data-*` 的样式跟着变。
+- `OtpInput` 的 `masked` 不生效；编辑器全部替换遇到中文时选区错位。
+- 只写 `outlineStyle` 时没有线，一开始的 `zoomScale` 没有画出来。
+- `accessible` 的视图把里面的文字合成一个读；输入框、滚动区、弹层补上读屏属性。
+- 焦点在里面移动时不再报告 `onFocusIn`、`onFocusOut`。
+- 滚动动画途中卡一下时，不再当作已经停下；轮播不会因此换到途中的那一张。
+
 ### 改进
 
-- 分包：共用代码多的页面放进同一个分包，主包更小。官方 0.12.0 的 gallery 主包从 2.04 MB 降到 1.50 MB。
+- 分包：共用代码多的页面放进同一个分包，主包更小。官方 0.12.0 的 gallery 主包是 1.55 MB，不这样放会超过微信的 2 MB。
+- 输入框的模板各层共用一份，每个应用的主包少 20 KB 左右。
 
 ---
 
@@ -72,7 +91,9 @@ Checked against official [nsh 0.12.0](https://github.com/longbridge/nsh/releases
 
 **Added:** `edits` in the `Editor`'s `onChange`, snippet choices, LaTeX and BibTeX, `header` slots for `Select`, `Combobox` and `Menu`, view decorations and collapsible sections in rich text, and scrolling while a `DataTable` column is dragged to the edge.
 
-**Improved:** pages that share much code go into the same subpackage. The main package of the official 0.12.0 gallery went from 2.04 MB to 1.50 MB.
+**Keyboard** in WeChat for Windows and macOS: focus with Tab, arrow keys in components, `onKeyDown`, `keymap` and `ShortcutInput`. Keys are not reported while an input or editor has the focus. Not yet tried in WeChat itself.
+
+**Improved:** pages that share much code go into the same subpackage. The main package of the official 0.12.0 gallery is 1.55 MB; it would exceed the 2 MB limit otherwise.
 
 ## 0.11.1
 

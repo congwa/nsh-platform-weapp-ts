@@ -1,6 +1,6 @@
 {
   "name": "nsh-platform-weapp-ts",
-  "version": "0.12.0",
+  "version": "0.12.0-beta.1",
   "description": "WeChat Mini Program platform for Native Shell (NSH), without WebAssembly | Native Shell (NSH) 的微信小程序平台，不使用 WebAssembly",
   "keywords": [
     "nsh",
@@ -33,7 +33,9 @@
     "prepare": "node scripts/build.mjs",
     "check": "tsc --noEmit",
     "test": "npm run check && node --test test/unit/*.test.ts",
-    "test:app": "node --test test/app/*.test.ts"
+    "test:app": "node --test test/app/*.test.ts",
+    "test:compat": "node test/compat/run.ts",
+    "test:device": "node test/device/run.ts"
   },
   "license": "Apache-2.0",
   "repository": {

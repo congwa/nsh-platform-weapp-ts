@@ -163,7 +163,7 @@ export function Terminal(props: Props): Node {
   const node = host(
     props,
     {
-      skip: NO_REF,
+      skip: NO_REF, focusable: false,
       __base: () => ({ position: 'relative', display: 'flex', flexDirection: 'column', overflow: 'hidden', fontFamily: family(), fontSize: size(), color: ink() }),
       onPress: () => !untracked(() => props.readOnly) && field?.focus(),
     },

@@ -1,6 +1,7 @@
 // `Sound` 和 `AudioPlayer`：微信的 InnerAudioContext。
 
 import { batch } from '../core/reactive.ts'
+import { onStop } from '../core/env.ts'
 import { readDataUrl } from '../realm/encoding.ts'
 import { mediaDenied, need } from './access.ts'
 import { assets, temp } from './assets.ts'
@@ -301,9 +302,9 @@ export class AudioPlayer {
 }
 
 /** 应用关掉时全部停下。模块只执行一次，再次进入还会用到原来的播放器，所以不释放。 */
-export function stopAudio() {
+onStop.push(() => {
   for (const player of players) player.halt('应用已经关掉')
   for (const voice of [...voices]) endVoice(voice)
-}
+})
 const dispose = (Symbol as any).dispose
 if (dispose) for (const type of [Sound, AudioPlayer]) (type.prototype as any)[dispose] = type.prototype.dispose

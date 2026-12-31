@@ -130,10 +130,13 @@ defineElement('scroll', {
     }
   },
   attach(node) {
-    const { contentOffset: at, zoomScale, scrollValue } = node.props
-    if (typeof zoomScale === 'number') node.own.zoom = zoomScale
+    const { contentOffset: at, zoomScale } = node.props
+    if (typeof zoomScale === 'number' && zoomScale !== 1) {
+      node.own.zoom = zoomScale
+      // 第一次画的时候还没有这个状态。
+      touch(node)
+    }
     if (at && (at.x || at.y || (node.own.rtl && !node.own.list && at.x === 0))) scrollTo(node, at.x || 0, at.y || 0, false)
-    else if (scrollValue instanceof AnimatedValue) scrollValue.set(0)
     node.own.list?.attached()
   },
   // 视口比横向的内容高时，内容撑到一样高：微信的 `scroll-view` 里面还有几层，百分比高度传不进去。

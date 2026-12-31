@@ -41,6 +41,11 @@ test('样式：阴影的颜色和透明度分开写', () => {
   assert.notEqual(css('shadow-sm/20'), css('shadow-sm'))
   assert.match(css('drop-shadow-md drop-shadow-[#00ff00]'), /filter:drop-shadow\(/)
 })
+test('样式：只写了轮廓的线型，线宽是默认的 3', () => {
+  assert.match(css('', { outlineStyle: 'dashed' }), /outline-width:3px/)
+  assert.match(css('', { outlineStyle: 'dashed', outlineWidth: 1 }), /outline-width:1px/)
+})
+
 test('样式：transform-none 留下类名写的位移；style 的 transform 只换掉三维和倾斜', () => {
   assert.match(css('translate-x-2 transform-none'), /translate\w*\(8px/)
   assert.match(css('translate-x-2 rotate-z-45', { transform: [{ scale: 2 }] }), /translate.*scale\(2/)

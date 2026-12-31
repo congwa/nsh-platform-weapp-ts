@@ -1,0 +1,39 @@
+name: 准备环境
+description: 装 Node 和依赖；给了 nsh 的版本时，再装 nsh 和中文字体
+inputs:
+  nsh:
+    description: nsh 的版本，不带 v
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        # package.json 里承诺的最低版本。
+        node-version: 22.18.0
+        cache: npm
+    - run: npm ci
+      shell: bash
+    - name: 装 nsh ${{ inputs.nsh }}
+      if: inputs.nsh != ''
+      shell: bash
+      env:
+        VERSION: ${{ inputs.nsh }}
+      # sha256 取自官方 Release 里的 nsh-linux-x86_64.tar.gz.sha256。换版本时一起改。
+      run: |
+        case "$VERSION" in
+          0.12.0) sum=51bfac1ad4a0cda659142aa786fb90de2f141ef26c8c93571348c13a9a693cb0 ;;
+          0.11.0) sum=518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287 ;;
+          *) echo "没有 nsh $VERSION 的 sha256" >&2; exit 1 ;;
+        esac
+        dir="$RUNNER_TEMP/nsh-$VERSION"
+        mkdir -p "$dir"
+        curl -fsSL --retry 3 -o "$dir/nsh.tar.gz" "https://github.com/longbridge/nsh/releases/download/v$VERSION/nsh-linux-x86_64.tar.gz"
+        echo "$sum  $dir/nsh.tar.gz" | sha256sum -c -
+        tar -xzf "$dir/nsh.tar.gz" -C "$dir"
+        "$dir/nsh/bin/nsh" --version
+        echo "NSH=$dir/nsh/bin/nsh" >> "$GITHUB_ENV"
+    - name: 装中文字体
+      if: inputs.nsh != ''
+      shell: bash
+      run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk

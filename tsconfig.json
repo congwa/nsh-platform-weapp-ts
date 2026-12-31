@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src", "scripts", "test/unit", "test/app", "test/harness/run.ts"]
+  "include": ["src", "scripts", "test/unit", "test/app", "test/device", "test/compat", "test/harness/run.ts"]
 }

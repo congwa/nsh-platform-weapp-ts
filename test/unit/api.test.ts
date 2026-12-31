@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import './setup.ts'
 import { gpuView, Video } from '../../src/runtime/api/components.ts'
-import { Window } from '../../src/runtime/api/desktop.ts'
+import { currentWindow, Window } from '../../src/runtime/api/desktop.ts'
 import { keymap } from '../../src/runtime/api/keymap.ts'
 import { Icon } from '../../src/runtime/api/mobile.ts'
 import { Path2D } from '../../src/runtime/api/painter.ts'
@@ -11,8 +11,10 @@ import { Node } from '../../src/runtime/core/node.ts'
 import { computed, effect, root as ownerRoot, signal } from '../../src/runtime/core/reactive.ts'
 import { each, h, insert } from '../../src/runtime/core/rt.ts'
 import { commit, islands, mount, onWake, resetTree, setRoot, env } from '../../src/runtime/core/tree.ts'
+import { images, variantOf } from '../../src/runtime/elements/image.ts'
 import '../../src/runtime/elements/view.ts'
 import { dispatchTouch, holds, resetResponder, type Phase } from '../../src/runtime/input/responder.ts'
+import { config } from '../../src/runtime/services/config.ts'
 import { toCss } from '../../src/runtime/style/css.ts'
 
 let page: Node
@@ -147,4 +149,33 @@ test('Path2D：可以接上自己，长到上限时报错，原来的不变', ()
 test('样式：没写颜色的轮廓用文字的颜色', () => {
   assert.match(toCss({ outlineWidth: 2 } as any, env), /outline-color:currentcolor/)
   assert.doesNotMatch(toCss({ outlineWidth: 2, outlineColor: 'red' } as any, env), /currentcolor/)
+})
+
+test('keymap：系统自己要用的按键在手机上也不让绑', () => {
+  assert.throws(() => keymap.bind('alt+f4', () => {}), /系统自己要用/)
+})
+
+test('currentWindow：在组件外调用报错', () => {
+  assert.throws(() => currentWindow(), (error: any) => error instanceof Error && !('code' in error))
+})
+
+test('图片：按屏幕的像素比选 @2x、@3x，大小用源里写的', async () => {
+  const flag = { url: 'asset:/images/flag.png', size: { width: 4, height: 3 }, scales: [1, 2, 3] }
+  assert.deepEqual([1, 1.5, 2, 3, 4].map((ratio) => variantOf(flag, ratio)), ['', '@2x', '@2x', '@3x', '@3x'].map((at) => `asset:/images/flag${at}.png`))
+  assert.equal(variantOf({ url: 'asset:/x.y/b', scales: [1, 2] }, 2), 'asset:/x.y/b@2x')
+  for (const src of ['asset:/a.png', { url: 'asset:/a.png' }, { ...flag, url: 'https://a.b/c.png' }]) assert.equal(variantOf(src, 3), typeof src === 'string' ? src : src.url)
+  config.assets = Object.fromEntries(['', '@2x', '@3x'].map((at) => [`images/flag${at}.png`, { path: `/assets/flag${at}.png` }]))
+  env.pixelRatio = 2
+  try {
+    const node = h('image', { src: flag })
+    insert(page, node)
+    await settle()
+    assert.equal(node.data.m.u, '/assets/flag@2x.png')
+    images.loaded(node, { width: 8, height: 6 })
+    await settle()
+    assert.match(node.data.s, /width:4px/)
+  } finally {
+    env.pixelRatio = 1
+    config.assets = {}
+  }
 })

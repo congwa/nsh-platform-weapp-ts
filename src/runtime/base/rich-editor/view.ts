@@ -1204,7 +1204,7 @@ function view(props: Props, session: RichEditorSession): Node {
     part(
       { tag: 'scroll', ref: (n: Node) => void (scroller = n), keyboardShouldPersistTaps: 'always', __base: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', minHeight: 0 }, onLayout: () => survey() },
       part(
-        { ...looks('content'), ref: (n: Node) => void (content = n), onPress: tap, onLongPress: hold, onLayout: () => survey(), __base: { position: 'relative', minHeight: '100%' } },
+        { ...looks('content'), ref: (n: Node) => void (content = n), focusable: false, onPress: tap, onLongPress: hold, onLayout: () => survey(), __base: { position: 'relative', minHeight: '100%' } },
         part(
           { class: () => columnGap().cls, style: () => columnGap().style, __base: { flexShrink: 0 } },
           spacer(() => range().above), each(shownBlocks, (item: Accessor<Block>) => block(item), (b: any) => b.id), spacer(() => range().below),

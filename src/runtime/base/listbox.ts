@@ -7,6 +7,8 @@ import { mainOffset, scrollTo } from '../input/scroll.ts'
 import { dropdown, openState, triggerRef, type Reason } from './popup.ts'
 import { afterAnswer, api, bits, computed, drawn, effect, fitted, h, host, look, NO_REF, kept, part, show, signal, untracked, valueOf, wire, type Accessor, type Node, type Props, named, UNNAMED } from './parts.ts'
 import { each } from '../core/rt.ts'
+import { blur } from '../core/focus.ts'
+import { focused, listKeys, mod, onKeys, stepIn, tabOut, typeahead } from './keys.ts'
 
 /** 不分大小写比较用。 */
 export const fold = (text: string) => String(text).toLowerCase().replace(/i\u0307/g, 'i').replace(/ı/g, 'i')
@@ -53,11 +55,14 @@ function listbox(box: Box) {
   const lit = signal<string | null>(null)
   const enabled = () => rows().filter((r): r is Extract<Row, { item: Item }> => 'item' in r && !r.item.disabled)
   let scroll: Node = null
+  /** 行很多时里面的 `List`。 */
+  let virtual: Node = null
   const nodes = new Map<string, Node>()
 
   /** 让这一行露出来。 */
   const reveal = (key: string) => setTimeout(async () => {
     const node = nodes.get(key)
+    if (!node?.mounted) virtual?.own?.list?.scrollToIndex({ index: untracked(rows).findIndex((r) => 'item' in r && r.item.key === key), viewPosition: 0.5, animated: false })
     // 这期间关了又开，点亮的已经是别的行。
     if (untracked(lit) !== key || !node?.mounted || !scroll?.mounted) return
     await measureAll([node, scroll])
@@ -86,6 +91,29 @@ function listbox(box: Box) {
     const row = untracked(enabled).find((r) => r.item.key === untracked(lit))
     if (row) box.choose(row.item)
   }
+  const place = () => untracked(enabled).findIndex((r) => r.item.key === untracked(lit))
+  const move = (by: string) => {
+    const list = untracked(enabled)
+    const [view, line] = [scroll?.rect?.height, nodes.get(untracked(lit))?.rect?.height]
+    if (list.length) highlight(list[stepIn(list.length, place(), by, view && line ? Math.max(1, Math.floor(view / line)) : undefined)].item.key)
+  }
+  const ahead = typeahead(fold)
+  /** 按打的字找，从 `from`（没有时是点亮的）往后。 */
+  const find = (text: string, from = place()) => {
+    const list = untracked(enabled)
+    return list[ahead.find(text, list.map((r) => r.item.label), from)]?.item
+  }
+  const typed = (text: string) => {
+    const item = find(text)
+    if (item) highlight(item.key)
+  }
+  /** 方向键点亮，回车选；没有搜索框时空格也选，打字按首字母找。 */
+  const keys = (node: Node, active: () => boolean, searchable: () => boolean, more: Record<string, () => any> = {}) =>
+    onKeys(
+      node,
+      () => (!active() ? null : { ...listKeys(move), enter: accept, ...(searchable() ? {} : { space: () => (ahead.typing() ? typed(' ') : accept()) }), ...more }),
+      { typed: (text) => active() && !searchable() && (typed(text), true) },
+    )
   const row = (r: () => Row) => {
     const now = untracked(r)
     if ('line' in now) return part({ ...look(props, 'separator'), accessibilityElementsHidden: true })
@@ -98,7 +126,7 @@ function listbox(box: Box) {
     const on = computed(() => box.selected(item()))
     const node = part(
       {
-        ...look(props, 'item'), role: 'option', disabled: () => !!item().disabled, accessibilityLabel: () => item().label,
+        ...look(props, 'item'), role: 'option', focusable: false, disabled: () => !!item().disabled, accessibilityLabel: () => item().label,
         __states: () => bits({ focused: lit() === key, selected: on(), checked: box.states?.(item()).checked, disabled: item().disabled }),
         accessibilityState: () => ({ selected: on(), disabled: !!item().disabled, ...box.states?.(item()) }),
         onPress: () => box.choose(untracked(item)),
@@ -111,11 +139,11 @@ function listbox(box: Box) {
   const list = (own: Props = {}) =>
     (scroll = part(
       { tag: 'scroll', role: 'listbox', ...look(props, 'list'), __base: { flexShrink: 1, minHeight: 0 }, accessibilityState: () => ({ busy: box.loading() }), ...own },
-      show(() => rows().length > MANY, () => List({ get each() { return rows() }, keyExtractor: (r: Row) => r.key, viewport: 'parent', children: (r: () => Row) => row(typeof r === 'function' ? r : () => r) }), () => each(rows, (r: () => Row) => row(r), (r: Row) => r.key)),
+      show(() => rows().length > MANY, () => List({ get each() { return rows() }, keyExtractor: (r: Row) => r.key, viewport: 'parent', ref: (n: Node) => void (virtual = n), children: (r: () => Row) => row(typeof r === 'function' ? r : () => r) }), () => each(rows, (r: () => Row) => row(r), (r: Row) => r.key)),
     ))
   const nothing = kept(() => props.empty)
   const empty = (sheet = true) => show(() => !rows().length && !box.loading(), () => fitted(nothing, sheet))
-  return { rows, lit, list, empty, highlight, opened, first, accept, enabled }
+  return { rows, lit, list, empty, highlight, opened, first, accept, enabled, move, find, keys, typing: ahead.typing }
 }
 /** 应用画的内容占满这一行。 */
 const grown = (slot: () => any) => wire(slot, (n) => ({ __base: { ...n.props.__base, flexGrow: 1, flexShrink: 1 } }))
@@ -150,6 +178,8 @@ export function Select(props: Props) {
   effect(() => {
     if (!enabled()) untracked(open.reset)
   })
+  /** 用方向键打开的：点亮头一个还是末一个。 */
+  let how: 'home' | 'end' | null = null
   let was = false
   effect(() => {
     const now = shown()
@@ -160,21 +190,37 @@ export function Select(props: Props) {
       own.set(props.defaultQuery ?? '')
       const chosen = value()
       box.opened(box.enabled().some((r) => r.item.key === chosen) ? chosen : null)
+      // 用方向键打开的，没有选中的就点亮头一个（末一个）。
+      if (how && box.lit() === null) box.move(how)
+      how = null
     })
   })
   const ref = triggerRef()
   const title = () => items().find((i) => i.key === value())?.label
+  /** 触发器上：上下、回车、空格打开；打字直接选下一个。 */
+  const keyed = (n: Node) => {
+    const open_ = (at: typeof how) => () => {
+      how = at
+      open.request(true, 'triggerPress')
+    }
+    onKeys(n, () => (shown() ? null : { down: open_('home'), up: open_('end'), enter: open_('home'), space: () => (box.typing() ? jump(' ') : open_('home')()) }), { typed: (text) => !shown() && enabled() && (jump(text), true) })
+    return {}
+  }
+  const jump = (text: string) => {
+    const item = box.find(text, box.enabled().findIndex((r) => r.item.key === value()))
+    if (item) choose(item.key)
+  }
   return host(
     props, { skip: UNNAMED },
     wire(() => props.trigger, (n) => {
       ref.node.set(n)
       return {
-        ...ref.own, disabled: () => !enabled(), role: 'combobox', ...named(props), __expanded: () => shown(),
+        ...ref.own, ...keyed(n), disabled: () => !enabled(), focusable: true, role: 'combobox', ...named(props), __expanded: () => shown(),
         accessibilityState: () => ({ ...props.accessibilityState, expanded: shown(), hasPopup: true, disabled: !enabled() }), accessibilityValue: () => ({ text: title() ?? props.placeholder }),
         onPress: () => open.request(!untracked(shown), 'triggerPress'),
       }
     }),
-    show(() => props.cleanable && value() !== null, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: () => choose(null) }, clearing)),
+    show(() => props.cleanable && value() !== null, () => part({ ...look(props, 'clearButton'), role: 'button', focusable: false, disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: () => choose(null) }, clearing)),
     dropdown({
       props, open: shown, anchor: ref.node, width: ref.width,
       dismiss: (reason) => {
@@ -183,6 +229,7 @@ export function Select(props: Props) {
       },
       shown: (there) => (there ? props.onOpen?.() : props.onClose?.()),
       position: (e) => props.onPosition?.(e),
+      keys: (popup) => box.keys(popup, shown, () => !!props.searchable, tabOut(popup, ref.node, () => open.request(false, 'focus'))),
       content: (sheet) => [
         fitted(header, sheet),
         show(() => props.searchable, () =>
@@ -315,8 +362,8 @@ export function Combobox(props: Props) {
         props.onQueryChange?.({ query: now })
       },
     })),
-    show(() => props.cleanable && value().length > 0, () => part({ ...look(props, 'clearButton'), role: 'button', disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: () => latest.length && report([]) }, clearing)),
-    wire(() => props.triggerButton, () => ({ role: 'button', accessibilityElementsHidden: true, disabled: () => !enabled(), onPress: toggle })),
+    show(() => props.cleanable && value().length > 0, () => part({ ...look(props, 'clearButton'), role: 'button', focusable: false, disabled: () => !enabled(), accessibilityLabel: () => props.clearButtonAccessibilityLabel, onPress: () => latest.length && report([]) }, clearing)),
+    wire(() => props.triggerButton, () => ({ role: 'button', accessibilityElementsHidden: true, focusable: false, disabled: () => !enabled(), onPress: toggle })),
     () => props.suffix,
     dropdown({
       props, open: shown, anchor: ref.node, width: ref.width,
@@ -329,6 +376,7 @@ export function Combobox(props: Props) {
         ;(there ? props.onOpen : props.onClose)?.()
       },
       position: (e) => props.onPosition?.(e),
+      keys: (popup) => box.keys(popup, shown, () => true, { ...tabOut(popup, ref.node, () => open.request(false, 'focus')), [`${mod()}enter`]: () => open.request(false, 'select') }),
       content: (sheet) => [fitted(header, sheet), box.list(), box.empty(sheet), show(() => footer() != null, () => part({ ...look(props, 'footer'), __base: sheet ? {} : { width: 0, minWidth: '100%' } }, fitted(footer, true)))],
     }),
   )
@@ -378,7 +426,7 @@ export function Command(props: Props) {
   }
   let field: Node = null
   const node = host(
-    props, { skip: NO_REF },
+    props, { skip: NO_REF, focusable: () => !searchable() },
     () => props.header,
     show(searchable, () =>
       part(look(props, 'searchBar'), () => props.searchPrefix, (field = part({
@@ -388,8 +436,11 @@ export function Command(props: Props) {
     box.list({ accessibilityLabel: () => props.accessibilityLabel }), box.empty(),
     () => props.footer,
   )
+  // 有了搜索框，自己就不再停：带着的焦点也放掉。
+  effect(() => void (searchable() && untracked(() => focused() === node && blur(node))))
+  box.keys(node, () => !searchable(), searchable, { escape: () => props.onCancel?.() })
   api(props, node, {
-    focus: () => field && field.focus(),
+    focus: () => (untracked(searchable) && field ? field : node).focus(),
     highlight: (id: string) => void (untracked(box.enabled).some((r) => r.item.key === id) && box.highlight(id)),
     matchedCount: () => Promise.resolve(untracked(box.rows).filter((r) => 'item' in r).length),
   })

@@ -51,6 +51,16 @@ export function splitImports(code: string, files: Map<string, string>): string {
   return out + code.slice(end)
 }
 
+/** `nativeModule("nsh/base")` 要的是整个模块：打包时把它放进第二个参数，运行时没有别的办法按名字取。 */
+export function nameModules(code: string): string {
+  const name = /import\s*\{[^}]*\bnativeModule(?:\s+as\s+([\w$]+))?\s*[,}]/.exec(code)
+  if (!name) return code
+  const used = new Set<string>()
+  const local = name[1] || 'nativeModule'
+  const out = code.replace(/(?<![\w$.])([\w$]+)\(\s*(["'`])([^"'`]+)\2\s*\)/g, (all, call, _, module) => (call === local && MODULES[module] ? (used.add(module), `${call}(${JSON.stringify(module)},$module${[...used].indexOf(module)})`) : all))
+  return [...used].map((module, i) => `import*as $module${i} from${JSON.stringify(module)};`).join('') + out
+}
+
 function resolver(runtime: string): esbuild.Plugin {
   return {
     name: 'nsh-runtime',
@@ -109,7 +119,7 @@ export { node, page }`
       build.onResolve({ filter: /^runtime:/ }, () => ({ path: path.join(runtime, 'main.ts') }))
       build.onResolve({ filter: /^site:/ }, ({ path: name }) => ({ path: path.join(site, name.slice(5)) }))
       build.onResolve({ filter: /^\// }, ({ path: file }) => (file.startsWith(runtime) ? { path: file, sideEffects: EFFECTS.test(file) } : undefined))
-      build.onLoad({ filter: /\.js$/ }, async ({ path: file }) => (path.dirname(file) === site ? { contents: splitImports(await readFile(file, 'utf8'), files), loader: 'js' } : undefined))
+      build.onLoad({ filter: /\.js$/ }, async ({ path: file }) => (path.dirname(file) === site ? { contents: splitImports(nameModules(await readFile(file, 'utf8')), files), loader: 'js' } : undefined))
       build.onResolve({ filter: /^app:host$/ }, () => ({ path: options.host }))
       build.onLoad({ filter: /.*/, namespace: 'nsh' }, ({ path: name }) => ({
         contents: name === 'nsh-entry' ? entry : name === 'nsh-loader' ? loader : options.config,

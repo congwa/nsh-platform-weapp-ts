@@ -660,13 +660,14 @@ export function Editor(props: Props): Node {
       show(() => props.lineNumbers ?? true, () => part({
         tag: 'text', class: () => looks('lineNumber', info().active && 'activeLineNumber').class(), style: () => looks('lineNumber', info().active && 'activeLineNumber').style(),
         __base: () => ({ width: numberWidth(), textAlign: 'right', lineHeight: lh() / fontScale(), color: token(info().active ? 'foreground' : 'muted-foreground') }),
+        focusable: false,
         onPress: () => {
           const { line } = untracked(info)
           if (line >= 0) props.onLineNumberPress?.({ line })
         },
       }, () => info().number)),
       show(() => props.folding ?? true, () => part(
-        { __base: () => ({ width: lh(), height: lh(), alignItems: 'center', justifyContent: 'center' }), onPress: () => untracked(info).fold !== null && fold(untracked(info).line, 'toggle') },
+        { __base: () => ({ width: lh(), height: lh(), alignItems: 'center', justifyContent: 'center' }), focusable: false, onPress: () => untracked(info).fold !== null && fold(untracked(info).line, 'toggle') },
         show(() => info().fold !== null, () => part({
           ...looks('foldMarker'),
           __base: () => {
@@ -679,7 +680,7 @@ export function Editor(props: Props): Node {
     )
   }
   const gutter = () => part(
-    { ...looks('gutter'), __base: { flexShrink: 0, paddingLeft: 12, paddingRight: 4 } },
+    { ...looks('gutter'), __base: { flexShrink: 0, alignSelf: 'stretch', paddingLeft: 12, paddingRight: 4 } },
     part({ __base: () => ({ position: 'relative', width: strip() + numberWidth() + foldWidth(), height: layout().height }) }, each(visible.list, (slot: any) => gutterRow(visible.item(untracked(slot))))),
   )
 
@@ -774,7 +775,7 @@ export function Editor(props: Props): Node {
         __base: () => ({ ...place(index), lineHeight: (rowOf(index())?.height ?? lh()) / fontScale() }),
       },
       part({ tag: 'text', pointerEvents: 'box-none', __base: { position: 'absolute', top: 0, left: 0, noWrap: true, numberOfLines: 1, overflow: 'visible' } }, () => spans().map(spanView), show(() => rowOf(index())?.cut, () => part({ tag: 'text', __base: () => ({ color: token('muted-foreground') }) }, '⋯')), show(() => rowOf(index())?.folded, () =>
-        part({ tag: 'text', ...looks('foldPlaceholder'), __base: () => ({ color: token('muted-foreground') }), onPress: () => fold(untracked(() => rowOf(index()).line), 'unfold') }, ' ⋯ '))),
+        part({ tag: 'text', ...looks('foldPlaceholder'), __base: () => ({ color: token('muted-foreground') }), focusable: false, onPress: () => fold(untracked(() => rowOf(index()).line), 'unfold') }, ' ⋯ '))),
     )
   }
 
@@ -947,7 +948,7 @@ export function Editor(props: Props): Node {
       return { x: q.x, y: q.y }
     }, { equals: same })
     // 触屏没有 Tab：点一下就插入。
-    return part({ tag: 'text', ...looks('inlineCompletion'), onPress: () => complete.takeGhost(), __base: () => ({ position: 'absolute', left: p().x, top: p().y, whiteSpace: 'pre', color: token('muted-foreground'), backgroundColor: token('background') }) }, () => complete.ghost())
+    return part({ tag: 'text', ...looks('inlineCompletion'), focusable: false, onPress: () => complete.takeGhost(), __base: () => ({ position: 'absolute', left: p().x, top: p().y, whiteSpace: 'pre', color: token('muted-foreground'), backgroundColor: token('background') }) }, () => complete.ghost())
   })
 
   const widest = computed(() => {
@@ -961,7 +962,7 @@ export function Editor(props: Props): Node {
   })
   const area = () => part(
     {
-      ref: (n: Node) => void (box = n), onPress: press, onLongPress: hold,
+      ref: (n: Node) => void (box = n), focusable: false, onPress: press, onLongPress: hold,
       __base: () => ({ position: 'relative', height: filled(), minWidth: '100%', ...(props.softWrap ? {} : { width: widest() }) }),
     },
     active(), columnsAt(), guides(), matchAreas(), picked(), pairs(),

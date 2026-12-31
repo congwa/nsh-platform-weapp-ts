@@ -16,6 +16,7 @@ import { Popover, Tooltip } from '../../src/runtime/base/overlays.ts'
 import { part } from '../../src/runtime/base/parts.ts'
 import { ResizablePanel, ResizablePanelGroup } from '../../src/runtime/base/resizable.ts'
 import { DataTable } from '../../src/runtime/base/table.ts'
+import { Scrollbar } from '../../src/runtime/base/scrollbar.ts'
 import { ToastStack } from '../../src/runtime/base/toast.ts'
 import { elementOf, emit, Node, walk } from '../../src/runtime/core/node.ts'
 import { cleanup, root as ownerRoot, signal, untracked } from '../../src/runtime/core/reactive.ts'
@@ -186,7 +187,8 @@ test('从右到左的横向列表：从右边开始排，留白和位置都从�
 })
 
 test('从右到左：滑块的最小值在右边，走马灯从右边第一张开始', async () => {
-  const rtl = (make: () => any) => part({ style: { direction: 'rtl' } }, make)
+  const direction = signal('rtl')
+  const rtl = (make: () => any) => part({ style: () => ({ direction: direction() }) }, make)
   show(() => rtl(() => Slider({ value: 20 })))
   await settled()
   const [thumb] = find(page, (n) => n.props.role === 'adjustable')
@@ -215,6 +217,17 @@ test('从右到左：滑块的最小值在右边，走马灯从右边第一张�
   scrolls.dragEnd(scroller)
   await sleep(200)
   assert.deepEqual(changes, [1])
+  // 中途换成从左到右：还是第二张，离左边一样远。
+  rectOf = (node, name) => {
+    const at = scroller.own.aim[0] || 0
+    if (name === 'w') return { ...box(-at, 0, 960, 50), right: 960 - at }
+    if (node.props.role === 'group') return box(240 * node.parent!.children.indexOf(node) - at, 0, 240, 50)
+    return box(0, 0, 390, 50)
+  }
+  direction.set('ltr')
+  await resized()
+  await sleep(80)
+  assert.deepEqual([scroller.own.aim[0], changes], [240, [1]])
 })
 
 const dock = (props: any = {}) => {
@@ -967,4 +980,117 @@ test('滚动区：拖到一半不让滚了，也报 onScrollDragEnd，只报一�
   scrolls.dragEnd(scroller)
   await sleep(150)
   assert.deepEqual(heard, ['onScrollDragStart', 'onScrollDragEnd', 'onScrollEnd'])
+})
+
+test('group：`data-*` 变了，里面 `group-data-*` 的样式跟着变', async () => {
+  const on = signal<any>(undefined)
+  let inner!: Node
+  show(() => h('view', { class: 'group', 'data-dragging': on }, (inner = h('view', { class: 'group-data-dragging:opacity-50' }))))
+  await sleep(5)
+  assert.doesNotMatch(inner.data!.s, /opacity:0.5/)
+  on.set('')
+  await sleep(5)
+  assert.match(inner.data!.s, /opacity:0.5/)
+  on.set(undefined)
+  await sleep(5)
+  assert.doesNotMatch(inner.data!.s, /opacity:0.5/)
+})
+
+test('滚动区：一开始的 zoomScale 就画出来', async () => {
+  const node = h('scroll', { zoomScale: 2, maximumZoomScale: 3 })
+  show(() => node)
+  await sleep(5)
+  assert.match((node.data as any).w, /scale\(2\)/)
+})
+
+test('滚动区：还没有滚动时，不改 scrollValue 原来的值', async () => {
+  const value = createAnimatedValue(7)
+  const node = h('scroll', { scrollValue: value })
+  show(() => node)
+  await sleep(5)
+  assert.equal(await value.getValue(), 7)
+  scrolls.scrolled(node, { scrollLeft: 0, scrollTop: 20, scrollWidth: 100, scrollHeight: 400 })
+  assert.equal(await value.getValue(), 20)
+})
+
+test('验证码：masked 时系统的输入框也藏起文字', async () => {
+  let node!: Node
+  show(() => (node = OtpInput({ length: 4, masked: true, value: '12' })))
+  await sleep(5)
+  assert.equal((find(node, (n) => n.tag === 'input')[0].data as any).f.pw, true)
+})
+
+test('滚动条：藏着时整条不接触摸，显示时轨道让触摸穿过去，只有滑块能拖', async () => {
+  const target = h('scroll', null)
+  let bar!: Node
+  show(() => [target, (bar = Scrollbar({ scroll: target, mode: 'always' }))])
+  await sleep(5)
+  const chain = () => find(bar, () => true).map((n) => n.sheet.pointerEvents)
+  assert.deepEqual(chain(), ['none', 'none', 'none', undefined])
+  // `w` 是滚动区里面那一层。
+  rectOf = (_, part) => box(0, 0, 100, part === 'w' ? 400 : 100)
+  await sleep(80)
+  await resized()
+  target.own.heard.forEach((run: any) => run())
+  await sleep(5)
+  assert.deepEqual(chain(), ['box-none', 'box-none', 'box-none', undefined])
+  rectOf = () => null
+})
+
+test('弹层、一屏也带上无障碍属性', () => {
+  const node = h('modal', { accessibilityLabel: '设置' })
+  const out: any = { k: 'v' }
+  common(node, out)
+  assert.equal(out.k, 'a')
+  assert.equal(out.y.l, '设置')
+})
+
+test('读屏：accessible 把里面的文字合成一个来读，文字变了跟着变', async () => {
+  const count = signal(1)
+  const node = h('view', { accessible: true }, h('text', null, '未读'), h('text', null, () => String(count())))
+  show(() => node)
+  await sleep(5)
+  assert.deepEqual([(node.data as any).k, (node.data as any).y.l], ['a', '未读 1'])
+  count.set(2)
+  await sleep(5)
+  assert.equal((node.data as any).y.l, '未读 2')
+})
+
+test('滚动：scrollEventThrottle 压着的位置到时间才报；听了停下的，停下时先报', async () => {
+  const run = async (more: any) => {
+    const log: any[] = []
+    const node = h('scroll', { scrollEventThrottle: 400, onScroll: (e: any) => log.push(e.offset.y), ...more(log) })
+    show(() => node)
+    await settled()
+    for (const scrollTop of [100, 200]) scrolls.scrolled(node, { scrollLeft: 0, scrollTop, scrollWidth: 300, scrollHeight: 5000 })
+    await sleep(250)
+    const before = [...log]
+    await sleep(250)
+    return [before, log]
+  }
+  assert.deepEqual(await run(() => ({})), [[100], [100, 200]])
+  assert.deepEqual(await run((log: any[]) => ({ onScrollEnd: () => log.push('停') })), [[100, 200, '停'], [100, 200, '停']])
+})
+
+test('滚动动画：半路没有动静时不算停下，到了才报；到不了的过一会儿也报', async () => {
+  rectOf = () => ({ left: 0, top: 0, width: 300, height: 200 })
+  const log: number[] = []
+  const node = h('scroll', { onScrollEnd: (e: any) => log.push(e.offset.y) }) as Node
+  show(() => node)
+  await settled()
+  const at = (scrollTop: number) => scrolls.scrolled(node, { scrollLeft: 0, scrollTop, scrollWidth: 300, scrollHeight: 5000 })
+  at(1)
+  await sleep(200)
+  log.length = 0
+  node.scrollTo({ y: 900 })
+  at(300)
+  await sleep(300)
+  assert.deepEqual(log, [])
+  at(900)
+  await sleep(200)
+  assert.deepEqual(log, [900])
+  node.scrollTo({ y: 1500 })
+  at(1200)
+  await sleep(1000)
+  assert.deepEqual(log, [900, 1200])
 })
