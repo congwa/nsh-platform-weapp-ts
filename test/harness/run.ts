@@ -52,7 +52,7 @@ async function htmlOf(project, options) {
   const safe = (text) => text.replace(/<\//g, '<\\/')
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 input,textarea{all:unset}
-html,body{margin:0;height:100%;overflow:hidden;font:16px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;font:16px system-ui,-apple-system,"PingFang SC",sans-serif}
 .harness-page{position:fixed;inset:0;display:block;background:${options.dark ? '#111' : '#fff'}}
 view,scroll-view,image,video,wx-canvas{display:block}</style><body><script>${options.oldRegExp ? OLD_REGEXP : ''}window.HARNESS={files:${safe(JSON.stringify(files))},templates:(${safe(group.getTmplGenObjectGroups())}),options:${safe(JSON.stringify(options))}}</script><script>${safe(await pageScript())}</script>`
 }
