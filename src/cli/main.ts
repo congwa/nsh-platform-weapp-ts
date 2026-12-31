@@ -6,7 +6,7 @@ import { readApp, type App } from './config.ts'
 import { openProject } from './devtools.ts'
 import { runNsh, writeProject } from './project.ts'
 
-export const VERSION = '0.1.0'
+export const VERSION = '0.12.0'
 
 const USAGE = `nsh-platform-weapp-ts：把 Native Shell 的 TSX 应用打成微信小程序，不使用 WebAssembly
 

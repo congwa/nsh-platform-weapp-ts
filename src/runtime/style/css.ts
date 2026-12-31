@@ -335,6 +335,8 @@ export function toCss(sheet: Sheet, env: Env, text = false): string {
   }
   if (sheet.borderTopWidth || sheet.borderRightWidth || sheet.borderBottomWidth || sheet.borderLeftWidth) if (!sheet.borderStyle) put('borderStyle', 'solid')
   if (sheet.outlineWidth && !sheet.outlineStyle) put('outlineStyle', 'solid')
+  // 默认样式里轮廓是透明的，过渡从 0 宽、透明开始。
+  if (sheet.outlineWidth && !sheet.outlineColor) put('outlineColor', 'currentcolor')
   const transform = transformOf(sheet)
   if (transform) put('transform', transform)
   const shadow = shadowsOf(sheet, env)

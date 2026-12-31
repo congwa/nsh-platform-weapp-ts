@@ -5,7 +5,7 @@ import { beforeCommit, env, isText, onUnmount, touch, warnOnce } from '../core/t
 import { gestureOf, movers } from '../input/touch.ts'
 import { STATE } from '../style/tailwind.ts'
 
-const ROLES: Record<string, string> = { button: 'button', link: 'link', image: 'img', imagebutton: 'button', header: 'heading', checkbox: 'checkbox', radio: 'radio', switch: 'switch', adjustable: 'slider', search: 'searchbox', textbox: 'textbox', combobox: 'combobox', menu: 'menu', menuitem: 'menuitem', progressbar: 'progressbar', tab: 'tab', tablist: 'tablist', list: 'list', listitem: 'listitem', alert: 'alert', status: 'status', dialog: 'dialog', alertdialog: 'alertdialog', option: 'option', listbox: 'listbox', tree: 'tree', treeitem: 'treeitem', grid: 'grid', row: 'row', cell: 'gridcell', tooltip: 'tooltip', toolbar: 'toolbar', separator: 'separator' }
+const ROLES: Record<string, string> = { button: 'button', link: 'link', image: 'img', imagebutton: 'button', header: 'heading', checkbox: 'checkbox', radio: 'radio', switch: 'switch', adjustable: 'slider', search: 'searchbox', textbox: 'textbox', combobox: 'combobox', menu: 'menu', menuitem: 'menuitem', progressbar: 'progressbar', tab: 'tab', tablist: 'tablist', list: 'list', listitem: 'listitem', alert: 'alert', status: 'status', dialog: 'dialog', alertdialog: 'alertdialog', option: 'option', listbox: 'listbox', tree: 'tree', treeitem: 'treeitem', grid: 'grid', row: 'row', cell: 'gridcell', tooltip: 'tooltip', toolbar: 'toolbar', separator: 'separator', splitter: 'separator' }
 
 /** 子树里的文字。 */
 const wordsIn = (node: Node): string =>
@@ -19,7 +19,7 @@ beforeCommit.push(() => {
 })
 
 /** 有取值范围的元素。 */
-const RANGES = new Set(['adjustable', 'progressbar', 'spinbutton', 'scrollbar'])
+const RANGES = new Set(['adjustable', 'progressbar', 'spinbutton', 'scrollbar', 'separator', 'splitter'])
 /**
  * 读出来的名字。小程序没有单独的说明，接在名字后面；取值文字只有滑块、进度条这类元素会读
  * （`aria-valuetext`），别的也接在后面。有说明、没有名字的用里面的文字。

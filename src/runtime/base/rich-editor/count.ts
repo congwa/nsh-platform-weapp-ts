@@ -57,6 +57,8 @@ export function characterCount(options: CountOptions = {}): Plugin {
           if (fits(cut(mid))) low = mid
           else high = mid - 1
         }
+        // 不从表情中间断开。
+        if (/[\ud800-\udbff]$/.test(slice.content.textBetween(0, low))) low--
         return fits(cut(low)) ? cut(low) : Slice.empty
       },
     },

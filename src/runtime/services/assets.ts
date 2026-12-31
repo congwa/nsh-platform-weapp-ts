@@ -9,7 +9,7 @@ import { filesRoot, localFile } from './files.ts'
 import { createTemp } from './temp.ts'
 
 const SVG = 'image/svg+xml'
-const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', pdf: 'application/pdf', txt: 'text/plain', json: 'application/json', mp4: 'video/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' }
+const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', jpe: 'image/jpeg', jfif: 'image/jpeg', pjpeg: 'image/jpeg', pjp: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', svgz: 'image/svg+xml', bmp: 'image/bmp', dib: 'image/bmp', heic: 'image/heic', heif: 'image/heif', tiff: 'image/tiff', tif: 'image/tiff', ico: 'image/x-icon', avif: 'image/avif', pdf: 'application/pdf', txt: 'text/plain', json: 'application/json', mp4: 'video/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' }
 const EXTENSIONS: Record<string, string> = { 'image/jpeg': '.jpg', 'image/svg+xml': '.svg', 'image/x-icon': '.ico' }
 export const typeOf = (path: string) => TYPES[(/\.([a-z0-9]+)$/i.exec(path) || ['', ''])[1].toLowerCase()] || 'application/octet-stream'
 export const extensionOf = (type: string) => EXTENSIONS[type] || `.${Object.keys(TYPES).find((key) => TYPES[key] === type) ?? (type.startsWith('image/') ? type.slice(6) : 'png')}`
@@ -177,17 +177,19 @@ const families = new Set<string>()
 export function loadFont(family: string, source: string | Uint8Array, desc?: any): Promise<string> {
   if (typeof source === 'string' && /^https?:/i.test(source) && !allowsUrl(source)) return Promise.reject(urlDenied('registerFont:', source))
   if (families.has(family) || typeof wx.loadFontFace !== 'function') return Promise.resolve(family)
-  families.add(family)
   let url: string
   if (typeof source === 'string' && /^https?:/.test(source)) url = source
   else {
     const bytes = typeof source === 'string' ? assets.read(source) : source
     if (!bytes) return Promise.reject(new Error(`没有字体文件 ${source}`))
-    if (bytes.length < 12) return Promise.reject(new Error('不是字体文件'))
+    const which = typeof source === 'string' ? `${source}：` : ''
+    if (!bytes.length) return Promise.reject(new Error(`registerFont: ${which}字体是空的（0 字节）`))
+    if (bytes.length < 12) return Promise.reject(new Error(`registerFont: ${which}不是字体文件`))
     const magic = String.fromCharCode(...bytes.subarray(0, 4))
     const type = magic === 'wOFF' ? 'woff' : magic === 'wOF2' ? 'woff2' : magic === 'OTTO' ? 'otf' : 'ttf'
     url = `data:font/${type};base64,${base64Encode(bytes)}`
   }
+  families.add(family)
   return new Promise((resolve, reject) => {
     wx.loadFontFace({
       global: true, family, source: `url("${url}")`, scopes: ['webview', 'native'], ...(desc ? { desc } : {}),

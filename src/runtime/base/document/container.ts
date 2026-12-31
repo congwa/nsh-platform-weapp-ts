@@ -1,18 +1,20 @@
 // 容器：`:::name[label]{attrs}` … `:::`（remark-directive 的写法）。解析前先从源码里切出来。
 
 import { fenceCloses, fenceOpens, linesOf, type Fence, type Line } from './lines.ts'
-import type { Reading } from './model.ts'
+import { DEPTH, type Reading } from './model.ts'
 
 export interface Container { name: string; attributes: Record<string, string>; children: Segment[] }
 /** 一段 Markdown，或一个容器。 */
 export type Segment = { from: number; to: number } | Container
 export const isContainer = (s: Segment): s is Container => 'children' in s
 
-export const splitContainers = (source: string, reading: Reading): Segment[] => {
+/** @param depth 这段源码自己在第几层 */
+export const splitContainers = (source: string, reading: Reading, depth = 0): Segment[] => {
   const lines = linesOf(source)
-  return segments(source, lines, 0, lines.length, reading)
+  return segments(source, lines, 0, lines.length, reading, depth)
 }
-function segments(source: string, lines: Line[], from: number, to: number, reading: Reading): Segment[] {
+/** 太深的容器当 Markdown：它们是递归读的。 */
+function segments(source: string, lines: Line[], from: number, to: number, reading: Reading, depth: number): Segment[] {
   const out: Segment[] = []
   if (from >= to) return out
   let start = lines[from].start
@@ -25,14 +27,14 @@ function segments(source: string, lines: Line[], from: number, to: number, readi
       continue
     }
     if ((fence = fenceOpens(text))) continue
-    const open = directive(text)
+    const open = depth < DEPTH ? directive(text) : null
     const ext = open && reading.by('container', open.name)
     if (!ext) continue
     push(lines[i].start)
     const close = closing(source, lines, i + 1, to, open.colons)
     const attributes = attributesOf(open.attributes)
     if (open.label !== undefined) attributes.label = open.label
-    out.push({ name: ext.name, attributes, children: segments(source, lines, i + 1, close, reading) })
+    out.push({ name: ext.name, attributes, children: segments(source, lines, i + 1, close, reading, depth + 1) })
     i = close
     start = lines[close + 1]?.start ?? source.length
   }

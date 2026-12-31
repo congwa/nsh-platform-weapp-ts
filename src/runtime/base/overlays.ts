@@ -11,7 +11,7 @@ import { afterAnswer, computed, effect, h, host, insert, lifecycle, look, kept, 
 export const trigger = (props: Props, open: () => boolean, node: { set(n: Node): void }, own: Props) =>
   wire(() => props.trigger, (n) => {
     node.set(n)
-    return { accessibilityState: () => ({ ...props.trigger?.props?.accessibilityState, expanded: open(), hasPopup: true }), __expanded: () => open(), ...own }
+    return { accessibilityState: () => ({ expanded: open(), hasPopup: true }), __expanded: () => open(), ...own }
   })
 const position = (props: Props) => ({ placement, bounds, available }: any) => props.onPosition?.({ placement, bounds, available })
 

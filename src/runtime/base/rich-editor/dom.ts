@@ -2,6 +2,7 @@
 // 这里只有它用到的那几样：节点关系、属性、样式、选择器。
 
 import { parseTree, type Node as Tree } from '../document/html.ts'
+import { MAX_COLSPAN, MAX_SLOTS } from './grid.ts'
 
 const DECLARATION = /([-\w]+)\s*:\s*((?:[^;"'(]|"[^"]*"|'[^']*'|\([^)]*\))+)/g
 
@@ -122,16 +123,31 @@ export function readHtml(html: string): Dom {
   return body
 }
 
-/** 表格的列宽写在 `<colgroup>` 上，格子只认自己的。 */
-function columnWidths(dom: Dom) {
+/** 只认数字；最宽一百万，留两位小数。 */
+function widthOf(text: string | null): number {
+  const width = text?.trim() ? Number(text) : NaN
+  return Number.isFinite(width) ? Math.max(0, Math.round(Math.min(width, 1e6) * 100) / 100) : 0
+}
+/** 表格的列宽写在 `<colgroup>` 上，格子只认自己的；跨几列的格子写上每一列的。`left` 是还能写多少个。 */
+function columnWidths(dom: Dom, left = { slots: MAX_SLOTS }) {
   if (dom.tag === 'table') {
-    const widths = dom.elements.filter((c) => c.tag === 'colgroup').flatMap((g) => g.elements.filter((c) => c.tag === 'col').map((c) => c.getAttribute('width')))
+    const widths = dom.elements.filter((c) => c.tag === 'colgroup').flatMap((g) => g.elements.filter((c) => c.tag === 'col').map((c) => widthOf(c.getAttribute('width'))))
     const rows = (part: Dom): Dom[] => part.elements.flatMap((c) => (c.tag === 'tr' ? [c] : /^t(head|body|foot)$/.test(c.tag) ? rows(c) : []))
     if (widths.some(Boolean)) for (const row of rows(dom)) {
-      row.elements.filter((c) => c.tag === 'td' || c.tag === 'th').forEach((cell, i) => {
-        if (widths[i] && !cell.hasAttribute('data-colwidth') && !cell.hasAttribute('colwidth')) cell.attributes['data-colwidth'] = widths[i]
-      })
+      let col = 0
+      for (const cell of row.elements.filter((c) => c.tag === 'td' || c.tag === 'th')) {
+        const text = cell.getAttribute('colspan') || ''
+        const span = /^\s*\d+\s*$/.test(text) ? Math.min(Math.max(1, +text), MAX_COLSPAN) : 1
+        if (span <= left.slots && !cell.hasAttribute('data-colwidth') && !cell.hasAttribute('colwidth')) {
+          const own = Array.from({ length: span }, (_, i) => widths[col + i] || 0)
+          if (own.some(Boolean)) {
+            cell.attributes['data-colwidth'] = own.join(',')
+            left.slots -= span
+          }
+        }
+        col += span
+      }
     }
   }
-  dom.elements.forEach(columnWidths)
+  for (const child of dom.elements) columnWidths(child, left)
 }

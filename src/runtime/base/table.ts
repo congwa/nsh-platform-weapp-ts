@@ -7,8 +7,10 @@ import { warnOnce } from '../core/tree.ts'
 import { each } from '../core/rt.ts'
 import { scrollTo } from '../input/scroll.ts'
 import { Clipboard } from '../services/device.ts'
+import { measureAll } from '../services/measure.ts'
 import { textWidth } from '../services/text.ts'
-import { api, bits, computed, drawn, effect, host, NO_REF, kept, part, show, signal, untracked, type Accessor, type Node, type Props, type Sheet } from './parts.ts'
+import { edgeSpeed, ROLL_MS } from './autoscroll.ts'
+import { api, batch, bits, clamp, cleanup, computed, drawn, effect, host, NO_REF, kept, part, show, signal, untracked, type Accessor, type Node, type Props, type Sheet } from './parts.ts'
 import { overscan, sameRange, slots } from './slots.ts'
 import { Columns, SORT_WIDTH } from './table-columns.ts'
 
@@ -25,7 +27,7 @@ type Zone = 'fixed' | 'scroll' | 'end'
 const textOf = (v: any) => (v === null || v === undefined || (typeof v === 'number' && Number.isNaN(v)) ? '' : String(v))
 const signOf = (v: any) => (typeof v === 'number' ? Math.sign(v) : typeof v === 'string' ? (v[0] === '+' ? 1 : v[0] === '-' || v[0] === '−' ? -1 : 0) : 0)
 const tsv = (v: any) => (typeof v === 'string' && /[\t\r\n"]/.test(v) ? `"${v.replace(/"/g, '""')}"` : textOf(v))
-const sameSelection = (a: Selection, b: Selection) => JSON.stringify(a) === JSON.stringify(b)
+const sameSelection = (a: Selection, b: Selection) => JSON.stringify(a && [a.row ?? null, a.column ?? null, a.range ?? null]) === JSON.stringify(b && [b.row ?? null, b.column ?? null, b.range ?? null])
 
 export function DataTable(props: Props) {
   const [nothing, loadingView] = [kept(() => props.empty), kept(() => props.loadingView)]
@@ -58,10 +60,13 @@ export function DataTable(props: Props) {
       const old = model
       model = new Columns(next, old)
       relaid()
+      // 正在移动的列记的是第几列，不能接着拖。
+      drag.set(null)
       // 选中的列按 `key` 跟着走，没有了是 -1。
       const kept = (column: number) => model.keys.indexOf(old.keys[column])
       const at = (p: Position) => ({ ...p, column: kept(p.column) })
-      own.update((s) => {
+      // 应用给的还没有显示出来时，留着它写的位置；一列都没有时也留着。
+      if (!given || (shown && next.length)) own.update((s) => {
         if (!s?.range) return s?.column == null ? s : { ...s, column: kept(s.column) }
         const { start, end, active } = s.range
         return { range: { start: at(start), end: at(end), active: active && kept(active.column) >= 0 ? at(active) : null } }
@@ -155,6 +160,9 @@ export function DataTable(props: Props) {
 
   // 选中 ----------------------------------------------------------------------
   const own = signal<Selection>(null)
+  /** `own` 是应用给的：它的行、列还没有时先等着，有了再选中；用户选了别的就不等了。 */
+  let given = false
+  let shown: Selection = null
   const active = signal<{ row: number | null; column: number | null } | null>(null)
   const allowed = (s: Selection): Selection => {
     if (!s) return null
@@ -171,16 +179,28 @@ export function DataTable(props: Props) {
   // 应用给的盖过用户选的；之后用户还能再选。
   let had = false
   effect(() => {
-    const given = props.selection
+    const next = props.selection
     // 没给和 `null` 都不管用户选的；从有到 `null` 才清空。
-    if (given != null || had) untracked(() => own.set(allowed(given ?? null)))
-    had = given != null
+    if (next != null || had) {
+      given = next != null
+      own.set(next ?? null)
+    }
+    had = next != null
   })
   const selection = computed<Selection>(() => allowed(own()), { equals: sameSelection })
+  effect(() => {
+    shown = selection()
+    // 用户选的，行或列没有了就不再选中。
+    if (!shown && !given) own.set(null)
+  })
   const select = (next: Selection, report = true) => {
     const s = untracked(() => allowed(next))
-    if (sameSelection(untracked(selection), s)) return
-    own.set(s)
+    const same = sameSelection(untracked(selection), s)
+    if (!sameSelection(untracked(own), s)) {
+      given = false
+      own.set(s)
+    }
+    if (same) return
     if (report) props.onSelectionChange?.({ selection: s && { row: s.row ?? null, column: s.column ?? null, range: s.range ?? null } })
   }
   const canSelect = (def: number) => untracked(defs)[def]?.selectable ?? true
@@ -233,8 +253,48 @@ export function DataTable(props: Props) {
   }
   const zoneList = (zone: Zone) => computed(() => {
     const c = columns()
-    return zone === 'fixed' ? c.order.slice(0, c.fixed) : zone === 'end' ? c.order.slice(c.end) : c.order.slice(...columnRange())
+    if (zone !== 'scroll') return zone === 'fixed' ? c.order.slice(0, c.fixed) : c.order.slice(c.end)
+    // 正在移动的列滚出去以后，标题留着：手指还按在它上面。
+    const [start, end] = columnRange()
+    return c.order.filter((_, at) => (at >= start && at < end) || (at === held() && at >= c.fixed && at < c.end))
   }, { equals: (a, b) => !!a && a.join() === b.join() })
+  // 移动列 --------------------------------------------------------------------
+  /** `from` 是显示的第几列，`x` 是手指在表里的位置。 */
+  const drag = signal<{ from: number; x: number } | null>(null)
+  const held = computed(() => drag()?.from ?? -1)
+  const loose = (at: number) => at >= columns().fixed && at < columns().end
+  /** 现在松手会放到第几列：不出自己那一段，也不出看得见的。 */
+  const target = computed(() => {
+    const d = drag()
+    if (!d) return -1
+    const c = columns()
+    const x = d.x - lead()
+    const [low, high] = loose(d.from) ? visibleColumns() : c.zone(d.from)
+    const at = loose(d.from) ? x + scrollX() : d.from < c.fixed ? x : d.x - view().width + c.total
+    let to = low
+    while (to < high - 1 && at >= c.starts[to + 1]) to++
+    return to
+  })
+  /** 拖到两边时横着滚到哪里。 */
+  const rollTo = computed(() => {
+    const d = drag()
+    if (!d || !loose(d.from)) return null
+    const c = columns()
+    const now = scrollX()
+    const room = view().width - lead() - c.fixedWidth - c.endWidth
+    const to = clamp(now + (edgeSpeed(d.x - lead() - c.fixedWidth, room) * ROLL_MS) / 16, 0, Math.max(0, lead() + c.total - view().width))
+    return Math.abs(to - now) < 0.5 ? null : to
+  })
+  const rolling = computed(() => rollTo() !== null)
+  // 手指停在边上不动时也一直滚。
+  effect(() => {
+    if (!rolling()) return
+    const timer = setInterval(() => batch(() => {
+      const to = untracked(rollTo)
+      if (to !== null) goTo(to, untracked(contentY), false)
+    }), ROLL_MS)
+    cleanup(() => clearInterval(timer))
+  })
   const lists = { fixed: zoneList('fixed'), scroll: zoneList('scroll'), end: zoneList('end') }
   const has = { fixed: computed(() => lead() > 0 || columns().fixed > 0), end: computed(() => columns().end < columns().count) }
   const sticky = (zone: Zone): Sheet => ({ position: 'sticky', zIndex: 1, flexShrink: 0, height: '100%', width: width(zone), ...(zone === 'fixed' ? { left: 0 } : { right: 0 }) })
@@ -348,7 +408,6 @@ export function DataTable(props: Props) {
       part({ __base: { position: 'absolute', left: 4.2, width: 3.6, height: 3.6, borderColor: 'currentColor', borderStyle: 'solid', borderLeftWidth: 1, transform: [{ rotate: '45deg' }], ...(up ? { top: 2.6, borderTopWidth: 1 } : { top: 5.8, borderBottomWidth: 1, transform: [{ rotate: '-45deg' }] }) } }),
     )
   }
-  const drag = signal<{ from: number; to: number } | null>(null)
   const title = (def: Accessor<number>, zone: Zone) => {
     const column = () => defs()[def()] || {}
     const sorted = () => (props.sort && props.sort.key === column().key ? props.sort.direction ?? 'ascending' : null)
@@ -364,6 +423,8 @@ export function DataTable(props: Props) {
     const movable = () => untracked(() => column().movable ?? props.movableColumns ?? true)
     let grabbed = false
     let origin = 0
+    // 分组的层数变了，标题会重建：拖到一半就算了。
+    cleanup(() => grabbed && drag.set(null))
     const label = () =>
       drawn(() => props.renderHeaderCell, () => ({ column: def(), key: String(column().key), title: titleOf(def()), sort: sorted(), selected: chosen() }), () =>
         part({ tag: 'text', __base: () => ({ numberOfLines: 1, flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, textAlign: align() === 'start' ? 'left' : align() === 'end' ? 'right' : 'center' }) }, () => titleOf(def())))
@@ -371,9 +432,10 @@ export function DataTable(props: Props) {
     let startWidth = 0
     let startX = 0
     let moved = false
+    let sized = ''
     return part(
       {
-        ...looks(() => ['headerCell', sorted() && 'headerCellSorted', chosen() && 'headerCellSelected', drag() && drag().from === columns().atOf(def()) && 'headerCellDragging'], () => column().headerClass),
+        ...looks(() => ['headerCell', sorted() && 'headerCellSorted', chosen() && 'headerCellSelected', held() >= 0 && held() === columns().atOf(def()) && 'headerCellDragging'], () => column().headerClass),
         role: 'columnheader', accessibilityState: () => ({ selected: chosen() }),
         __base: () => ({ position: 'absolute', top: 0, height: '100%', left: leftOf(zone, columns().atOf(def())), width: columns().widths[def()], flexDirection: 'row', alignItems: 'center', overflow: 'hidden', justifyContent: JUSTIFY[align()] }),
         onPress: (e: any) => {
@@ -392,25 +454,23 @@ export function DataTable(props: Props) {
               onStartShouldSetResponder: () => movable(),
               onResponderGrant: () => false,
               onResponderMove(e: any) {
-                const by = e.pageX - origin
-                if (!untracked(drag) && Math.abs(by) <= MOVE_SLOP) return
+                const now = untracked(drag)
+                // 拖着时列变了：这一次不再拖。
+                if (!now && (grabbed || Math.abs(e.pageX - origin) <= MOVE_SLOP)) return
+                // 表可能跟着外面滚过，量一下它现在在哪。
+                if (!grabbed) void measureAll([scroller])
                 grabbed = true
-                const c = model
-                const from = c.atOf(untracked(def))
-                const x = untracked(() => c.starts[from]) + c.widths[untracked(def)] / 2 + by
-                const [low, high] = c.zone(from)
-                let to = low
-                while (to < high - 1 && x >= c.starts[to + 1]) to++
-                drag.set({ from, to })
+                drag.set({ from: now?.from ?? model.atOf(untracked(def)), x: e.pageX - (scroller.rect?.left || 0) })
               },
               onResponderRelease() {
                 const d = untracked(drag)
+                const to = untracked(target)
                 drag.set(null)
-                if (!d || d.from === d.to) return
+                if (!d || d.from === to) return
                 const key = String(untracked(defs)[model.order[d.from]].key)
-                if (!model.moveTo(d.from, d.to)) return
+                if (!model.moveTo(d.from, to)) return
                 relaid()
-                props.onColumnMove?.({ key, from: d.from, to: d.to, order: model.all.map((i) => model.keys[i]) })
+                props.onColumnMove?.({ key, from: d.from, to, order: model.all.map((i) => model.keys[i]) })
               },
               onResponderTerminate: () => drag.set(null),
             }
@@ -431,19 +491,24 @@ export function DataTable(props: Props) {
       show(resizing, () =>
         part(
           {
-            class: 'group', role: 'adjustable', __base: { position: 'absolute', top: 0, bottom: 0, right: 0, width: 9, flexDirection: 'row', justifyContent: 'flex-end' }, hitSlop: { left: 10 },
+            class: 'group', role: 'splitter', __base: { position: 'absolute', top: 0, bottom: 0, right: 0, width: 9, flexDirection: 'row', justifyContent: 'flex-end' }, hitSlop: { left: 10 },
             onStartShouldSetResponder: () => true,
             onResponderGrant(e: any) {
               startWidth = model.widths[untracked(def)]
               startX = e.pageX
               moved = false
+              sized = model.keys[untracked(def)]
               return true
             },
             onResponderMove(e: any) {
+              // 列换过了，这里已经是另一列。
+              if (model.keys[untracked(def)] !== sized) return
               const by = e.pageX - startX
               if (Math.abs(by) > MOVE_SLOP) moved = true
               if (moved) setWidth(untracked(def), startWidth + by)
             },
+            // 系统收走了手指：回到开始时的宽度。
+            onResponderTerminate: () => void (moved && setWidth(untracked(def), startWidth)),
             onResponderTerminationRequest: () => false,
             onPress: (e: any) => void (!moved && clicksOf(e) === 2 && fit(untracked(def))),
           },
@@ -527,6 +592,8 @@ export function DataTable(props: Props) {
     const [rows, cols] = [visibleRows(), visibleColumns()]
     const all = count()
     const near = !!props.hasMore && !props.loading && all > 0 && rows[1] + (props.loadMoreThreshold ?? 20) >= all
+    // 行数变过就能再要：换成同样多的另一批行时也是。
+    if (loadedAt !== all) loadedAt = -1
     untracked(() => {
       if (toldRows !== rows.join()) {
         toldRows = rows.join()
@@ -597,11 +664,13 @@ export function DataTable(props: Props) {
           { __base: () => ({ position: 'sticky', top: 0, zIndex: 2, height: headerHeight() }), ...solid },
           part({ ...looks(() => ['header']), __base: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } }, each(() => Array.from({ length: levels() }, (_, i) => `${i}/${levels()}`), (i: any) => headerLine(parseInt(untracked(i))))),
           show(hasLead, () => part({ ...looks(() => ['rowHeaderCorner']), pointerEvents: 'none', __base: () => ({ position: 'sticky', left: 0, zIndex: 2, width: lead(), height: headerHeight() }) })),
-          show(() => drag() && styled('moveIndicator'), () =>
+          show(() => held() >= 0 && styled('moveIndicator'), () =>
             part({ ...looks(() => ['moveIndicator']), pointerEvents: 'none', __base: () => {
               const d = drag()
-              const at = d ? (d.to > d.from ? d.to + 1 : d.to) : 0
-              return { position: 'absolute', top: 0, bottom: 0, width: 2, zIndex: 3, left: lead() + columns().starts[at] - 1 + (d && columns().zone(d.from)[0] !== columns().fixed ? scrollX() : 0) }
+              const c = columns()
+              const at = d && target() > d.from ? target() + 1 : Math.max(0, target())
+              const left = !d || loose(d.from) ? lead() + c.starts[at] : scrollX() + (d.from < c.fixed ? lead() : view().width - c.total) + c.starts[at]
+              return { position: 'absolute', top: 0, bottom: 0, width: 2, zIndex: 3, left: left - 1 }
             } })),
         ),
         each(rowSlots.list, (slot: any) => body(rowSlots.item(untracked(slot)))),
@@ -682,10 +751,11 @@ export function DataTable(props: Props) {
       let text = ''
       if (s.range) {
         const { start, end } = s.range
+        if (start.row === end.row && start.column === end.column) return void Clipboard.writeText(untracked(() => cellText(start.row, start.column)))
         const [a, b] = [model.atOf(start.column), model.atOf(end.column)].sort((x, y) => x - y)
         const [from, to] = [start.row, end.row].sort((x, y) => x - y)
         const lines: string[] = []
-        for (let row = from; row <= to; row++) lines.push(model.order.slice(a, b + 1).map((def) => textAt(row, def)).join('\t'))
+        for (let row = from; row <= Math.min(to, from + COPY_ROWS - 1); row++) lines.push(model.order.slice(a, b + 1).map((def) => textAt(row, def)).join('\t'))
         text = lines.join('\n')
       } else if (s.row != null && s.column != null) text = untracked(() => cellText(s.row, s.column))
       else if (s.row != null) text = model.order.map((def) => untracked(() => cellText(s.row, def))).join('\t')

@@ -2,7 +2,7 @@
 
 import { redoDepth, undoDepth } from 'prosemirror-history'
 import { Fragment, Mark, Node, Slice, type ResolvedPos, type Schema } from 'prosemirror-model'
-import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
+import { EditorState, NodeSelection, Selection, type Command, type Transaction } from 'prosemirror-state'
 import { Step } from 'prosemirror-transform'
 import { signal } from '../../core/reactive.ts'
 import { splitFragment, splitInside } from './block-image.ts'
@@ -89,11 +89,7 @@ export function resolve(c: CommandJson, schema: Schema, registry: Registry): Com
     }
     case 'setTextSelection': {
       const pos = need('pos')
-      return edit((tr) => {
-        const size = tr.doc.content.size
-        if (pos > size || (c.head ?? 0) > size) return false
-        tr.setSelection(TextSelection.create(tr.doc, pos, c.head ?? pos))
-      })
+      return make(builtin, kind, { position: { from: pos, to: c.head ?? pos } }, schema)
     }
     case 'setNodeSelection': {
       const pos = need('pos')
@@ -140,9 +136,16 @@ export function transactionJson(tr: Transaction, id?: number) {
     origin: originOf(tr), docChanged: tr.docChanged, time: tr.time, ...(id === undefined ? {} : { id }),
   }
 }
+/** 倒过来的范围 ProseMirror 照样做，会把中间的内容写两遍。 */
+function stepOf(schema: Schema, json: any): Step {
+  const step: any = Step.fromJSON(schema, json)
+  if (step.from > step.to) throw new RangeError('invalid step JSON: `from` is after `to`')
+  if (step.gapFrom < step.from || step.gapFrom > step.gapTo || step.gapTo > step.to || step.insert > step.slice?.size) throw new RangeError('invalid step JSON: gap out of range')
+  return step
+}
 export function transactionFrom(state: EditorState, json: any): Transaction {
   const tr = state.tr
-  for (const step of json.steps || []) tr.step(Step.fromJSON(state.schema, step))
+  for (const step of json.steps || []) tr.step(stepOf(state.schema, step))
   if (json.selection) tr.setSelection(Selection.fromJSON(tr.doc, json.selection))
   if (json.storedMarks !== undefined) tr.setStoredMarks(json.storedMarks?.map((m: any) => Mark.fromJSON(state.schema, m)) ?? null)
   for (const key in json.meta || {}) tr.setMeta(key, json.meta[key])

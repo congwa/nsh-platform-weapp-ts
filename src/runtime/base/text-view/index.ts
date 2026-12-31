@@ -11,7 +11,7 @@ import { svgData } from '../../services/assets.ts'
 import { Clipboard, openUrl } from '../../services/device.ts'
 import { parseColor } from '../../style/color.ts'
 import { highlight, fenceLanguage, loadLanguage, tokenStyle, type Lines } from '../code/index.ts'
-import { blockAt, columnsOf, inlineText, isWrap, markMatches, parseHtml, parseMarkdown, plainText, rowsOf, spanOf, tasksIn, type Align, type Block, type Cell, type Code, type Custom, type Document, type Footnote, type Inline, type Item, type Picture, type Table } from '../document/index.ts'
+import { blockAt, columnsOf, inlineText, isWrap, markMatches, MAX_FILLED_CELLS, parseHtml, parseMarkdown, plainText, rowsOf, spanOf, tasksIn, widthOfRow, type Align, type Block, type Cell, type Code, type Custom, type Document, type Footnote, type Inline, type Item, type Picture, type Table } from '../document/index.ts'
 import { typeset } from '../math/index.ts'
 import { afterAnswer, api, cleanup, computed, effect, FILL, host, NO_REF, part, show, signal, untracked, type Accessor, type Node, type Props, type Sheet } from '../parts.ts'
 import { ALERTS, BLOCK_GAP, BODY, BULLETS, CODE, faded, HEADINGS, inkOn, ITEM_GAP, listIndent, MARKER_BOX, mono, partsOf, TABLE, tone, tracksOf } from './looks.ts'
@@ -37,13 +37,11 @@ const alignStyle = (align: Align | undefined): Sheet => (align && align !== 'non
 const ITEMS: Record<string, string> = { center: 'center', right: 'flex-end' }
 /** 邮件里的附件地址，装不了。 */
 const loadable = (src: string) => !/^\s*(cid|mid):/i.test(src)
-/** 只有图片（可以带链接）的内容：图片竖着排。 */
-function onlyPictures(content: Inline[], link: Link | null = null, out: { image: Picture; link: Link | null }[] = []): { image: Picture; link: Link | null }[] | null {
-  for (const i of content) {
-    if (i.type === 'image') out.push({ image: i, link })
-    else if (i.type !== 'link' || !onlyPictures(i.content, i, out)) return null
-  }
-  return out.length ? out : null
+/** 内容就是一张图片（可以带链接）：它单独占一块。几张图片排在文字行里，放不下就换行。 */
+function onlyPicture(content: Inline[], link: Link | null = null): { image: Picture; link: Link | null } | null {
+  const [i] = content
+  if (content.length !== 1) return null
+  return i.type === 'image' ? { image: i, link } : i.type === 'link' ? onlyPicture(i.content, i) : null
 }
 /** 内容里有第几处查找结果。 */
 const matchesIn = (content: Inline[]): number[] => content.flatMap((i) => (i.type === 'searchMatch' ? [i.index] : isWrap(i) || i.type === 'link' ? matchesIn(i.content) : []))
@@ -197,47 +195,51 @@ export function TextView(props: Props) {
     const role = link ? 'link' : 'imagebutton'
     if (props.renderImage) {
       const made = untracked(() => props.renderImage(image, { link: link ? { url: link.url, title: link.title } : null }))
-      return part({ role, accessibilityLabel: image.alt, onPress, __base: line === undefined ? { width: '100%' } : { maxWidth: '100%' } }, made)
+      // 单独一块时和正文一样宽；在文字里时，大小、对齐都听应用写的那个视图。
+      return part({ role, accessibilityLabel: image.alt, onPress, ...(line === undefined ? { __base: { width: '100%' } } : { __shell: true }) }, made)
     }
     if (!loadable(image.src)) return altText(image.alt)
     const { width, height } = image
     const failed = signal(false)
     const natural = signal<{ width: number; height: number } | null>(null)
+    const [wide, high] = [typeof width === 'number', typeof height === 'number']
+    // 还不知道图片多大时，在文字里先占大半行，或者和一行一样高。
+    const [blank, blankRatio] = line === undefined ? [1, 1] : wide && +width > 0 ? [0, +width / line] : [line * 0.75, 1]
     const ratio = () => {
       const s = natural()
-      return s && s.width > 0 && s.height > 0 ? s.width / s.height : undefined
+      return s && s.width > 0 && s.height > 0 ? s.width / s.height : blankRatio
     }
+    /** 要多宽：写了的，按高度算的，或者图片自己的。最宽和文字一样宽，高度跟着变。 */
+    const asked = () => width ?? (high ? +height * ratio() : natural()?.width ?? blank)
+    const shape = (): Sheet => (wide && high && +width > 0 && +height > 0 ? { aspectRatio: +width / +height } : line !== undefined && width !== undefined && high ? { height } : { aspectRatio: ratio() })
     const own = { tag: 'image', ...parts('image'), src: image.src, role, accessibilityLabel: image.alt, onPress, onLoad: (e: any) => natural.set(e.size), onError: () => failed.set(true) }
     const alt = () => (failed() ? altText(image.alt) : null)
     if (line === undefined) {
-      const fixed = typeof width === 'number' && typeof height === 'number' && height > 0 ? width / height : undefined
       return part(
-        { __base: () => ({ maxWidth: '100%', ...(failed() ? {} : { width: width ?? (typeof height === 'number' ? height * (ratio() ?? 1) : natural()?.width ?? 1) }) }) },
-        part({ ...own, __base: () => ({ borderRadius: 8, objectFit: 'contain', ...(failed() ? { width: 0, height: 0 } : { width: '100%', aspectRatio: fixed ?? ratio() ?? 1 }) }) }),
+        { __base: () => ({ maxWidth: '100%', ...(failed() ? {} : { width: asked() }) }) },
+        part({ ...own, __base: () => ({ borderRadius: 8, objectFit: 'contain', ...(failed() ? { width: 0, height: 0 } : { width: '100%', ...shape() }) }) }),
         alt,
       )
     }
-    const of = (length: number | string | undefined) => (typeof length === 'string' ? (parseFloat(length) / 100) * line : length)
-    const size = () => {
-      const [w, h, a] = [of(width), of(height), ratio()]
-      const high = h ?? (w === undefined ? line * 0.75 : a ? w / a : line)
-      return { width: Math.max(1, w ?? high * (a ?? 1)), height: Math.max(1, high) }
-    }
+    // 宽度是文字的几分之几：外面那层定宽度，高度排出来才知道。
+    const share = typeof width === 'string'
+    const tall = signal(line)
+    const tallness = () => (high ? +height : share ? tall() : wide ? +width / ratio() : natural()?.height ?? blank)
     return part(
-      { __base: { flexDirection: 'row' } },
+      { __base: () => ({ flexDirection: 'row', maxWidth: '100%', ...(share && !failed() ? { width } : {}) }) },
       part({
         ...own,
-        __base: () => {
-          if (failed()) return { width: 0, height: 0 }
-          const s = size()
-          return { ...s, objectFit: 'contain', transform: [{ translateY: Math.min(s.height, line) / 2 - (0.35 * line) / 1.7 }] }
-        },
+        ...(share && !high ? { onLayout: (e: any) => tall.set(Math.min(e.bounds.size.height, line)) } : {}),
+        __base: () => (failed() ? { width: 0, height: 0 } : {
+          ...(share ? { width: '100%' } : { width: asked(), maxWidth: '100%' }), ...shape(),
+          objectFit: 'contain', transform: [{ translateY: Math.min(tallness(), line) / 2 - (0.35 * line) / 1.7 }],
+        }),
       }),
       alt,
     )
   }
-  const pictures = (list: { image: Picture; link: Link | null }[], align: Align | undefined, own: Props = {}) =>
-    part({ ...own, __base: { alignItems: ITEMS[align] || 'flex-start' } }, list.map(({ image, link }) => picture(image, link)))
+  const alone = ({ image, link }: { image: Picture; link: Link | null }, align: Align | undefined, own: Props = {}) =>
+    part({ ...own, __base: { alignItems: ITEMS[align] || 'flex-start' } }, picture(image, link))
 
   // 块 ------------------------------------------------------------------------
 
@@ -268,10 +270,10 @@ export function TextView(props: Props) {
     }
   }
   const text = (read: Accessor<PictureBlock>, place: Place) => {
-    const found = computed(() => onlyPictures(read().content), { equals: same })
-    const plain = computed(() => !found())
+    const found = computed(() => onlyPicture(read().content), { equals: same })
     return () => {
-      if (!plain()) return untracked(() => pictures(found(), read().align, parts('paragraph')))
+      const only = found()
+      if (only) return untracked(() => alone(only, read().align, parts('paragraph')))
       return untracked(() => paragraph(['paragraph'], () => read().content, () => alignStyle(read().align), { line: BODY.line, link: null, done: place.done }, place.last))
     }
   }
@@ -409,6 +411,8 @@ export function TextView(props: Props) {
           column += span
         }
         row.forEach(add)
+        // 短的一行缺的格子；缺得太多时画成一个。
+        if (columns - column > MAX_FILLED_CELLS) add({ content: [], colspan: columns - column })
         while (column < columns) add({ content: [] })
       })
       return out
@@ -420,10 +424,13 @@ export function TextView(props: Props) {
       const { head } = untracked(at)
       const align = () => read().align?.[at().column]
       const content = computed(() => at().content, { equals: same })
-      const found = computed(() => onlyPictures(content()), { equals: same })
+      const found = computed(() => onlyPicture(content()), { equals: same })
       return part(
         { ...parts('tableCell', ...(head ? ['tableHeaderCell'] : [])), __base: () => ({ gridRow: `${at().row + 1}`, gridColumn: `${at().column + 1} / span ${at().span}`, minWidth: 0, paddingVertical: 8, paddingHorizontal: 12, borderRightWidth: 1, borderBottomWidth: 1, borderColor: token('border'), ...(head ? { fontSize: CODE.fontSize, color: muted() } : {}) }) },
-        show(found, () => pictures(found(), align()), () => paragraph([], content, () => alignStyle(align()), { line: TABLE.lineHeight, link: null, done: false }, () => at().end && place.last())),
+        () => {
+          const only = found()
+          return untracked(() => (only ? alone(only, align()) : paragraph([], content, () => alignStyle(align()), { line: TABLE.lineHeight, link: null, done: false }, () => at().end && place.last())))
+        },
       )
     }
     const grid = part(
@@ -475,8 +482,12 @@ export function TextView(props: Props) {
     if (!b) return false
     if (b.type === 'blockquote' || (b.type === 'custom' && b.children?.length)) return !props.renderCustom && carries(b.children[b.children.length - 1])
     if (b.type === 'list') return carries(b.items[b.items.length - 1]?.children.slice(-1)[0])
-    if (b.type === 'paragraph') return !onlyPictures(b.content)
-    return b.type === 'heading' || (b.type === 'codeBlock' && !props.renderCodeBlock) || b.type === 'table' || (b.type === 'custom' && !props.renderCustom)
+    if (b.type === 'paragraph') return !onlyPicture(b.content)
+    if (b.type === 'table') {
+      const cells = rowsOf(b).slice(-1)[0] || []
+      return widthOfRow(cells) < columnsOf(b) || !onlyPicture(cells[cells.length - 1]?.content || [])
+    }
+    return b.type === 'heading' || (b.type === 'codeBlock' && !props.renderCodeBlock) || (b.type === 'custom' && !props.renderCustom)
   }
   const footnote = (read: Accessor<Footnote>) =>
     part({ ...parts('footnote'), __base: { flexDirection: 'row', gap: 6 } },

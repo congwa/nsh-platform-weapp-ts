@@ -5,7 +5,21 @@ import { splitHtml } from './block-image.ts'
 import { Dom, readHtml } from './dom.ts'
 import { ownAttrs, textOf, type Attr, type Output } from './schema.ts'
 
-const parserOf = (schema: Schema) => DOMParser.fromSchema(schema)
+/** `white-space: pre-wrap` 里的块保留空白，只有空白的也留着；写在行内元素上的只管它自己。 */
+class Parser extends DOMParser {
+  matchTag(dom: any, context: any, after?: any) {
+    const rule = (DOMParser.prototype as any).matchTag.call(this, dom, context, after)
+    const type = rule?.node && this.schema.nodes[rule.node]
+    // 已经连换行都保留的（`options` 里的 2）照旧。
+    if (!type || type.isInline || !context.localPreserveWS || rule.preserveWhitespace != null || rule.consuming === false || type.whitespace === 'pre' || context.top.options & 2) return rule
+    return { ...rule, preserveWhitespace: true }
+  }
+}
+const parsers = new WeakMap<Schema, Parser>()
+const parserOf = (schema: Schema) => {
+  if (!parsers.has(schema)) parsers.set(schema, new Parser(schema, (DOMParser as any).schemaRules(schema)))
+  return parsers.get(schema)
+}
 
 export function docFromHtml(schema: Schema, html: string): Node {
   return parserOf(schema).parse(splitHtml(schema, readHtml(html)) as any)
@@ -107,7 +121,8 @@ function addContext(slice: Slice, context: string, schema: Schema): Slice {
     return slice
   }
   let { content, openStart, openEnd } = slice
-  for (let i = list.length - 2; i >= 0; i -= 2) {
+  // 剪贴板里写什么都行：套得太深就到此为止。
+  for (let i = list.length - 2; i >= 0 && Math.max(openStart, openEnd) < 256; i -= 2) {
     const type = schema.nodes[list[i]]
     if (!type || type.hasRequiredAttrs()) break
     content = Fragment.from(type.create(list[i + 1], content))

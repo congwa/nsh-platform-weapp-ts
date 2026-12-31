@@ -2,6 +2,7 @@
 
 import { warnOnce } from '../core/tree.ts'
 import { List } from '../elements/list.ts'
+import { fold } from './listbox.ts'
 import data from './emoji.tsv'
 import { api, bits, computed, drawn, effect, h, host, look, NO_REF, kept, part, show, signal, untracked, valueOf, type Node, type Props } from './parts.ts'
 
@@ -40,7 +41,7 @@ export function EmojiPicker(props: Props) {
   const nothing = kept(() => props.empty)
   const typed = valueOf<string>(() => props.query ?? undefined, () => props.defaultQuery ?? '')
   const searchable = () => props.searchable ?? true
-  const query = computed(() => (searchable() ? typed().trim().toLowerCase() : ''))
+  const query = computed(() => (searchable() ? fold(typed().trim()) : ''))
   const tone = () => props.skinTone ?? 'none'
   const columns = () => Math.max(1, Math.trunc(props.columns ?? 8))
   const annotations = computed(() => {
@@ -68,8 +69,8 @@ export function EmojiPicker(props: Props) {
       for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + 1)) if (!i || !LETTER.test(text[i - 1])) return true
       return false
     }
-    const names = [e.label, own?.label || ''].map((t) => t.toLowerCase())
-    const words = [...e.keywords, ...(own?.keywords || [])].map((t) => t.toLowerCase())
+    const names = [e.label, own?.label || ''].map(fold)
+    const words = [...e.keywords, ...(own?.keywords || [])].map(fold)
     if (names.some(starts)) return 0
     if (words.some(starts)) return 1
     return [...names, ...words].some((t) => t.includes(q)) ? 2 : -1

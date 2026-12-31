@@ -18,6 +18,7 @@ import java from 'highlight.js/lib/languages/java'
 import javascript from 'highlight.js/lib/languages/javascript'
 import json from 'highlight.js/lib/languages/json'
 import kotlin from 'highlight.js/lib/languages/kotlin'
+import latex from 'highlight.js/lib/languages/latex'
 import less from 'highlight.js/lib/languages/less'
 import lua from 'highlight.js/lib/languages/lua'
 import makefile from 'highlight.js/lib/languages/makefile'
@@ -40,7 +41,23 @@ import typescript from 'highlight.js/lib/languages/typescript'
 import xml from 'highlight.js/lib/languages/xml'
 import yaml from 'highlight.js/lib/languages/yaml'
 
-const LANGUAGES = { bash, c, cpp, csharp, css, dart, diff, dockerfile, elixir, go, graphql, haskell, ini, java, javascript, json, kotlin, less, lua, makefile, markdown, nginx, objectivec, perl, php, powershell, protobuf, python, r, ruby, rust, scala, scss, sql, swift, typescript, xml, yaml }
+/** highlight.js 没有 BibTeX：条目的类型、引用名、字段名、字符串和数字。 */
+const bibtex = (h: any) => {
+  const braces: any = { begin: /\{/, end: /\}/, contains: ['self'] }
+  return {
+    name: 'BibTeX', case_insensitive: true,
+    contains: [
+      h.COMMENT('%', '$'),
+      { begin: [/@[a-z]+/, /\s*[{(]\s*/, /[^\s,{}()="]+/, /(?=\s*,)/], beginScope: { 1: 'keyword', 3: 'title' } },
+      { begin: [/@[a-z]+/, /\s*[{(]/], beginScope: { 1: 'keyword' } },
+      { scope: 'attr', begin: /[a-z][\w:-]*(?=\s*=)/ },
+      { scope: 'string', ...braces, contains: [braces] },
+      { scope: 'string', begin: /"/, end: /"/, contains: [braces] },
+      h.NUMBER_MODE,
+    ],
+  }
+}
+const LANGUAGES = { bash, bibtex, c, cpp, csharp, css, dart, diff, dockerfile, elixir, go, graphql, haskell, ini, java, javascript, json, kotlin, latex, less, lua, makefile, markdown, nginx, objectivec, perl, php, powershell, protobuf, python, r, ruby, rust, scala, scss, sql, swift, typescript, xml, yaml }
 for (const [name, language] of Object.entries(LANGUAGES)) hljs.registerLanguage(name, language)
 
 export interface Scoped { scope?: string; children: (Scoped | string)[] }

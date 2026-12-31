@@ -134,6 +134,8 @@ export function align(a: Extent, b: Extent, most: number): [Aligned, Aligned] | 
         kb = widen(lb, hb, divisions)
       }
       if (!divisions || divisions > most) continue
+      // 往外取整后可能超过最大的数。
+      if (!Number.isFinite(ka[1] * sa - ka[0] * sa) || !Number.isFinite(kb[1] * sb - kb[0] * sb)) continue
       const fill = (a[1] - a[0]) / (divisions * sa) + (b[1] - b[0]) / (divisions * sb)
       const dense = divisions >= enough
       if (best && !((dense && !best.dense) || (dense === best.dense && (fill > best.fill + 1e-9 || (Math.abs(fill - best.fill) <= 1e-9 && divisions > best.divisions))))) continue
@@ -174,6 +176,8 @@ function linearTicks(lo: number, hi: number, count: number): number[] {
   if (!(count > 0) || !Number.isFinite(lo) || !Number.isFinite(hi)) return []
   if (lo === hi) return [lo]
   const [i1, i2, inc] = tickSpec(lo, hi, count)
+  // 范围小到、大到步长算不出来时没有刻度。
+  if (![i1, i2, inc].every(Number.isFinite)) return []
   return i2 >= i1 ? Array.from({ length: i2 - i1 + 1 }, (_, i) => (inc < 0 ? (i1 + i) / -inc : (i1 + i) * inc)) : []
 }
 /** 最少几位小数能写准。 */
@@ -201,7 +205,7 @@ export function ticksOf(map: AxisMap, rows: number, count: number | null | undef
     const slack = (hi - lo) * 1e-9
     const values = given ? given.filter((v) => v >= lo - slack && v <= hi + slack) : linearTicks(lo, hi, want)
     const inc: number | null = lo === hi || !(want > 0) ? null : tickSpec(lo, hi, want)[2]
-    const digits = inc === null ? digitsOf(lo, 1e-9) : inc < 0 ? Math.max(0, Math.ceil(Math.log10(-inc))) : 0
+    const digits = inc === null ? digitsOf(lo, 1e-9) : inc < 0 && Number.isFinite(inc) ? Math.max(0, Math.ceil(Math.log10(-inc))) : 0
     return { values, digits: given ? distinct(values, digits) : digits }
   }
   const places = map.band ? map.band.count : rows
@@ -216,7 +220,7 @@ export function ticksOf(map: AxisMap, rows: number, count: number | null | undef
 /** `−1,234.5`。 */
 export function tickText(value: number, digits: number): string {
   if (!Number.isFinite(value)) return ''
-  const [whole, fraction] = Math.abs(value).toFixed(digits).split('.')
+  const [whole, fraction] = Math.abs(value).toFixed(Math.min(100, digits)).split('.')
   const zero = !/[1-9]/.test(whole + (fraction || ''))
   return (value < 0 && !zero ? '\u2212' : '') + whole.replace(/\B(?=(\d{3})+$)/g, ',') + (fraction ? '.' + fraction : '')
 }

@@ -33,6 +33,11 @@ export const colorScheme = computed<'light' | 'dark'>(() => (chosenScheme() === 
 export const fontScale = computed(() => (chosenFontScale() === 'system' ? systemFontScale() : (chosenFontScale() as number)))
 export const locale = computed(() => chosenLocale() ?? systemLocale())
 export const systemLanguage = systemLocale
+let shownIn: (languages: string[]) => string = (languages) => languages[0]
+/** 应用的文字用哪种语言显示：`nsh/i18n` 有了翻译以后由它回答。 */
+export const setShownIn = (fn: typeof shownIn) => void (shownIn = fn)
+/** 书写方向：应用自己选了语言就按它，不然按文字实际显示的语言（系统是阿拉伯语、应用只有英文时从左到右）。 */
+const rightToLeft = () => RTL.test(chosenLocale() ?? shownIn(localeSettings().languages))
 
 export { device }
 
@@ -112,7 +117,7 @@ export function syncEnv(): boolean {
     dark: untracked(colorScheme) === 'dark',
     width: size.width,
     height: size.height,
-    rtl: RTL.test(untracked(locale)),
+    rtl: untracked(rightToLeft),
     reduceMotion: untracked(reduceMotion),
     fontScale: untracked(fontScale),
   }

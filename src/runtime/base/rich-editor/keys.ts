@@ -4,9 +4,9 @@ import { chainCommands, createParagraphNear, deleteSelection, exitCode, joinBack
 import { history } from 'prosemirror-history'
 import { keydownHandler } from 'prosemirror-keymap'
 import type { NodeType } from 'prosemirror-model'
-import { liftListItem } from 'prosemirror-schema-list'
 import { Plugin, PluginKey, Selection, TextSelection, type Command, type EditorState } from 'prosemirror-state'
 import { chain, clearNodes, deleteCurrentNode, edit, insertDefaultBlock, isNodeEmpty, joinItemForward, nodeActive, parentOf, splitBlock, splitBlockKeepMarks, toggleNode, type Dispatch } from './commands.ts'
+import { liftListItem } from './lists.ts'
 import { undoInputRule } from './rules.ts'
 
 export type Keys = Record<string, Command>
@@ -17,7 +17,25 @@ export function mergeKeys(groups: Keys[]): Keys {
   for (const keys of groups) for (const key in keys) (out[key] ||= []).push(keys[key])
   return Object.fromEntries(Object.entries(out).map(([key, commands]) => [key, commands.length > 1 ? chainCommands(...commands) : commands[0]]))
 }
-export const historyPlugin = (options: { depth?: number | null; newGroupDelay?: number | null } = {}) => history({ depth: options.depth ?? 100, newGroupDelay: options.newGroupDelay ?? 500 })
+/** `prosemirror-history` 攒到比 `depth` 多 20 次才丢旧的。`depth` 很小时它只改了数目，旧的步骤还留着，0 又被它当成 100。 */
+export function historyPlugin(options: { depth?: number | null; newGroupDelay?: number | null } = {}) {
+  const depth = options.depth ?? 100
+  const plugin = history({ depth: depth || 1, newGroupDelay: options.newGroupDelay ?? 500 })
+  const state = plugin.spec.state!
+  const { apply } = state
+  state.apply = function (tr, old, before, now) {
+    const next = apply.call(this, tr, old, before, now)
+    const { done } = next
+    if (!depth && done.eventCount > 20) next.done = done.constructor.empty
+    else if (done.eventCount < old.done.eventCount) {
+      const starts: number[] = []
+      done.items.forEach((item: any, i: number) => void (item.selection && starts.push(i)))
+      if (starts.length > done.eventCount) next.done = new done.constructor(done.items.slice(done.eventCount ? starts[starts.length - done.eventCount] : done.items.length), done.eventCount)
+    }
+    return next
+  }
+  return plugin
+}
 
 /** 文档开头空着的标题、列表，退格先变回普通的一段。 */
 const clearFirstTextblock: Command = (state, dispatch) => {
@@ -138,7 +156,7 @@ function backspace(state: EditorState, dispatch: Dispatch, item: NodeType, lists
   if (!empty) return false
   if (!nodeActive(state, item) && anchor >= 2 && lists.includes(state.doc.resolve(anchor - 2).parent.type.name)) {
     // 列表后面的一段并进最后一条里。
-    if (!$anchor.depth) return false
+    if (!$anchor.depth || !$anchor.before()) return false
     const $list = state.doc.resolve($anchor.before() - 1)
     let last = -1
     $list.parent.descendants((node, pos) => void (node.type === item && (last = pos)))

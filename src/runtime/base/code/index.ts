@@ -5,7 +5,7 @@ import { themeVersion, tokenValue } from '../../style/theme.ts'
 import type { Sheet } from '../../style/css.ts'
 import { script } from './script.ts'
 
-export type Token = 'comment' | 'keyword' | 'string' | 'number' | 'title' | 'attr' | 'built' | 'deletion' | 'bold' | 'italic'
+export type Token = 'comment' | 'keyword' | 'string' | 'number' | 'title' | 'attr' | 'built' | 'deletion' | 'bold' | 'italic' | 'operator'
 /** 一行里的一段：`[起, 止, 记号]`。 */
 export type Mark = [number, number, Token]
 export type Lines = Mark[][]
@@ -18,6 +18,7 @@ const NAMES: Record<string, string> = {}
 for (const line of `script/js: javascript js node mjs cjs es6
 script/ts: typescript ts mts cts
 script/tsx: tsx jsx typescriptreact javascriptreact
+bibtex: bibtex bib
 bash: shell sh bash zsh fish shellscript shell-script shellsession console ksh .bashrc .zshrc .profile .bash_profile .zprofile .env
 c: c h
 cpp: c++ cpp cc cxx hpp hh hxx h++ ipp inl ino
@@ -34,6 +35,7 @@ ini: toml ini cfg conf properties editorconfig .gitconfig .npmrc cargo.lock poet
 java: java
 json: json jsonc json5 jsonl geojson webmanifest .babelrc .eslintrc .prettierrc composer.lock
 kotlin: kotlin kt kts gradle.kts
+latex: latex tex ltx sty cls dtx ins bbx cbx
 less: less
 lua: lua
 makefile: makefile make mk mak gnumakefile
@@ -69,8 +71,8 @@ export function languageOf(name: string | null | undefined): string {
   const stem = base.split('.')[0]
   return /^(dockerfile|containerfile|makefile)$/.test(stem) ? NAMES[stem] : ''
 }
-/** 代码块的信息串：整个认不出来时用第一个词（`ts title="a.ts"`）。 */
-export const fenceLanguage = (info: string | null | undefined) => languageOf(info) || languageOf((info || '').trim().split(/[\s,{]/)[0])
+/** 代码块的信息串：整个认不出来时用第一个词（`ts title="a.ts"`、`ts{1,3}`、`{.python}`）。 */
+export const fenceLanguage = (info: string | null | undefined) => languageOf(info) || languageOf((info || '').trim().replace(/^\{\.?/, '').split(/[\s,{}]/)[0])
 
 type Grammars = typeof import('./languages.ts')
 let grammars: Grammars | null = null
@@ -79,6 +81,11 @@ let loading: Promise<void> | null = null
 export const loadLanguage = (id: string): Promise<void> | null =>
   !id || id.startsWith('script/') || grammars ? null : (loading ||= import('./languages.ts').then((m) => void (grammars = m)))
 
+/** 是单词的运算符。主题没有单独写颜色时和关键字一样，看不出区别。 */
+const OPERATORS: Record<string, Set<string>> = {
+  script: new Set('typeof instanceof in of new delete void keyof infer is'.split(' ')), rust: new Set(['as']), python: new Set('and or not in is'.split(' ')),
+}
+
 /** 每行的记号。语法还没有加载或代码太长时为 null。 */
 export function highlight(id: string, code: string): Lines | null {
   if (!id || code.length > LIMIT) return null
@@ -86,7 +93,9 @@ export function highlight(id: string, code: string): Lines | null {
   for (let at = code.indexOf('\n'); at >= 0; at = code.indexOf('\n', at + 1)) starts.push(at + 1)
   const lines: Lines = starts.map(() => [])
   let line = 0
+  const words = OPERATORS[id.split('/')[0]]
   const out = (start: number, end: number, token: Token) => {
+    if (token === 'keyword' && words?.has(code.slice(start, end))) token = 'operator'
     while (line + 1 < starts.length && starts[line + 1] <= start) line++
     for (let l = line; start < end; l++) {
       const stop = Math.min(end, (starts[l + 1] ?? code.length + 1) - 1)
@@ -146,7 +155,7 @@ function tokenOf(scope: string, shell: boolean): Token | null | undefined {
 
 const COLORS: Record<Token, [light: string, dark: string, key: string] | null> = {
   comment: ['#6e7781', '#7d7a72', 'comment'], keyword: ['#8250df', '#c4a7ff', 'keyword'], string: ['#116329', '#9fd68a', 'string'], number: ['#953800', '#f5b27a', 'number'],
-  title: ['#0550ae', '#82b8ff', 'title'], attr: ['#7d4e00', '#f0c674', 'attribute'], built: ['#0a7285', '#6fd3d8', 'type'], deletion: ['#cf222e', '#f87171', ''], bold: null, italic: null,
+  title: ['#0550ae', '#82b8ff', 'title'], attr: ['#7d4e00', '#f0c674', 'attribute'], built: ['#0a7285', '#6fd3d8', 'type'], deletion: ['#cf222e', '#f87171', ''], bold: null, italic: null, operator: ['#8250df', '#c4a7ff', 'operator'],
 }
 /** 记号的样式；跟着主题和深浅色变。 */
 export function tokenStyle(token: Token): Sheet {
@@ -154,7 +163,9 @@ export function tokenStyle(token: Token): Sheet {
   if (!color) return token === 'bold' ? { fontWeight: 'bold' } : { fontStyle: 'italic' }
   themeVersion()
   const dark = colorScheme() === 'dark'
-  const read = (suffix: string) => (color[2] ? tokenValue(`syntax-${color[2]}${suffix}`, dark) : undefined)
+  // 主题没有写运算符的样式时，和关键字一样。
+  const keys = token === 'operator' ? ['operator', 'keyword'] : color[2] ? [color[2]] : []
+  const read = (suffix: string) => keys.map((key) => tokenValue(`syntax-${key}${suffix}`, dark)).find((v) => v !== undefined)
   const italic = read('-italic')
   const weight = read('-font-weight')
   const out: Sheet = { color: read('') ?? color[dark ? 1 : 0] }

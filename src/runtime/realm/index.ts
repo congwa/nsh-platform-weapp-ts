@@ -80,7 +80,12 @@ function clone(value: any, seen = new Map()) {
   }
   if (value instanceof Error) return keep(Object.assign(new (value.constructor as any)(value.message), { stack: value.stack }))
   const copy = keep(Array.isArray(value) ? new Array(value.length) : {})
-  for (const key of Object.keys(value)) copy[key] = clone(value[key], seen)
+  for (const key of Object.keys(value)) {
+    const made = clone(value[key], seen)
+    // 直接赋值会改掉副本的原型。
+    if (key === '__proto__') Object.defineProperty(copy, key, { value: made, writable: true, enumerable: true, configurable: true })
+    else copy[key] = made
+  }
   return copy
 }
 

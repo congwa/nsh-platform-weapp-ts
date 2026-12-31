@@ -5,7 +5,7 @@ import { List } from '../elements/list.ts'
 import { measureAll } from '../services/measure.ts'
 import { mainOffset, scrollTo } from '../input/scroll.ts'
 import { dropdown, openState, triggerRef, type Reason } from './popup.ts'
-import { afterAnswer, api, bits, computed, drawn, effect, fitted, h, host, look, NO_REF, kept, part, show, signal, untracked, valueOf, ownState, wire, type Accessor, type Node, type Props, named, UNNAMED } from './parts.ts'
+import { afterAnswer, api, bits, computed, drawn, effect, fitted, h, host, look, NO_REF, kept, part, show, signal, untracked, valueOf, wire, type Accessor, type Node, type Props, named, UNNAMED } from './parts.ts'
 import { each } from '../core/rt.ts'
 
 /** 不分大小写比较用。 */
@@ -58,17 +58,28 @@ function listbox(box: Box) {
   /** 让这一行露出来。 */
   const reveal = (key: string) => setTimeout(async () => {
     const node = nodes.get(key)
-    if (!node?.mounted || !scroll?.mounted) return
+    // 这期间关了又开，点亮的已经是别的行。
+    if (untracked(lit) !== key || !node?.mounted || !scroll?.mounted) return
     await measureAll([node, scroll])
     if (!node.rect || !scroll.rect) return
     const top = node.rect.top - scroll.rect.top
     const over = top < 0 ? top : Math.max(0, top + node.rect.height - scroll.rect.height)
-    if (over) scrollTo(scroll, 0, Math.max(0, mainOffset(scroll) + over), false)
+    if (!over) return
+    // 列表两头的留白跟着第一行、最后一行露出来。
+    const list = untracked(rows)
+    const at = list.findIndex((r) => 'item' in r && r.item.key === key)
+    if (at === list.length - 1) scroll.scrollToEnd({ animated: false })
+    else scrollTo(scroll, 0, top < 0 && (!at || (at === 1 && 'header' in list[0])) ? 0 : Math.max(0, mainOffset(scroll) + over), false)
   }, 60)
   const highlight = (key: string | null) => {
     if (untracked(lit) === key) return
     lit.set(key)
     if (key) reveal(key)
+  }
+  /** 打开了：列表是新画的，点亮的还是上次那一行也要露出来。 */
+  const opened = (key: string | null) => {
+    lit.set(null)
+    highlight(key)
   }
   const first = () => highlight(untracked(enabled)[0]?.item.key ?? null)
   const accept = () => {
@@ -104,7 +115,7 @@ function listbox(box: Box) {
     ))
   const nothing = kept(() => props.empty)
   const empty = (sheet = true) => show(() => !rows().length && !box.loading(), () => fitted(nothing, sheet))
-  return { rows, lit, list, empty, highlight, first, accept, enabled }
+  return { rows, lit, list, empty, highlight, opened, first, accept, enabled }
 }
 /** 应用画的内容占满这一行。 */
 const grown = (slot: () => any) => wire(slot, (n) => ({ __base: { ...n.props.__base, flexGrow: 1, flexShrink: 1 } }))
@@ -148,7 +159,7 @@ export function Select(props: Props) {
       if (!now) return
       own.set(props.defaultQuery ?? '')
       const chosen = value()
-      box.highlight(box.enabled().some((r) => r.item.key === chosen) ? chosen : null)
+      box.opened(box.enabled().some((r) => r.item.key === chosen) ? chosen : null)
     })
   })
   const ref = triggerRef()
@@ -157,10 +168,9 @@ export function Select(props: Props) {
     props, { skip: UNNAMED },
     wire(() => props.trigger, (n) => {
       ref.node.set(n)
-      const state = ownState(n)
       return {
         ...ref.own, disabled: () => !enabled(), role: 'combobox', ...named(props), __expanded: () => shown(),
-        accessibilityState: () => ({ ...state, ...props.accessibilityState, expanded: shown(), hasPopup: true, disabled: !enabled() }), accessibilityValue: () => ({ text: title() ?? props.placeholder }),
+        accessibilityState: () => ({ ...props.accessibilityState, expanded: shown(), hasPopup: true, disabled: !enabled() }), accessibilityValue: () => ({ text: title() ?? props.placeholder }),
         onPress: () => open.request(!untracked(shown), 'triggerPress'),
       }
     }),
@@ -242,7 +252,7 @@ export function Combobox(props: Props) {
       }
       own.set(props.defaultQuery ?? '')
       const chosen = value()
-      box.highlight(box.enabled().find((r) => chosen.includes(r.item.key))?.item.key ?? null)
+      box.opened(box.enabled().find((r) => chosen.includes(r.item.key))?.item.key ?? null)
       if (pending !== null) {
         typed.set(true)
         edit(pending)
@@ -257,6 +267,9 @@ export function Combobox(props: Props) {
   let quiet = false
   let focusOpened = false
   let replaced = ''
+  // 选中着哪个标题：接下来打的字是盖掉它，不是接在它后面。
+  let covering: string | null = null
+  effect(() => void (covering !== chosenTitle() && (covering = null)))
   const toggle = () => open.request(!untracked(shown), 'triggerPress')
   const node = host(
     props, { skip: { ...NO_REF, ...UNNAMED }, __base: { flexDirection: 'row' }, disabled: () => !enabled(), ...ref.own },
@@ -267,6 +280,8 @@ export function Combobox(props: Props) {
       onFocus: () => {
         const app = quiet
         quiet = false
+        // 得到焦点时全选。
+        covering = untracked(() => props.multiple || typed()) ? null : untracked(chosenTitle)
         if (app || untracked(shown)) return
         focusOpened = true
         setTimeout(() => (focusOpened = false), 500)
@@ -274,12 +289,20 @@ export function Combobox(props: Props) {
       },
       onPress: () => {
         if (focusOpened) return void (focusOpened = false)
+        // 再点一下，全选变成一个光标。
+        covering = null
         if (untracked(shown) && untracked(typed)) return
         toggle()
       },
+      onSelectionChange: ({ start, end }: any) => {
+        if (untracked(() => props.multiple || typed())) return
+        const title = untracked(chosenTitle)
+        if (end <= title.length) covering = start < title.length ? title : null
+      },
       onChange: ({ value: next }: any) => {
-        // 没有开始打字时框里是选中的标题：接在后面打的只算新的部分。
-        const title = untracked(() => (props.multiple ? '' : typed() ? replaced : chosenTitle()))
+        // 没有开始打字时框里是选中的标题：接在后面打的只算新的部分，盖着它打的全是新的。
+        const title = untracked(() => (props.multiple ? '' : typed() ? replaced : covering === chosenTitle() ? '' : chosenTitle()))
+        covering = null
         const rest = title && next.startsWith(title) && next.length > title.length ? next.slice(title.length) : null
         replaced = rest === null ? '' : title
         const now = rest ?? next

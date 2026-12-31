@@ -11,6 +11,8 @@ type Both<T> = { old: T; new: T }
 
 export interface Section {
   path: string; oldPath: string | null; status: string; binary: boolean
+  /** 补丁里没有这个文件的行时，说明改了什么（`Renamed (100%)`、`Mode 100644 → 100755`）。 */
+  summary: string | null
   model: DiffModel
   /** 每处改动开头那行（`@@`）：在这个文件的文字里从第几行开始。 */
   headers: { old: number; new: number; text: string }[]
@@ -38,6 +40,14 @@ export function fromTexts(old: string, fresh: string, language: string | null | 
   return { patch: false, model, sections: [], numbers: { old: [], new: [] }, segments: { old: [{ at: 0, text: old, language: id }], new: [{ at: 0, text: fresh, language: id }] } }
 }
 
+function summaryOf(file: FilePatch, status: string): string | null {
+  if (file.hunks.length) return null
+  const score = file.similarity === null ? '' : ` (${file.similarity}%)`
+  const change = ({ added: 'Added', deleted: 'Deleted', renamed: `Renamed${score}`, copied: `Copied${score}` } as Record<string, string>)[status]
+  const modes = [file.oldMode, file.newMode].filter((m) => m !== null)
+  return [change, file.binary && 'Binary file', modes.length && `Mode ${modes.join(' → ')}`].filter(Boolean).join(' · ') || null
+}
+
 export function fromPatch(text: string, language: string | null | undefined, ignoreWhitespace: boolean): Source {
   let files: FilePatch[] = []
   try {
@@ -55,6 +65,7 @@ export function fromPatch(text: string, language: string | null | undefined, ign
     const model = DiffModel.within(parts.old, parts.new, ignoreWhitespace ? parts.runs : parts.blocks, ignoreWhitespace)
     const path = file.newPath ?? file.oldPath
     const id = languageOf(language || path)
+    const status = file.oldPath === null && file.newPath !== null ? 'added' : file.oldPath !== null && file.newPath === null ? 'deleted' : file.renamed ? 'renamed' : file.copied ? 'copied' : 'modified'
     SIDES.forEach((side, k) => {
       const starts = side === 'old' ? model.oldStarts : model.newStarts
       parts.starts.forEach((start, i) => {
@@ -65,8 +76,7 @@ export function fromPatch(text: string, language: string | null | undefined, ign
       })
     })
     out.sections.push({
-      path: path ?? '', oldPath: file.renamed || file.copied ? file.oldPath : null, binary: file.binary,
-      status: file.oldPath === null && file.newPath !== null ? 'added' : file.oldPath !== null && file.newPath === null ? 'deleted' : file.renamed ? 'renamed' : file.copied ? 'copied' : 'modified',
+      path: path ?? '', oldPath: file.renamed || file.copied ? file.oldPath : null, binary: file.binary, status, summary: summaryOf(file, status),
       model, headers: file.hunks.map((h, i) => ({ old: parts.starts[i][0], new: parts.starts[i][1], text: h.header.trim() })),
       at: { ...at }, hunkAt: hunks.length, headerAt,
     })
@@ -107,6 +117,9 @@ export const fileOfHunk = (s: Source, hunk: number) => {
   const i = lastBefore(s.sections, hunk, (f) => f.hunkAt)
   return i >= 0 && hunk < s.sections[i].hunkAt + s.sections[i].model.hunks.length ? i : -1
 }
+
+/** 文件头上的名字；改名、复制时两个都写。 */
+export const nameOf = (f: { path: string; oldPath: string | null }) => (f.oldPath ? `${f.oldPath} → ${f.path}` : f.path)
 
 /** 一个文件连着的几段：`[拼好的文字里的行, 文件里的行, 行数]`。 */
 export function runsOf(s: Source, side: Side, file: number): [number, number, number][] {

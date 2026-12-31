@@ -75,7 +75,7 @@ const { AudioPlayer, Clipboard, MediaSession, Notifications, openUrl, Picker, re
 const { Application } = await import('../../src/runtime/api/desktop.ts')
 const { ImageApi } = await import('../../src/runtime/services/device.ts')
 const { stopAudio } = await import('../../src/runtime/services/audio.ts')
-const { assets, embeddedSource, imageSource } = await import('../../src/runtime/services/assets.ts')
+const { assets, embeddedSource, extensionOf, imageSource, typeOf } = await import('../../src/runtime/services/assets.ts')
 const realm = await import('../../src/runtime/realm/index.ts')
 const fs = await import('../../src/runtime/node/fs.ts')
 const net = await import('../../src/runtime/node/net.ts')
@@ -388,4 +388,30 @@ test('nsh/extensions：没有扩展包；参数不对报类型错误，装和卸
   await assert.rejects(Extensions.install('com.example.tools'), none)
   await assert.rejects(Extensions.install(new Uint8Array(3)), none)
   await assert.rejects(Extensions.uninstall('com.example.tools'), none)
+})
+test('图片和字体：认得 .jfif、.dib 这些别名；字体读不了时说清是哪一个', async () => {
+  for (const [name, type] of [['a.JFIF', 'image/jpeg'], ['a.pjpeg', 'image/jpeg'], ['a.pjp', 'image/jpeg'], ['shot.DIB', 'image/bmp'], ['a.svgz', 'image/svg+xml'], ['a.heic', 'image/heic'], ['a.mov', 'application/octet-stream']]) assert.equal(typeOf(name), type)
+  assert.deepEqual(['image/jpeg', 'image/bmp', 'image/svg+xml'].map(extensionOf), ['.jpg', '.bmp', '.svg'])
+  const loadFontFace = real.loadFontFace
+  real.loadFontFace = (o: any) => o.success()
+  config.assets = { 'Empty.ttf': { path: '/Empty.ttf' }, 'Broken.ttf': { path: '/Broken.ttf' } } as any
+  files.set('/Empty.ttf', new ArrayBuffer(0))
+  files.set('/Broken.ttf', new ArrayBuffer(8))
+  // 第二次照样报错。
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(registerFont('asset:/Empty.ttf'), /registerFont: asset:\/Empty\.ttf.*0 字节/)
+    await assert.rejects(registerFont('asset:/Broken.ttf'), /registerFont: asset:\/Broken\.ttf.*不是字体文件/)
+  }
+  await assert.rejects(registerFont(new Uint8Array()), /0 字节/)
+  config.assets = {}
+  real.loadFontFace = loadFontFace
+})
+test('Image.getSize：应用自己写的文件换了内容要重新读，别的地址只读一次', async () => {
+  let width = 10
+  real.getImageInfo = (o: any) => o.success({ width: width++, height: 5 })
+  assert.equal((await ImageApi.getSize('/data/a.png')).width, 10)
+  assert.equal((await ImageApi.getSize('/data/a.png')).width, 11)
+  assert.equal((await ImageApi.getSize('data:image/png,x')).width, 12)
+  assert.equal((await ImageApi.getSize('data:image/png,x')).width, 12)
+  delete real.getImageInfo
 })

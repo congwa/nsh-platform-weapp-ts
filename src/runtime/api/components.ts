@@ -1,15 +1,15 @@
 // `nsh` 里的元素组件。
 
-import { renderEffect } from '../core/reactive.ts'
+import { effect, renderEffect, untracked } from '../core/reactive.ts'
 import { Node } from '../core/node.ts'
 import { element, insert, prop, spread } from '../core/rt.ts'
 import { warnOnce } from '../core/tree.ts'
 import { ImageApi } from '../services/device.ts'
 
-const tag = (name: string) => (props: any): Node => {
+const tag = (name: string, empty = false) => (props: any): Node => {
   const node = element(name)
   spread(node, props)
-  if (props && 'children' in props) insert(node, () => props.children)
+  if (!empty && props && 'children' in props) insert(node, () => props.children)
   return node
 }
 
@@ -18,10 +18,10 @@ export const Text = tag('text')
 export const Scroll = tag('scroll')
 export const Overlay = tag('overlay')
 export const Canvas = tag('canvas')
-export const Video = tag('video')
+export const Video = tag('video', true)
 export const Image = Object.assign((props: any) => tag('image')(props), ImageApi)
 const no = () => Promise.resolve(false)
-export const WebView = Object.assign(tag('webview'), { available: no, inputAvailable: no, evaluateAvailable: no })
+export const WebView = Object.assign(tag('webview', true), { available: no, inputAvailable: no, evaluateAvailable: no })
 
 /** 着色器：微信没有接口。效果类的照常显示里面的内容。 */
 const shader = (name: string) => (props: any) => {
@@ -49,9 +49,25 @@ export function nativeComponent(name: string, spec: { props: readonly string[]; 
     return node
   }
 }
-export const gpuView = (name: string) => () => {
-  warnOnce('gpuView', `小程序平台没有 GPU 视图：${name} 显示为空`)
-  return element('view')
+/** 样式和子节点照常显示；应用可以在 `onError` 里换成别的内容。 */
+export function gpuView(name: string, spec?: { props?: readonly string[]; events?: readonly string[] }) {
+  const heard = (spec?.events || []).map((event) => `on${event[0].toUpperCase()}${event.slice(1)}`)
+  const own = Object.fromEntries([...(spec?.props || []), ...heard, 'children'].map((key) => [key, 1]))
+  return (props: any): Node => {
+    warnOnce('gpuView', `小程序平台没有 GPU 视图：${name} 不会画出来`)
+    const node = element('view')
+    spread(node, props, { ...own, onError: 1 })
+    if (props && 'children' in props) insert(node, () => props.children)
+    // 渲染器自己也叫 `onError` 的，不归这里管。
+    let told = !!own.onError
+    effect(() => {
+      const onError = told ? null : props?.onError
+      if (typeof onError !== 'function') return
+      told = true
+      untracked(() => onError({ message: `No GPU renderer is registered as \`${name}\`` }))
+    })
+    return node
+  }
 }
 export function nativeModule(specifier: string): any {
   throw Object.assign(new ReferenceError(`小程序平台没有原生模块 ${specifier}：用 nsh/host 调用微信接口`), { code: 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' })

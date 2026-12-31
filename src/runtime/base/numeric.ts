@@ -6,7 +6,8 @@ const digitsOf = (x: number) => {
   let d = 0
   // 两端相减会带一点误差。相对误差有上限，时间戳上的一毫秒才算数。
   const slack = () => Math.max(Math.min(Math.max(1e-9 * v, 1e-9), 1e-6), 4 * Number.EPSILON * v)
-  while (d < 10 && Math.abs(v - Math.round(v)) > slack()) {
+  // 很小的步长还没有出现第一个数字时，不当作误差。
+  while (d < 10 && v && (v < 0.5 || Math.abs(v - Math.round(v)) > slack())) {
     v *= 10
     d++
   }
@@ -77,7 +78,13 @@ export function parse(text: string): number | null {
   const v = Number(t)
   return Number.isFinite(v) ? v : null
 }
-export const numberText = (v: number) => (v === 0 ? '0' : String(v))
+/** 完整写出来，不用 `1e-7` 这样的写法。 */
+export function numberText(v: number) {
+  if (v === 0) return '0'
+  const [, sign, first, rest = '', exp] = /^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(String(v)) || []
+  if (!exp) return String(v)
+  return sign + (+exp < 0 ? '0.' + '0'.repeat(-exp - 1) + first + rest : first + rest.padEnd(+exp, '0'))
+}
 export const clampTo = (v: number, min: number | null, max: number | null) => {
   const low = min === null ? v : Math.max(v, min)
   return max === null ? low : Math.min(low, max)
@@ -88,16 +95,16 @@ export function stepped(text: string, up: boolean, step: number, min: number | n
   const fraction = (t: string) => t.split('.')[1]?.length || 0
   const current = parse(text)
   let next = (current ?? 0) + (up ? step : -step)
-  let digits = Math.max(fraction(text.trim()), fraction(String(step)))
+  let digits = Math.max(fraction(text.trim()), fraction(numberText(step)))
   if (min !== null && next < min) {
     next = min
-    digits = Math.max(digits, fraction(String(min)))
+    digits = Math.max(digits, fraction(numberText(min)))
   }
   if (max !== null && next > max) {
     next = max
-    digits = Math.max(digits, fraction(String(max)))
+    digits = Math.max(digits, fraction(numberText(max)))
   }
   if (current !== null && !(up ? next > current : next < current)) return null
-  const out = next.toFixed(digits)
+  const out = next.toFixed(Math.min(digits, 100))
   return /^-[0.]+$/.test(out) ? out.slice(1) : out
 }

@@ -7,7 +7,7 @@ import { decodeNamedCharacterReference } from 'decode-named-character-reference'
 import { decodeNumericCharacterReference } from 'micromark-util-decode-numeric-character-reference'
 
 import { parseColor } from '../../style/color.ts'
-import { alignAll, applyPatterns, inlineText, isWrap, pushText, Slugger, widthOfRow, withoutLinksAndImages, type Alert, type Align, type Block, type Cell, type Code, type Custom, type Extension, type Inline, type Item, type Length, type Reading } from './model.ts'
+import { alignAll, applyPatterns, fillRow, inlineText, isWrap, pushText, Slugger, widthOfRow, withoutLinksAndImages, type Alert, type Align, type Block, type Cell, type Code, type Custom, type Extension, type Inline, type Item, type Length, type Reading } from './model.ts'
 
 const words = (text: string) => new Set(text.split(/\s+/))
 const BLOCKS = words('address article aside blockquote center dd details dialog dir div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li main menu nav ol p pre search section summary table ul')
@@ -339,12 +339,11 @@ class Reader {
     if (headed && !head) return
     const columns = Math.max(0, ...[...(head ? [head] : []), ...read].map((r) => widthOfRow(r.cells)))
     if (!columns) return
-    const pad = (row: Cell[]) => [...row, ...Array.from({ length: columns - widthOfRow(row) }, () => ({ content: [] }))]
     const align = Array.from({ length: columns }, (_, i): Align => {
       const own = head?.align[i] ?? 'none'
       return own === 'none' ? read[0]?.align[i] ?? 'none' : own
     })
-    this.push(flow, { type: 'table', align, head: head?.cells.length ? pad(head.cells) : [], rows: read.map((r) => pad(r.cells)) })
+    this.push(flow, { type: 'table', align, head: head?.cells.length ? fillRow(head.cells, columns) : [], rows: read.map((r) => fillRow(r.cells, columns)) })
   }
   row(n: Node): { cells: Cell[]; align: Align[] } {
     const out = { cells: [] as Cell[], align: [] as Align[] }

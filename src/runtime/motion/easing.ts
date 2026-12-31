@@ -79,6 +79,14 @@ export function ease(easing: EasingValue | undefined, p: number): number {
   return curveIn(curve, p, param)
 }
 
+/** 曲线在 `p` 处有多陡：进度每走 1，输出走多少。 */
+export function easeSlope(easing: EasingValue | undefined, p: number): number {
+  // 台阶之间是不动的。
+  if (typeof easing === 'object' && 'steps' in easing) return 0
+  const [a, b] = [Math.max(0, p - 1e-4), Math.min(1, p + 1e-4)]
+  return (ease(easing, b) - ease(easing, a)) / (b - a)
+}
+
 /** 倒着放：`1 - e(1 - t)`。 */
 export function reversed(easing: EasingValue): EasingValue {
   if (easing === 'easeIn') return 'easeOut'

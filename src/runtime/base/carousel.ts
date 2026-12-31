@@ -246,12 +246,15 @@ class Carousel_ {
       this.recenterLater()
     } else if (found.cycle) this.recenter()
     const { index } = found
-    this.placed = index
     const given = untracked(this.given)
-    if (this.answered) {
-      this.answered = false
-      if (given !== undefined && Math.min(given, untracked(this.count) - 1) === index) return this.pending.set(null)
-    } else if (index === untracked(this.shown)) return
+    const { answered } = this
+    this.answered = false
+    // 最后几张停在同一个位置：现在显示的那一张留着，不换成其中的第一张。
+    const kept = answered ? given && Math.min(given, untracked(this.count) - 1) : untracked(this.shown)
+    const { snaps } = untracked(this.track)
+    const stays = snaps[kept] !== undefined && firstAt(snaps, kept) === index
+    this.placed = stays ? kept : index
+    if (stays) return answered ? this.pending.set(null) : undefined
     if (given === undefined) this.own.set(index)
     else this.pending.set(index)
     this.props.onChange?.({ index })

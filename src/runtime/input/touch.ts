@@ -6,9 +6,9 @@ import { chainOf, contains, elementOf, emit, listens, type Node } from '../core/
 import { grip, live, setStates, touch, tracksPress, env } from '../core/tree.ts'
 import { STATE } from '../style/tailwind.ts'
 import { AnimatedValue } from '../motion/animated.ts'
-import { leftOf, pinched, zoomable } from './scroll.ts'
+import { leftOf, letGo, pinched, zoomable } from './scroll.ts'
 import { measureAll } from '../services/measure.ts'
-import { dispatchTouch, grabs, hearsTouches, setBlock, type Phase, type Point, holds } from './responder.ts'
+import { dispatchTouch, grabs, hearsTouches, setBlock, setEndPresses, type Phase, type Point, holds } from './responder.ts'
 
 /** 按住这么久弹出菜单（`__hold`，不影响里面能点的）。 */
 const HOLD_MS = 400
@@ -88,7 +88,7 @@ interface Finger {
   chain: Node[]; press: Node | null; long: Node | null; clicks: number
   pan: Node | null; panScrolls: Node[]; gate: Node | null; gateScrolls: Node[]; gateState: number; pinch: Node | null
   path: Node[]; states: Node[]; samples: [number, number, number][]
-  mode: 'pan' | null; pressed: boolean; longFired: boolean; cancelled: boolean; timer: any; hold: any; locked: Node[]; from: { x?: number; y?: number }; letGo: () => void
+  mode: 'pan' | null; pressed: boolean; longFired: boolean; cancelled: boolean; taken: boolean; timer: any; hold: any; locked: Node[]; from: { x?: number; y?: number }; letGo: () => void
 }
 interface Pair { node: Node; distance: number; angle: number; scale: number; rotation: number; fromScale: number; fromAngle: number; samples: [number, number, number][] }
 
@@ -202,8 +202,8 @@ export const touches = {
     if (again('tap', e)) return
     const f = now() - liftedAt < TAP_MS ? last : null
     last = null
-    // 长按、拖动之后的 tap 不算点击。
-    if (f && (f.longFired || f.mode || f.cancelled)) return
+    // 长按、拖动、手势被外面拿走之后的 tap 不算点击。
+    if (f && (f.longFired || f.mode || f.cancelled || f.taken)) return
     const chain = f?.chain.length ? f.chain : chainAt(id)
     if (!chain.length) return
     batch(() => {
@@ -213,7 +213,7 @@ export const touches = {
       const at = f ? { x: f.x, y: f.y, clicks: f.clicks } : { x: e.detail?.x || 0, y: e.detail?.y || 0, clicks: 1 }
       lastTap = { node: press, x: at.x, y: at.y, t: now(), clicks: at.clicks }
       // 一般在抬手之前就量好了：直接发，微信有些接口只能在点击事件里调用。
-      ordered(() => batch(() => press.mounted && emit(press, 'onPress', pressEvent(press, at))))
+      ordered(() => batch(() => press.mounted && !f?.taken && emit(press, 'onPress', pressEvent(press, at))))
     })
   },
 }
@@ -236,7 +236,7 @@ function down(chain: Node[], t: any, letGo: () => void) {
     pinch: chain.find((n) => pinches(n) || rotates(n)) || null,
     path: chain.filter(hearsTouches),
     states: chain.filter((n) => !n.props.disabled && tracksPress(n)),
-    samples: [[time, x, y]], mode: null, pressed: false, longFired: false, cancelled: false, timer: null, hold: null, locked: [], from: {}, letGo,
+    samples: [[time, x, y]], mode: null, pressed: false, longFired: false, cancelled: false, taken: false, timer: null, hold: null, locked: [], from: {}, letGo,
   }
   // 按在能点的节点上时，外面的不变成按下的样子。
   if (press) f.states = f.states.filter((n) => contains(press, n) || !listens(n, ...TAPS))
@@ -384,6 +384,7 @@ function lock(f: { locked: Node[] }, host: Node) {
   for (const n of chainOf(host)) {
     if (n.tag !== 'scroll' || !n.own || n.own.locked) continue
     n.own.locked = true
+    letGo(n)
     f.locked.push(n)
     touch(n)
   }
@@ -398,6 +399,15 @@ const held = { locked: [] as Node[] }
 setBlock((node, on) => {
   unlock(held)
   if (node && on) lock(held, node)
+})
+
+setEndPresses((node) => {
+  for (const f of new Set(last ? [...fingers.values(), last] : fingers.values())) {
+    if (f.long && contains(node, f.long)) clearTimeout(f.timer)
+    if (!f.press || !contains(node, f.press)) continue
+    f.taken = true
+    release(f)
+  }
 })
 
 /** 手势里面的滚动区还能往这个方向滚，就让它滚。 */

@@ -2,6 +2,7 @@
 
 import type { Mark, Node } from 'prosemirror-model'
 import type { Dom } from './dom.ts'
+import { MAX_COLSPAN, MAX_ROWSPAN } from './grid.ts'
 import type { Attr, Spec } from './schema.ts'
 
 /** 不从同名的 HTML 属性读写，由 `toDOM` 自己写。 */
@@ -22,7 +23,7 @@ function codeLanguage(pre: Dom): string | null {
 export const imageSpec = (inline: boolean): Spec => ({
   group: 'block', ...(inline ? { inline: true, group: 'inline' } : {}), draggable: true, render: 'image',
   attrs: { src: own(), alt: own(null), title: own(null), width: own(null), height: own(null) },
-  toDOM: ['img', { src: { attr: 'src' }, alt: { attr: 'alt' }, title: { attr: 'title' } }],
+  toDOM: ['img', { src: { attr: 'src' }, alt: { attr: 'alt' }, title: { attr: 'title' }, width: { attr: 'width' }, height: { attr: 'height' } }],
   parseDOM: [{ tag: 'img[src]', getAttrs: (img: Dom) => Object.fromEntries(['src', 'alt', 'title', 'width', 'height'].map((k) => [k, img.getAttribute(k)])) }],
 })
 
@@ -111,7 +112,7 @@ export const DETAILS: Record<string, Spec> = {
 export const firstRowWidths = (table: Node): (number | null)[] => {
   const out: (number | null)[] = []
   table.firstChild?.forEach((cell) => {
-    for (let i = 0; i < (cell.attrs.colspan || 1); i++) out.push(cell.attrs.colwidth?.[i] || null)
+    for (let i = 0; i < Math.min(cell.attrs.colspan || 1, MAX_COLSPAN); i++) out.push(cell.attrs.colwidth?.[i] || null)
   })
   return out
 }
@@ -131,10 +132,10 @@ export function tableSpec(options: any): Spec {
 }
 const alignOf = (value: any) => (['left', 'right', 'center'].includes(String(value || '').trim().toLowerCase()) ? String(value).trim().toLowerCase() : null)
 function cellAttrs(el: Dom) {
-  const span = (name: string) => (/^\s*\d+\s*$/.test(el.getAttribute(name) || '') ? Math.max(1, +el.getAttribute(name)) : 1)
+  const span = (name: string, most: number) => (/^\s*\d+\s*$/.test(el.getAttribute(name) || '') ? Math.min(Math.max(1, +el.getAttribute(name)), most) : 1)
   const raw = el.getAttribute('data-colwidth') ?? el.getAttribute('colwidth')
   const widths = raw === null ? [] : raw.split(',').map((w) => +w || 0)
-  return { colspan: span('colspan'), rowspan: span('rowspan'), colwidth: widths.some((w) => w > 0) ? widths : null, align: alignOf(el.style.getPropertyValue('text-align')) || alignOf(el.getAttribute('align')) }
+  return { colspan: span('colspan', MAX_COLSPAN), rowspan: span('rowspan', MAX_ROWSPAN), colwidth: widths.some((w) => w > 0) ? widths : null, align: alignOf(el.style.getPropertyValue('text-align')) || alignOf(el.getAttribute('align')) }
 }
 const cell = (tag: string, role: string): Spec => ({
   content: 'block+', isolating: true, tableRole: role, attrs: { colspan: quiet(1), rowspan: quiet(1), colwidth: quiet(null), align: quiet(null) },

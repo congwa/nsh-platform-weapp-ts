@@ -20,6 +20,8 @@ export class Node {
   handlers = new Map<string, (...args: any[]) => any>()
   /** 组件库加在应用节点上的处理函数，和应用自己的都运行。 */
   extra: Map<string, ((...args: any[]) => any)[]> | null = null
+  /** 应用的元素放在组件的插槽里：应用自己写的属性，和各个组件给它的（里层的在后面）。 */
+  shared: { app: Record<string, any>; parts: Record<string, any>[] } | null = null
   owner: Owner | null = getOwner()
   /** `STATE` 的组合。 */
   states = 0
@@ -132,18 +134,18 @@ export const isNode = (value: any): value is Node => value instanceof Node
 
 export const listens = (node: Node, ...names: string[]) => names.some((name) => node.hears(name))
 
-/** 发一个事件。返回处理函数的结果。 */
+/** 发一个事件：组件的处理函数先运行，应用的后运行。应用有返回值时以它的为准。 */
 export function emit(node: Node, name: string, ...payload: any[]) {
   const fn = node.handlers.get(name)
   const extra = node.extra?.get(name)
   if (!extra) return fn && listen(node.owner, () => fn(...payload))
   return batch(() => {
-    let result = fn && listen(node.owner, () => fn(...payload))
-    for (const own of extra) {
+    let result: any
+    for (const own of [...extra]) {
       const answer = listen(node.owner, () => own(...payload))
       if (result === undefined) result = answer
     }
-    return result
+    return (fn && listen(node.owner, () => fn(...payload))) ?? result
   })
 }
 

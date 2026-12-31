@@ -155,7 +155,7 @@ export function splitHtml(schema: Schema, body: Dom): Dom {
   const needsText = (dom: Dom) => {
     const type = schema.nodes[rules.find((r) => r.tag && r.node && dom.matches(r.tag))?.node]
     const first = type?.contentMatch.defaultType
-    return !!first?.isTextblock && !type.isTextblock && !type.contentMatch.matchType(picture)
+    return first?.name === 'paragraph' && !type.isTextblock && !type.contentMatch.matchType(picture)
   }
   const walk = (dom: Dom): Dom => {
     const list = split(dom.childNodes)

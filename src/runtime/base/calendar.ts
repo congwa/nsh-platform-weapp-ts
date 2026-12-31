@@ -2,7 +2,7 @@
 
 import { timeParts, readTime, writeTime } from './fields.ts'
 import { dropdown, openState, triggerRef, type Reason } from './popup.ts'
-import { computed, drawn, effect, h, host, look, kept, part, show, signal, texts, untracked, ownState, wire, type Accessor, type Props, named, UNNAMED } from './parts.ts'
+import { computed, drawn, effect, h, host, look, kept, part, show, signal, texts, untracked, wire, type Accessor, type Props, named, UNNAMED } from './parts.ts'
 
 const DAY = 864e5
 const YEARS = 20
@@ -299,15 +299,14 @@ export function DatePicker(props: Props) {
   const sameMoment = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b)
   const current = computed(() => (props.value === undefined ? own() : readMoments(props.value)), { equals: sameMoment })
   const fallback = () => readTime(props.defaultTime) ?? 0
-  // 改过的时间：值还没变时先记着。
-  const edited = signal<{ at: Moment; times: [number, number] } | null>(null)
+  // 改过的时间留到值变了为止：值变回以前的，以前没用上的改动不跟着回来。
+  const held = computed(() => signal<(number | null)[]>([current().start?.[1] ?? null, current().end?.[1] ?? null]))
   const times = computed((): [number, number] => {
-    const [now, e] = [current(), edited()]
-    if (e && sameMoment(e.at, now)) return e.times
-    const from = now.start?.[1] ?? fallback()
-    return [from, now.end?.[1] ?? from]
+    const [start, end] = held()()
+    const from = start ?? fallback()
+    return [from, end ?? from]
   })
-  const setTimes = (t: [number, number]) => edited.set({ at: untracked(current), times: t })
+  const setTimes = (t: [number, number]) => untracked(held).set(t)
   const date = computed(() => shaped(picked(current().range, current().start?.[0] ?? null, current().end?.[0] ?? null), !!props.range), { equals: samePick as any })
   const editsTime = computed(() => !!props.timePrecision && !props.range)
   effect(() => {
@@ -398,10 +397,9 @@ export function DatePicker(props: Props) {
     props, { skip: { disabled: 1, ...UNNAMED } },
     wire(() => props.trigger, (n) => {
       ref.node.set(n)
-      const state = ownState(n)
       return {
         ...ref.own, role: 'combobox', ...named(props), disabled: () => !enabled(), __expanded: () => isOpen(),
-        accessibilityState: () => ({ ...state, ...props.accessibilityState, expanded: isOpen(), hasPopup: true, disabled: !enabled() }), accessibilityValue: written,
+        accessibilityState: () => ({ ...props.accessibilityState, expanded: isOpen(), hasPopup: true, disabled: !enabled() }), accessibilityValue: written,
         onPress: () => void (untracked(enabled) && open.request(!untracked(isOpen), 'triggerPress')),
       }
     }),

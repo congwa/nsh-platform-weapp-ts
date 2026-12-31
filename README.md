@@ -1,16 +1,24 @@
 # nsh-platform-weapp-ts
 
+简体中文 | [English](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0/README.en.md)
+
+> A WeChat Mini Program platform for [Native Shell](https://github.com/longbridge/nsh) (nsh), without WebAssembly. Existing TSX apps keep their UI code. Install with `npm install -g nsh-platform-weapp-ts`, then run `nsh package --target weapp-ts`. Version 0.12.x follows nsh 0.12.0. Not yet run in WeChat DevTools or on real devices. [Read the English documentation](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0/README.en.md).
+
 [Native Shell](https://github.com/longbridge/nsh)（nsh）的微信小程序平台，不使用 WebAssembly：现有的 TSX 应用不改界面代码，用 `nsh package --target weapp-ts` 生成小程序工程。
 
 界面由微信排版（WXSS）。官方的 `nsh/base` 组件只有 Rust 版本，本项目用 TypeScript 按同样的接口和外观实现了一套；应用里的 `import { Button } from "nsh/base"` 不用改。
+
+这是社区项目，不是 Native Shell 官方的包。**还没有在微信开发者工具和真机上运行过**，见[测试](#测试)。
+
+## 对比
 
 另有一个用官方 wasm 引擎的版本：[nsh-platform-weapp](https://github.com/congwa/nsh-platform-weapp)（`--target weapp`）。两个可以同时安装。
 
 | | `weapp-ts`（本项目） | `weapp` |
 | --- | --- | --- |
 | 排版和组件 | 微信排版，组件是 TypeScript | 官方引擎（wasm） |
-| 官方例子 tasks 的主包 | 0.29 MB | 1.49 MB |
-| 官方 gallery | 主包 1.75 MB，三个分包 | 超过限制，不能上传 |
+| 官方例子 tasks 的主包 | 0.31 MB | 1.49 MB |
+| 官方 gallery | 主包 1.50 MB，两个分包 | 超过限制，不能上传 |
 | 和官方的一致性 | 接口相同，行为按官方逐项核对，nsh 更新后要跟着改 | 组件就是官方的 |
 | Rust 应用 | 不支持 | 支持的范围见它的说明 |
 
@@ -19,8 +27,7 @@
 需要 Node 22.18 以上、nsh 0.11.0 以上、基础库 2.21.1 以上，以及[微信开发者工具](https://developers.weixin.qq.com/miniprogram/dev/devtools/download.html)。
 
 ```sh
-git clone https://github.com/congwa/nsh-platform-weapp-ts.git
-cd nsh-platform-weapp-ts && npm install && npm link   # 把 nsh-platform-weapp-ts 放进 PATH
+npm install -g nsh-platform-weapp-ts
 
 cd my-app
 nsh package --target weapp-ts --out dist   # 生成小程序工程，用微信开发者工具打开 dist
@@ -30,6 +37,18 @@ nsh test --target weapp-ts                 # 用 nsh 的无界面引擎运行应
 ```
 
 开发者工具要在“设置 → 安全”里打开服务端口。命令行工具不在默认位置时，用 `WECHAT_DEVTOOLS_CLI` 指定。
+
+## 版本
+
+版本号的前两位和对应的官方 nsh 相同，第三位由本项目自己递增，不一定等于官方的第三位：例如本项目的 0.11.1 对照的是官方 0.11.0。
+
+| 本项目 | 对照的官方版本 | 说明 |
+| --- | --- | --- |
+| 0.12.0 | 0.12.0（[`7b4d3a7`](https://github.com/longbridge/nsh/tree/v0.12.0)） | 跟进官方 0.12.0，改动见 [`CHANGELOG.md`](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.12.0/CHANGELOG.md) |
+| 0.11.1 | 0.11.0（[`02c8f4f`](https://github.com/longbridge/nsh/tree/v0.11.0)） | npm 上的第一个版本；增加英文说明，运行时代码和 0.11.0 相同 |
+| 0.11.0 | 0.11.0（[`02c8f4f`](https://github.com/longbridge/nsh/tree/v0.11.0)） | 只在 GitHub 上 |
+
+0.12.0 用 nsh 0.11.0、0.11.1、0.12.0 的命令行各跑过一遍应用测试，都通过。组件的行为以官方 0.12.0 为准，应用还在用 0.11 的命令行时也一样。
 
 ## 配置
 
@@ -129,21 +148,21 @@ const Meter = nativeComponent<{ value: number }, { change: { value: number } }>(
 
 - **更新**：节点变了哪个字段，就只发那个字段；同一轮里的修改合成一次 `setData`。子节点的内容和先后分开存，增删、挪动时只发变了的内容和一张顺序表。
 - **页面**：铺满窗口的 `NavStack` 每压入一屏打开一个原生页面，返回手势由微信处理。微信最多 10 层，超过 9 层的屏画在最上面的页面里。
-- **分包**：组件按文件拆分，没有用到的不进包。`lazy(() => import(…))` 的页面在主包放不下时进分包，用 `require.async` 加载。
+- **分包**：组件按文件拆分，没有用到的不进包。`lazy(() => import(…))` 的页面在主包放不下时进分包，用 `require.async` 加载；共用代码多的页面放进同一个分包。
 - **代码编辑器、富文本、终端**：文字按行画成节点，光标和选区自己画，输入由一个看不见的输入框接收。富文本的文档模型用 ProseMirror。
 - **正则**：部分安卓微信不认识 `\p{…}`，加载时就报错，整个小程序打不开。打包时把这些字面量改成运行时构造，引擎不认识就用附带的码位表；没有用到的应用不带。`weapp/` 里的文件原样复制，有这种写法时给出警告。
 - **长列表**：`List`、`DataTable`、`Tree`、编辑器只建看得见的行，滚动时重用。`Scroll` 里直接排 1000 行，第一次要发约 1 MB，长列表用 `List`（38 KB）。
 
 ## 包体积
 
-nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
+nsh 0.12.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 
 | 应用 | 代码 | 主包 | 分包 |
 | --- | --- | --- | --- |
-| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.22 MB | 0.30 MB | — |
-| [`test/apps/kit`](test/apps/kit) | 0.31 MB | 0.39 MB | 2 KB |
-| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.82 MB | 1.90 MB | — |
-| 官方 gallery（几乎用到全部组件） | 3.57 MB | 1.77 MB | 1.66 MB、0.59 MB、33 KB |
+| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.23 MB | 0.31 MB | — |
+| [`test/apps/kit`](test/apps/kit) | 0.32 MB | 0.39 MB | 2 KB |
+| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.86 MB | 1.94 MB | — |
+| 官方 gallery（几乎用到全部组件） | 3.74 MB | 1.50 MB | 1.81 MB、1.09 MB |
 
 占得多的是：公式的字形 0.74 MB，富文本 0.32 MB，代码高亮。用到这些时把页面写成 `lazy`。
 
@@ -153,7 +172,7 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 | --- | --- | --- |
 | Rust 写的应用 | 不支持 | 本项目只有 TypeScript 的组件 |
 | `Shader`、`ShaderEffect`、屏幕特效 | 只显示里面的内容 | 着色器是 WGSL，小程序没有 WebGPU |
-| `gpuView` | 显示为空 | 同上 |
+| `gpuView` | 样式和子节点照常显示，画面不画，`onError` 调用一次 | 同上 |
 | 写在界面里的 `WebView` | 显示为空，用 `openUrl` 在单独的页面打开 | `<web-view>` 只能铺满页面 |
 | `fetch` 的 `PATCH` | 报错 | `wx.request` 不能发 |
 | `response.body` | 应用读了 `.body`，或请求头 `Accept` 是 `text/event-stream` 时分块到达；不支持分块的基础库整段到达。流式的请求体先读完再发 | 分不分块要在发请求时定下，微信不能暂停接收 |
@@ -174,6 +193,10 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 | 输入框的 `onCaretMove`、`onPaste`、`onCompositionChange` | 不触发 | WebView 渲染下微信的输入框没有这些事件（组字事件只有 Skyline 有） |
 | 输入框的 `onSelectionChange` | 输入时报告光标位置；只移动光标、只改选区时不报告 | 微信的选区事件只有 Skyline 有 |
 | 硬件键盘、`keymap`、`ShortcutInput` | 按键不触发，不能录快捷键 | 手机上的微信不报告按键；PC 端有 `wx.onKeyDown`，还没有接入，见[计划](docs/plan.md) |
+| 代码编辑器里要按键的操作：逐词接受行内补全、用上下键选代码片段的选项 | 不起作用；点选可用 | 小程序收不到键盘按键 |
+| `DataTable` 复制选中的区域 | 只有制表符分隔的文字，没有 HTML 表格 | `wx.setClipboardData` 只能写文字 |
+| 输入框的 `spellCheck`、`autoCorrect`，`keyboardType="ascii-capable"` | 不起作用 | 微信的输入框没有对应的属性 |
+| `accessibilityLevel`、分隔条的方向 | 不传给读屏 | WXML 里没有写 `aria-level`、`aria-orientation` |
 | `contextMenu`（0.11.0 叫 `selectionMenu`，两个名字都收） | 没有右键菜单 | 小程序收不到右键 |
 | `Scrollbar.setTheme`、`scrollbar={外观}` | 不改变滚动条；要自己的样子，另放一个 `<Scrollbar>` | 滚动区自带的滚动条由微信画 |
 | `tooltip` | `<Tooltip open>` 才显示，别的内容不显示 | 触摸屏没有悬停，官方在手机上也不显示 |
@@ -198,15 +221,16 @@ npm run test:app    # 打包 test/apps，在无界面的 Chrome 里操作（需�
 
 `test:app` 用微信开源的组件框架 [glass-easel](https://github.com/wechat-miniprogram/glass-easel) 运行生成的工程，`wx` 是假的。
 
-组件和接口按官方主干的 [`4e741f256`](https://github.com/longbridge/nsh/commit/4e741f256716fbb9c966176b28bff2fa3acf8247) 核对，每个相关提交的结论在 [`docs/upstream.md`](docs/upstream.md)。应用用 nsh 0.11.0 就能打包，有两处要注意：
+组件和接口按官方 [0.12.0](https://github.com/longbridge/nsh/releases/tag/v0.12.0) 核对，每个相关提交的结论在 [`docs/upstream.md`](docs/upstream.md)。应用用 nsh 0.11.0 就能打包，有两处要注意：
 
-- 富文本里的图片默认自成一段，和主干相同；0.11.0 是排在文字里。要排在文字里，写 `StarterKit.configure({ image: { inline: true } })`。
+- 富文本里的图片默认自成一段，和 0.12.0 相同；0.11.0 是排在文字里。要排在文字里，写 `StarterKit.configure({ image: { inline: true } })`。
 - 从 `nsh/base` 导入 `RichDecorationViewProps`，要用比 0.11.0 新的 nsh，0.11.0 的命令行不认识这个名字。
 
 在这个环境里和官方核对过：
 
-- 官方兼容用例（`4e741f256`）：8 组 6273 步，5749 步一致，524 步不同。不同的是上表里的能力、行内文字和折行的位置、收不到的按键，以及时间只精确到毫秒（`performance.now()`）。`roving-direction` 要方向键，没有运行。
+- 官方兼容用例（12 月 25 日的主干 `4e741f256`，0.12.0 新增和改过的用例还没有运行）：8 组 6273 步，5749 步一致，524 步不同。不同的是上表里的能力、行内文字和折行的位置、收不到的按键，以及时间只精确到毫秒（`performance.now()`）。`roving-direction` 要方向键，没有运行。
 - 官方 0.11.0 的 gallery：手机宽度 77 页、1024 宽 76 页、48 组交互，逐张比较截图。版式和内容相同；不同的地方是上表里的能力、随机数据、几像素的行高差、惯性滚动停下的位置，以及文字折行：折行后的气泡按最大宽度占位，很窄的栏里长词断开的位置不同。
+- 官方 0.12.0 的 gallery：手机宽度 77 页都能打开，没有报错；和跟进 0.12.0 之前的画面逐张比较，只有实时数据和动画不同。没有和官方 0.12.0 的网页版比较。
 - 正则：在不认识 `\p{…}` 的模拟环境里，带编辑器和文档的应用能打开、能操作。
 - 富文本：70 组按键（打字、回车、退格、Markdown 快捷输入）的结果逐字相同，已收进 [`test/app/typing.json`](test/app/typing.json)。
 

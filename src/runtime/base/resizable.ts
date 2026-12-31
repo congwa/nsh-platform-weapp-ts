@@ -191,11 +191,16 @@ export function ResizablePanelGroup(props: Props) {
       state.set('idle')
       group.end()
     }
+    /** 系统收走了手指：回到开始时的大小，不通知。 */
+    const cancel = () => {
+      if (untracked(state) === 'dragging') group.move(0)
+      finish()
+    }
     effect(() => void (props.disabled && untracked(finish)))
     const styled = () => props.handleThumbClass != null || props.handleThumbStyle != null
     return part(
       {
-        role: 'adjustable', accessibilityLabel: () => props.handleAccessibilityLabel, hitSlop: () => (axis() === 'horizontal' ? { left: SLOP, right: SLOP } : { top: SLOP, bottom: SLOP }),
+        role: 'splitter', accessibilityLabel: () => props.handleAccessibilityLabel, hitSlop: () => (axis() === 'horizontal' ? { left: SLOP, right: SLOP } : { top: SLOP, bottom: SLOP }),
         __states: () => bits({ pressed: state() !== 'idle' }),
         __base: () => (axis() === 'horizontal'
           ? { position: 'absolute', top: 0, bottom: 0, left: line().at - REACH - LINE / 2, width: LINE + 2 * REACH, flexDirection: 'row', justifyContent: 'center' }
@@ -214,7 +219,7 @@ export function ResizablePanelGroup(props: Props) {
         },
         onResponderTerminationRequest: () => false,
         onResponderRelease: finish,
-        onResponderTerminate: finish,
+        onResponderTerminate: cancel,
         onPress: (e: any) => void (e?.clickCount === 2 && !untracked(() => props.disabled) && group.reset(index())),
       },
       part(

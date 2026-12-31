@@ -1,11 +1,11 @@
 // `nsh/desktop`：小程序没有窗口，和官方的手机平台一样：`isAvailable` 是 false，`<Window>` 打开时显示里面的内容。
 
 import { cleanup, renderEffect, signal, untracked } from '../core/reactive.ts'
-import { component } from '../core/rt.ts'
 import { unavailable } from '../services/config.ts'
 import { allows, refused } from '../services/access.ts'
 import { setTitle } from '../services/host.ts'
 import { showDialog } from '../services/dialogs.ts'
+import { inWindow } from './keymap.ts'
 
 export const isAvailable = false
 const never = () => () => {}
@@ -26,11 +26,7 @@ export const Window = Object.assign(
     cleanup(() => untracked(titled) === me && titled.set(null))
     if (typeof props.ref === 'function') props.ref(main)
     renderEffect(() => void (titled() === me && isOpen(props) && props.title != null && setTitle(String(props.title))))
-    return () => {
-      if (!isOpen(props)) return null
-      const { children } = props
-      return typeof children === 'function' ? component(children, {}) : children
-    }
+    return () => (isOpen(props) ? inWindow.Provider({ value: true, get children() { return props.children } }) : null)
   },
   {
     open: () => {

@@ -139,3 +139,41 @@ test('矩形树图：分组求和、写错的行、间距和标题', () => {
   const banded = (...values: number[]) => treemapLayout(grow(['g', 'h', 'a', 'b', 'c'], ['', '', 'g', 'g', 'h'], [0, 0, ...values]), { ...options, width: 400, height: 200, top: [20] }).filter((n) => n.depth === 0).map((n) => n.header)
   assert.deepEqual([banded(30, 30, 40), banded(60, 60, 1)], [[20, 20], [0, 0]])
 })
+
+test('图表：很大、很小的数不出错，按各占多少排', () => {
+  for (const [lo, hi] of [[-3e-308, 3e-308], [0, 5e-324], [0, 1e-310], [-1.7e308, 1.7e308]]) assert.deepEqual(ticksOf(linearMap([lo, hi], [0, 100]), 0, 10), { values: [], digits: 0 }, `${lo} ${hi}`)
+  const small = ticksOf(linearMap([0, 1e-300], [0, 100]), 0, 10)
+  assert.equal(small.values.length, 11)
+  assert.doesNotThrow(() => small.values.map((v) => tickText(v, small.digits)))
+  for (const extent of [[0, 1.7e308], [-1.7e308, 1.7e308], [0, 1e-320]] as [number, number][])
+    for (const most of [1, 5, 10]) {
+      const [a] = align(extent, [0, 1], most) || []
+      if (a) assert.ok(Number.isFinite(a.domain[1] - a.domain[0]) && a.step > 0)
+    }
+  assert.equal(align([0, 1.7e308], [0, 1], 5), null)
+
+  const flows = (unit: number) => flow(6, [[0, 3, 3 * unit], [0, 4, unit], [1, 3, 2 * unit], [2, 4, 4 * unit], [3, 5, 5 * unit], [4, 5, 0.5 * unit]], { width: 400, height: 300 }) as any
+  const plain = flows(1)
+  for (const unit of [1e39, 1e300, 1e-60, 1e-300, 1e-310]) flows(unit).nodes.forEach((n: any, i: number) => {
+    near(n.y0, plain.nodes[i].y0, `${unit}`)
+    near(n.y1, plain.nodes[i].y1, `${unit}`)
+  })
+  const crowded: [number, number, number][] = []
+  for (let i = 0; i < 64; i++) crowded.push([i, 64 + ((i * 7) % 32), Number.MAX_VALUE / (1 + (i % 5))], [64 + (i % 32), 96 + ((i * 5) % 48), 1e-3 * i])
+  const { nodes, links } = flow(144, crowded, { width: 400, height: 300 }) as any
+  for (const x of [...nodes, ...links]) assert.ok(Number.isFinite(x.y0) && Number.isFinite(x.y1))
+})
+
+test('矩形树图：数值悬殊、嵌套很深也画得出来', () => {
+  for (const values of [[1e308, 1e-100, 1e-100], [1e-100, 1e-100, 1e308], [1e308, 1e-100, 1e308, 1e-100, 1e-100]])
+    for (const [w, h] of [[600, 400], [400, 600]]) assert.ok(squarify(values, [0, 0, w, h], 1).flat().every(Number.isFinite))
+  const options: TreemapOptions = { width: 100, height: 50, ratio: 1, byValue: true, inner: [], outer: [], top: [] }
+  assert.equal(treemapLayout(grow(['a', 'b', 'c'], ['', '', ''], [1e308, 1e-100, 1e-100]), options).length, 1)
+  assert.equal(grow(['a', 'b', 'c'], ['', 'a', 'a'], [0, 1.7e308, 1.7e308]).value[0], Number.MAX_VALUE)
+
+  const deep = 50000
+  const tree = grow(Array.from({ length: deep }, (_, i) => String(i)), Array.from({ length: deep }, (_, i) => (i ? String(i - 1) : '')), Array.from({ length: deep }, (_, i) => (i === deep - 1 ? 3 : 0)))
+  assert.ok(tree.value.every((v) => v === 3))
+  const all = treemapLayout(tree, options)
+  assert.deepEqual([all.length, all[62].group, all[63].group], [64, true, false])
+})

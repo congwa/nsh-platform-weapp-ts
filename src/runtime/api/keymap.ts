@@ -1,5 +1,6 @@
 // `keymap`：小程序收不到按键。登记、查询和显示用的接口照官方的规则做，应用里共用的代码不用改。
 
+import { context } from '../core/reactive.ts'
 import { type } from '../services/check.ts'
 
 interface Keystroke { mods: Set<string>; key: string }
@@ -69,6 +70,8 @@ function add(keystroke: string, action: any, context?: string) {
   const keys = plain(parse(keystroke))
   return () => void actions.set(`${context ?? ''}\n${keys}`, { keys, name, context })
 }
+/** 在 `<Window>` 里面。 */
+export const inWindow = context(false)
 const plainObject = (value: any) => value === undefined || value === null || typeof value === 'object'
 export const keymap = {
   bind(first: any, second?: any, third?: any): any {
@@ -78,6 +81,9 @@ export const keymap = {
     if (!plainObject(options)) throw type('keymap.bind：选项要是对象')
     if (!table && (typeof second === 'string' || second === null)) return add(String(first), second, options?.context)()
     if (![undefined, 'always', 'notEditing'].includes(options?.when)) throw type('keymap.bind：`when` 要是 "always" 或 "notEditing"')
+    if (![undefined, 'app', 'window'].includes(options?.scope)) throw type('keymap.bind：`scope` 要是 "app" 或 "window"')
+    if (typeof options?.overFocused === 'string' && options.overFocused !== 'pointer') throw type('keymap.bind：`overFocused` 要是布尔值或 "pointer"')
+    if (options?.scope === 'window' && !inWindow()) throw type('keymap.bind：`scope: "window"` 要写在 <Window> 里面的组件里，或者用 "app"')
     for (const [keystroke, handler] of table ? Object.entries(first) : [[String(first), second]]) {
       if (typeof handler !== 'function') throw type(`keymap.bind：${JSON.stringify(keystroke)} 要给函数`)
       parse(keystroke)

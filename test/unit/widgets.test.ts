@@ -1,17 +1,20 @@
 // 组件的行为：列表、停靠区、颜色、数据表、验证码、循环动画。挂在一棵真的树上，视图层是假的。
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
 import { beforeEach, test } from 'node:test'
 import './setup.ts'
-import { Carousel, CarouselContent, CarouselItem } from '../../src/runtime/base/carousel.ts'
-import { Calendar } from '../../src/runtime/base/calendar.ts'
+import { Carousel, CarouselContent, CarouselItem, CarouselPaginationItem } from '../../src/runtime/base/carousel.ts'
+import { Calendar, DatePicker } from '../../src/runtime/base/calendar.ts'
 import { ColorPicker, ColorSlider } from '../../src/runtime/base/color.ts'
 import { DockArea } from '../../src/runtime/base/dock/index.ts'
-import { Pagination } from '../../src/runtime/base/controls.ts'
+import { Button, Pagination } from '../../src/runtime/base/controls.ts'
 import { OtpInput, Slider } from '../../src/runtime/base/fields.ts'
 import { AvatarGroup, Collapsible } from '../../src/runtime/base/disclosure.ts'
-import { Command } from '../../src/runtime/base/listbox.ts'
-import { Tooltip } from '../../src/runtime/base/overlays.ts'
+import { Combobox, Command, fold, Select } from '../../src/runtime/base/listbox.ts'
+import { Range, numberText, stepped } from '../../src/runtime/base/numeric.ts'
+import { Popover, Tooltip } from '../../src/runtime/base/overlays.ts'
 import { part } from '../../src/runtime/base/parts.ts'
+import { ResizablePanel, ResizablePanelGroup } from '../../src/runtime/base/resizable.ts'
 import { DataTable } from '../../src/runtime/base/table.ts'
 import { ToastStack } from '../../src/runtime/base/toast.ts'
 import { elementOf, emit, Node, walk } from '../../src/runtime/core/node.ts'
@@ -22,9 +25,14 @@ import { List } from '../../src/runtime/elements/list.ts'
 import { fields } from '../../src/runtime/elements/input.ts'
 import '../../src/runtime/elements/scroll.ts'
 import { scrolls } from '../../src/runtime/input/scroll.ts'
+import { touches } from '../../src/runtime/input/touch.ts'
 import { measureAll, remeasure } from '../../src/runtime/services/measure.ts'
 import { placeBox } from '../../src/runtime/elements/surfaces.ts'
+import { common } from '../../src/runtime/elements/view.ts'
 import '../../src/runtime/elements/view.ts'
+import { createNavStack, NavPage, NavStack } from '../../src/runtime/api/navigation.ts'
+import { safeArea } from '../../src/runtime/core/env.ts'
+import { config } from '../../src/runtime/services/config.ts'
 import { Animated, createAnimatedValue, createMotion } from '../../src/runtime/motion/animated.ts'
 
 const sleep = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -606,4 +614,357 @@ test('组合动画：每一步从上一步该结束的时刻算起，停顿、�
   } finally {
     host.setData = quick
   }
+})
+
+test('走马灯：最后几张停在同一个位置，要去的那一张到了还是它；划走再回来算其中的第一张', async () => {
+  for (const controlled of [false, true]) {
+    page.children.length = 0
+    let scroller!: Node
+    const dots: Node[] = []
+    const changes: number[] = []
+    const index = signal(0)
+    rectOf = (node, name) => {
+      const at = scroller?.own?.offset.x || 0
+      if (name === 'w') return box(-at, 0, 500, 50)
+      const i = scroller?.children.indexOf(node) ?? -1
+      return i >= 0 ? box(100 * i - at, 0, 100, 50) : box(0, 0, 300, 50)
+    }
+    show(() => Carousel(Object.defineProperties({
+      onChange: (e: any) => { changes.push(e.index); index.set(e.index) },
+      get children() {
+        scroller = CarouselContent({ children: [0, 1, 2, 3, 4].map((i) => CarouselItem({ children: String(i) })) }) as Node
+        return [scroller, [0, 1, 2, 3, 4].map((i) => (dots[i] = CarouselPaginationItem({ index: i }) as Node))]
+      },
+    }, controlled ? { index: { get: () => index() } } : {})))
+    await settled()
+    await sleep(80)
+    const chosen = () => dots.findIndex((n) => (n.props.accessibilityState as any)?.selected)
+    const rest = async (x: number, dragged = true) => {
+      if (dragged) scrolls.dragStart(scroller)
+      scrolls.scrolled(scroller, { scrollLeft: x, scrollTop: 0, scrollWidth: 500, scrollHeight: 50 })
+      if (dragged) scrolls.dragEnd(scroller)
+      await sleep(200)
+    }
+    emit(dots[4], 'onPress', {})
+    await rest(200, false)
+    assert.deepEqual([chosen(), changes], [4, [4]], `controlled=${controlled}`)
+    await rest(200)
+    assert.deepEqual([chosen(), changes], [4, [4]])
+    await rest(100)
+    await rest(200)
+    assert.deepEqual([chosen(), changes], [2, [4, 1, 2]])
+  }
+})
+
+const handles = () => find(page, (n) => n.props.role === 'splitter')
+const pull = async (handle: Node, by: number, last: 'onResponderRelease' | 'onResponderTerminate') => {
+  emit(handle, 'onResponderGrant', { pageX: 100, pageY: 10 })
+  await sleep(10)
+  emit(handle, 'onResponderMove', { pageX: 100 + by, pageY: 10 })
+  await sleep(5)
+  emit(handle, last, {})
+  await sleep(5)
+}
+const ariaRole = (node: Node) => {
+  const out: any = {}
+  common(node, out)
+  return JSON.stringify(out)
+}
+
+test('分栏：系统收走手指时回到原来的大小，不通知；松手才算数', async () => {
+  const told: number[][] = []
+  let [a, b]: Node[] = []
+  rectOf = (n) => (n === a ? box(0, 0, 200, 50) : n === b ? box(201, 0, 200, 50) : box(0, 0, 401, 50))
+  show(() => ResizablePanelGroup({ onResize: (e: any) => told.push(e.sizes), get children() { return [(a = ResizablePanel({ size: 200 }) as Node), (b = ResizablePanel({ size: 200 }) as Node)] } }))
+  await settled()
+  const [handle] = handles()
+  assert.match(ariaRole(handle), /"separator"/)
+  const basis = () => a.sheet.flexBasis
+  const before = basis()
+  await pull(handle, 50, 'onResponderTerminate')
+  assert.deepEqual([told, basis()], [[], before])
+  await pull(handle, 50, 'onResponderRelease')
+  assert.deepEqual(told, [[250, 150]])
+  // 改过以后再取消，回到改过的大小。
+  const after = basis()
+  await pull(handle, 30, 'onResponderTerminate')
+  assert.deepEqual([told.length, basis()], [1, after])
+})
+
+test('停靠区：系统收走手指时不改布局；对面空了的停靠区不占地方', async () => {
+  const layouts: any[] = []
+  const tabs = (id: number, ...panels: string[]) => ({ type: 'tabs', id, panels, activeIndex: 0 })
+  rectOf = () => box(0, 0, 1000, 600)
+  const { api } = dock({
+    defaultLayout: { center: tabs(1, 'a'), left: { layout: tabs(2, 'files'), size: 500, open: true }, right: { layout: tabs(3, 'outline'), size: 700, open: true } },
+    onLayoutChange: ({ layout }: any) => layouts.push(layout),
+  })
+  await settled()
+  const left = handles().find((n) => n.sheet.right === 0)!
+  assert.match(ariaRole(left), /"separator"/)
+  const width = () => {
+    for (let n: Node | null = left.parent; n; n = n.parent) if (typeof n.sheet.width === 'number') return n.sheet.width
+  }
+  // 左右一共 1200，放不下，挤小了。
+  const squeezed = width()!
+  assert.ok(squeezed < 500)
+  // 取消、按一下没有挪动：都不把挤小了的宽度记下来。
+  await pull(left, -40, 'onResponderTerminate')
+  await pull(left, 0, 'onResponderRelease')
+  assert.deepEqual([layouts, width()], [[], squeezed])
+  api.movePanel('outline', { group: 1 })
+  await settled()
+  assert.equal(width(), 500)
+})
+
+test('数据表：拖列宽时系统收走手指，回到原来的宽度', async () => {
+  rectOf = () => box(0, 0, 400, 300)
+  const told: any[] = []
+  show(() => DataTable({ columns: [{ key: 'a', width: 120, resizable: true }, { key: 'b', width: 120 }], columnResizable: true, data: [{ a: 1, b: 2 }], onColumnResize: (e: any) => told.push(e.width ?? e) } as any))
+  await settled()
+  const [handle] = handles()
+  assert.ok(handle)
+  await pull(handle, 40, 'onResponderTerminate')
+  await settled()
+  assert.equal(told.at(-1) ?? 120, 120)
+})
+
+test('很小的步长：对齐、写出来、加一步都不丢掉', () => {
+  const r = new Range(0, 1e-8, 1e-10)
+  assert.equal(r.snap(2.1e-10), 2e-10)
+  assert.equal(r.format(1e-10), '0.0000000001')
+  assert.equal(numberText(1e-7), '0.0000001')
+  assert.equal(numberText(-1.5e-7), '-0.00000015')
+  assert.equal(numberText(1.5e21), '1500000000000000000000')
+  assert.equal(stepped('0', true, 1e-10, null, null), '0.0000000001')
+})
+
+test('表情：土耳其文的 i 不分有没有点、大小写', async () => {
+  registerHooks({ load: (url, context, next) => (url.endsWith('.tsv') ? { format: 'module', shortCircuit: true, source: `export default ${JSON.stringify('😀\t0\t1.0\t\tgrinning face\tface\n👍️\t1\t0.6\t\tthumbs up\thand')}` } : next(url, context)) })
+  const { EmojiPicker } = await import('../../src/runtime/base/emoji.ts')
+  assert.equal(fold('IŞIK'), 'işik')
+  const query = signal('')
+  let lit = ''
+  show(() => EmojiPicker({ get query() { return query() }, annotations: [{ emoji: '😀', label: 'İLHAM', keywords: ['IŞIK'] }], onHighlightChange: (e: any) => void (lit = e.highlighted?.base ?? '') } as any))
+  for (const [text, found] of [['ilham', '😀'], ['İlham', '😀'], ['ışık', '😀'], ['IŞIK', '😀'], ['thumbs', '👍️'], ['ilhamx', '']]) {
+    query.set(text)
+    await sleep(5)
+    assert.equal(lit, found, text)
+  }
+})
+
+/** 时间框里打字：框里的字前面接上新打的。 */
+const typeTime = (text: string) => {
+  const [field] = find(page, (n) => n.tag === 'input' && n.props.accessibilityLabel === '时间')
+  emit(field, 'onFocus', {})
+  for (const c of text) emit(field, 'onChange', { value: field.props.value + c })
+}
+const press = async (label: string) => {
+  emit(find(page, (n) => n.props.role === 'button' && n.props.accessibilityLabel === label).at(-1)!, 'onPress', {})
+  await settled()
+}
+
+test('日期选择：没选日子时改的时间留给第一次选的日子；放弃的改动不跟着旧值回来', async () => {
+  rectOf = () => box(0, 0, 390, 800)
+  const said: any[] = []
+  show(() => DatePicker({ defaultOpen: true, defaultMonth: '2026-10-01', timePrecision: 'minute', timeAccessibilityLabel: '时间', trigger: h('view'), onChange: (e: any) => said.push(e.value) } as any))
+  await settled()
+  typeTime('09')
+  assert.deepEqual(said, [])
+  await press('2026-10-14')
+  assert.deepEqual(said, ['2026-10-14T09:00'])
+
+  page.children.length = 0
+  const value = signal<any>('2026-10-14T00:00')
+  show(() => DatePicker({ defaultOpen: true, timePrecision: 'minute', timeAccessibilityLabel: '时间', trigger: h('view'), get value() { return value() }, onChange: (e: any) => value.set(e.value) } as any))
+  await settled()
+  typeTime('09')
+  assert.equal(value(), '2026-10-14T09:00')
+  value.set('2026-10-14T00:00')
+  await settled()
+  await press('2026-10-15')
+  assert.equal(value(), '2026-10-15T00:00')
+})
+
+test('组合框：盖着选中的标题打的字全是查询，接在后面打的只算新的', async () => {
+  const items = [{ value: 'rust', title: 'Rust' }, { value: 'ruby', title: 'Ruby' }]
+  const after = async (before: [number, number] | null, caretFirst: boolean, prepare = (_: Node, __: any) => {}) => {
+    page.children.length = 0
+    const value = signal(['rust'])
+    let query = ''
+    show(() => Combobox({ items, get value() { return value() }, onQueryChange: (e: any) => void (query = e.query) } as any))
+    await sleep(5)
+    const [field] = find(page, (n) => n.tag === 'input')
+    if (before) emit(field, 'onSelectionChange', { start: before[0], end: before[1] })
+    prepare(field, value)
+    const caret = () => emit(field, 'onSelectionChange', { start: 5, end: 5 })
+    if (caretFirst) caret()
+    emit(field, 'onChange', { value: 'Rusty' })
+    if (!caretFirst) caret()
+    return query
+  }
+  for (const caretFirst of [false, true]) {
+    assert.equal(await after([0, 4], caretFirst), 'Rusty')
+    assert.equal(await after([3, 4], caretFirst), 'Rusty')
+    assert.equal(await after([4, 4], caretFirst), 'y')
+    assert.equal(await after(null, caretFirst), 'y')
+  }
+  // 换过别的标题再换回来：以前选中的不算。
+  assert.equal(await after([0, 4], false, (_, value) => { value.set(['ruby']); value.set(['rust']) }), 'y')
+  // 得到焦点时全选；再点一下，光标落在末尾。
+  assert.equal(await after(null, false, (field) => emit(field, 'onFocus', {})), 'Rusty')
+  assert.equal(await after(null, false, (field) => { emit(field, 'onFocus', {}); emit(field, 'onPress', {}); emit(field, 'onPress', {}) }), 'y')
+})
+
+test('列表：露出第一行、最后一行时，两头的留白也露出来', async () => {
+  let scroller: Node | undefined
+  const top = () => scroller?.own?.offset.y ?? 0
+  // 40 行，每行 20 高，上下各留 8；视口 200 高。
+  rectOf = (node, name) => {
+    if (name === 'w') return box(0, -top(), 300, 816)
+    if (node.props.role === 'option') return box(0, 8 + 20 * Number(node.props.accessibilityLabel) - top(), 300, 20)
+    return box(0, 0, 300, 200)
+  }
+  const value = signal('39')
+  const open = signal(false)
+  show(() => Select({ get open() { return open() }, get value() { return value() }, items: Array.from({ length: 40 }, (_, i) => ({ value: String(i), title: String(i) })), trigger: h('view') } as any))
+  await settled()
+  const reopen = async (key: string) => {
+    open.set(false)
+    await sleep(500)
+    value.set(key)
+    open.set(true)
+    await sleep(10)
+    // 弹出的面板由别的组件实例画。
+    walk(page, (n) => void islands.set(n.id, host))
+    scroller = find(page, (n) => n.tag === 'scroll').at(-1)
+    await sleep(200)
+    return top()
+  }
+  assert.equal(await reopen('39'), 616)
+  assert.equal(await reopen('20'), 228)
+  // 关了再开，选中的还是那一行：列表是新的，也要滚过去。
+  assert.equal(await reopen('20'), 228)
+  assert.equal(await reopen('0'), 0)
+})
+
+test('插槽：别的组件把触发器传下来时，角色、状态、标签和点击都在应用的元素上', async () => {
+  const log: string[] = []
+  const [busy, other] = [signal(false), signal<string | null>('one')]
+  /** 自己不画东西，只把应用给的触发器传给里面的弹层。 */
+  const Styled = (props: any) => Popover({ get trigger() { return props.trigger }, onOpenChange: (e: any) => log.push(`open:${e.open}`), get children() { return h('view', { testID: 'content' }) } })
+  let made = 0
+  show(() => Styled({
+    get trigger() {
+      const name = other()
+      if (!name) return null
+      made++
+      const node = h('view', { testID: name, role: 'button', accessibilityLabel: `按钮 ${name}`, onPress: () => log.push(`press:${name}`) })
+      bindProp(node, 'accessibilityState', () => ({ busy: busy(), expanded: false }))
+      return node
+    },
+  }))
+  await settled()
+  const one = find(page, (n) => n.props.testID === 'one')[0]
+  assert.deepEqual([made, one.props.role, one.props.accessibilityLabel, one.props.accessibilityState], [1, 'button', '按钮 one', { busy: false, expanded: false, hasPopup: true }])
+  emit(one, 'onPress', {})
+  await settled()
+  // 组件的先运行。
+  assert.deepEqual(log, ['open:true', 'press:one'])
+  assert.equal((one.props.accessibilityState as any).expanded, true)
+  assert.equal(find(page, (n) => n.props.testID === 'content').length, 1)
+  // 应用以后改自己的状态，两边合在一起。
+  busy.set(true)
+  assert.deepEqual(one.props.accessibilityState, { busy: true, expanded: true, hasPopup: true })
+  // 清空、换一个元素：新的接着用，旧的不再听。
+  other.set(null)
+  await settled()
+  other.set('two')
+  await settled()
+  const two = find(page, (n) => n.props.testID === 'two')[0]
+  assert.equal((two.props.accessibilityState as any).expanded, true)
+  log.length = 0
+  emit(two, 'onPress', {})
+  assert.deepEqual(log, ['open:false', 'press:two'])
+  // 触发器是按钮组件时也一样。
+  page.children.length = 0
+  log.length = 0
+  show(() => Styled({ trigger: Button({ testID: 'button', busy: true, onPress: () => log.push('press:button') }) }))
+  await settled()
+  const button = find(page, (n) => n.props.testID === 'button')[0]
+  emit(button, 'onPress', {})
+  assert.deepEqual([log, button.props.accessibilityState], [['open:true', 'press:button'], { selected: false, busy: true, expanded: true, hasPopup: true }])
+})
+
+test('插槽：组件拿走时，元素上还是应用自己写的', async () => {
+  const taken = signal(true)
+  const node = h('view', { role: 'link', accessibilityLabel: '自己的', onPress: () => {} })
+  show(() => () => (taken() ? Select({ items: [], trigger: node, accessibilityLabel: '选一个', disabled: true } as any) : node))
+  await settled()
+  assert.deepEqual([node.props.role, node.props.accessibilityLabel, node.props.disabled], ['combobox', '选一个', true])
+  taken.set(false)
+  await settled()
+  assert.deepEqual([node.props.role, node.props.accessibilityLabel, node.props.disabled, node.props.accessibilityState, node.extra?.size ?? 0], ['link', '自己的', undefined, undefined, 0])
+})
+
+test('按下：移动时外面拿走手势，里面的按下到此为止，不算点击也不算长按', async () => {
+  rectOf = () => box(0, 0, 300, 300)
+  for (const claims of ['onMoveShouldSetResponder', 'onStartShouldSetResponder']) {
+    const heard: string[] = []
+    const hear = (name: string) => () => void heard.push(name)
+    let inner!: Node
+    show(() => h('view', { [claims]: () => true, onResponderGrant: hear('grant') }, () => (inner = h('view', { delayLongPress: 300, onPress: hear('press'), onPressUp: hear('up'), onLongPress: hear('long') }) as Node)))
+    await settled()
+    const at = (x: number) => {
+      const t = { identifier: 1, clientX: x, clientY: 10 }
+      return { timeStamp: `${claims}${x}`, changedTouches: [t], touches: [t] }
+    }
+    touches.start(inner.id, at(10))
+    await settled()
+    // 没有超出点击的范围。
+    touches.move(at(14))
+    await settled()
+    const taken = claims.startsWith('onMove')
+    if (taken) assert.deepEqual(heard, ['up', 'grant'])
+    touches.end(at(15), false)
+    touches.tap(inner.id, at(15))
+    await sleep(320)
+    assert.deepEqual(heard, taken ? ['up', 'grant'] : ['grant', 'up', 'press'], claims)
+  }
+})
+test('导航：页面里的导航栈，外面已经有标题时不再让开状态栏', async () => {
+  const before = config.navigation
+  config.navigation = 'custom'
+  safeArea.set({ top: 44, right: 0, bottom: 0, left: 0 })
+  const bars = signal(true)
+  show(() => {
+    const page = (title: string, shown: () => boolean, children: () => any) => () => NavPage({ headerTitle: title, get headerVisible() { return shown() }, get children() { return children() } })
+    const inner = createNavStack(['b'])
+    return NavStack({ state: createNavStack(['a']), children: page('外', () => bars(), () => NavStack({ state: inner, children: page('里', () => true, () => null) })) })
+  })
+  await settled()
+  const tops = () => find(page, (n) => n.tag === 'headeritem').map((n) => n.props.style.paddingTop)
+  assert.deepEqual(tops(), [44, 0])
+  bars.set(false)
+  await settled()
+  assert.deepEqual(tops(), [44])
+  config.navigation = before
+  safeArea.set({ top: 0, right: 0, bottom: 0, left: 0 })
+})
+test('滚动区：拖到一半不让滚了，也报 onScrollDragEnd，只报一次', async () => {
+  const heard: string[] = []
+  const on = signal(true)
+  let scroller!: Node
+  rectOf = () => box(0, 0, 300, 400)
+  show(() => (scroller = h('scroll', { scrollable: () => on(), ...Object.fromEntries(['onScrollDragStart', 'onScrollDragEnd', 'onMomentumStart', 'onScrollEnd'].map((name) => [name, () => void heard.push(name)])) }) as Node))
+  await settled()
+  scrolls.dragStart(scroller)
+  scrolls.scrolled(scroller, { scrollLeft: 0, scrollTop: 50, scrollWidth: 300, scrollHeight: 2000 })
+  on.set(false)
+  await settled()
+  assert.deepEqual(heard, ['onScrollDragStart', 'onScrollDragEnd'])
+  scrolls.scrolled(scroller, { scrollLeft: 0, scrollTop: 60, scrollWidth: 300, scrollHeight: 2000 })
+  scrolls.dragEnd(scroller)
+  await sleep(150)
+  assert.deepEqual(heard, ['onScrollDragStart', 'onScrollDragEnd', 'onScrollEnd'])
 })

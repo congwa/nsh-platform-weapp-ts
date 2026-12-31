@@ -11,6 +11,7 @@ import { mainOffset, scrollTo } from '../../input/scroll.ts'
 import { grab } from '../grab.ts'
 import { fading, keyboardLift, panelMaxHeight, sheetMotion } from '../popup.ts'
 import { ResizablePanel, ResizablePanelGroup } from '../resizable.ts'
+import { edgeSpeed, ROLL_MS } from '../autoscroll.ts'
 import { api, afterAnswer, bits, clamp, cleanup, computed, effect, FILL, getOwner, host, look, NO_REF, part, runWithOwner, show, signal, untracked, type Accessor, type Node, type Props } from '../parts.ts'
 import {
   addPanel, clone, groupOf, groupsOf, movePanel, nodeOf, normalize, PANEL_MIN, panelsOf, PLACES, removePanel, selectPanel, setSizes, SIDES, treeOf,
@@ -26,16 +27,6 @@ interface Tab { panel: string; group: number; index: number; active: boolean; cl
 interface Box { left: number; top: number; width: number; height: number }
 interface Strip { group: number | null; bar: Node | null; scroll: Node | null; content: Node | null; tabs: Map<string, Node> }
 interface Drop { group: number; side: Edge | null; index: number; box: Box; line: boolean }
-
-/** 滚动一次隔这么久：每次是一次 `setData`。 */
-const ROLL_MS = 48
-/** 离两边 16 以内开始滚，越靠外越快。数值取自官方的 `autoscroll.rs`。 */
-function edgeSpeed(at: number, length: number) {
-  if (length <= 0) return 0
-  const zone = Math.min(16, length / 4)
-  const ramp = (past: number) => 12 + Math.min(1, past / (zone + 80)) * 52
-  return at > length - zone ? ramp(at - length + zone) : at < zone ? -ramp(zone - at) : 0
-}
 
 const same = (a: any, b: any) => a === b || JSON.stringify(a) === JSON.stringify(b)
 
@@ -381,7 +372,7 @@ export function DockArea(props: Props): Node {
   const dockFrame = (at: Side) =>
     show(() => has(at), () => {
       const across = at !== 'bottom'
-      const room = () => (across ? size().width - SIDES.filter((s) => s !== at && s !== 'bottom' && has(s) && layout()[s].open).reduce((n, s) => n + layout()[s].size, 0) - PANEL_MIN : size().height - PANEL_MIN)
+      const room = () => (across ? size().width - SIDES.filter((s) => s !== at && s !== 'bottom' && has(s) && layout()[s].open && !empty(s)).reduce((n, s) => n + layout()[s].size, 0) - PANEL_MIN : size().height - PANEL_MIN)
       const fit = (n: number) => clamp(n, PANEL_MIN, Math.max(PANEL_MIN, room()))
       const length = () => {
         const p = pulling()
@@ -391,7 +382,7 @@ export function DockArea(props: Props): Node {
       let from = 0
       const handle = part(
         {
-          role: 'adjustable', accessibilityLabel: () => props.handleAccessibilityLabel, hitSlop: 8,
+          role: 'splitter', accessibilityLabel: () => props.handleAccessibilityLabel, hitSlop: 8,
           __base: { position: 'absolute', zIndex: 1, ...(across ? { flexDirection: 'row', top: 0, bottom: 0, [at === 'left' ? 'right' : 'left']: 0 } : { left: 0, right: 0, top: 0 }) },
           ...grab({
             enabled: () => !props.locked,
@@ -405,9 +396,12 @@ export function DockArea(props: Props): Node {
               const p = untracked(pulling)
               if (!p) return
               pulling.set(null)
+              // 没有挪动：停靠区留着自己的大小，显示的可能是挤小了的。
+              if (p.size === from) return
               if (latest()[at].collapsible && p.size < PANEL_MIN / 2) setOpen(at, false)
               else edit((l) => ((l[at].size = Math.round(untracked(() => fit(p.size)))), true))
             },
+            cancel: () => pulling.set(null),
           }),
         },
         part({ ...look(props, 'handle'), __base: across ? { width: HANDLE, height: '100%' } : { height: HANDLE, width: '100%' } }),

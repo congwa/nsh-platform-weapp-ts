@@ -13,12 +13,19 @@ const NAMES = new Map(([
   ['utf16le', words('utf16le utf-16le utf16 utf-16 ucs2 ucs-2')], ['utf16be', words('utf16be utf-16be')],
 ] as [string, string[]][]).flatMap(([name, list]) => list.map((x): [string, string] => [x, name])))
 const named = (encoding: any): string => {
-  const name = NAMES.get(String(encoding).toLowerCase())
+  const name = NAMES.get(String(encoding).trim().toLowerCase())
   if (!name) throw new TypeError(`Unknown encoding: ${encoding}`)
   return name
 }
 /** Windows-1252 里 0x80–0x9f 对应的字；没有对应的五个照原样。 */
 const CP1252 = Array.from('€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ')
+/** 参数超出范围：和 Node 同一个 `code`。 */
+export const outOfRange = (message: string) => Object.assign(new RangeError(message), { code: 'ERR_OUT_OF_RANGE' })
+/** 官方一次最多分配 1 GB。 */
+const allocate = (size: number) => {
+  if (size > 2 ** 30) throw outOfRange(`Buffer：${size} 字节超过 1 GB`)
+  return new Buffer(size)
+}
 const units = (text: string, byte: (unit: number, i: number) => number) => {
   const out = new Uint8Array(text.length)
   for (let i = 0; i < text.length; i++) out[i] = byte(text.charCodeAt(i), i)
@@ -76,7 +83,11 @@ export function decodeText(bytes: Uint8Array, encoding: string = 'utf8'): string
 export class Buffer extends Uint8Array {
   static from(value: any, encoding?: any, length?: number): any {
     if (typeof value === 'string') return Buffer.wrap(encodeText(value, encoding))
-    if (Object.prototype.toString.call(value) === '[object ArrayBuffer]') return new Buffer(value, encoding, length)
+    if (Object.prototype.toString.call(value) === '[object ArrayBuffer]') {
+      // 长度超出末尾时到末尾为止。
+      const at = Math.trunc(Number(encoding)) || 0
+      return new Buffer(value, at, length === undefined ? undefined : Math.max(0, Math.min(Math.trunc(Number(length)) || 0, value.byteLength - at)))
+    }
     if (value && value.type === 'Buffer' && Array.isArray(value.data)) return Buffer.wrap(Uint8Array.from(value.data))
     return Buffer.wrap(ArrayBuffer.isView(value) ? bytesOf(value).slice() : Uint8Array.from(value as any))
   }
@@ -84,14 +95,14 @@ export class Buffer extends Uint8Array {
     return new Buffer(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength)
   }
   static alloc(size: number, fill?: any, encoding?: string) {
-    const out = new Buffer(size)
+    const out = allocate(size)
     if (fill !== undefined && fill !== 0) out.fill(fill, 0, size, encoding)
     return out
   }
-  static allocUnsafe = (size: number) => new Buffer(size)
-  static allocUnsafeSlow = (size: number) => new Buffer(size)
+  static allocUnsafe = (size: number) => allocate(size)
+  static allocUnsafeSlow = (size: number) => allocate(size)
   static isBuffer = (value: any): value is Buffer => value instanceof Buffer
-  static isEncoding = (name: any) => NAMES.has(String(name).toLowerCase())
+  static isEncoding = (name: any) => NAMES.has(String(name).trim().toLowerCase())
   static byteLength = (value: any, encoding?: string) => (typeof value === 'string' ? encodeText(value, encoding).length : value.byteLength)
   static concat(list: Uint8Array[], total = list.reduce((n, b) => n + b.length, 0)) {
     const out = new Buffer(total)
@@ -107,13 +118,17 @@ export class Buffer extends Uint8Array {
     for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1
     return Math.sign(a.length - b.length)
   }
-  toString(encoding?: string, start = 0, end = this.length) { return decodeText(this.subarray(start, end) as Uint8Array, encoding) }
+  /** 负的位置当 0，不从末尾数。 */
+  toString(encoding?: string, start = 0, end = this.length) { return decodeText(this.subarray(Math.max(0, start), Math.max(0, end)) as Uint8Array, encoding) }
   toJSON() { return { type: 'Buffer', data: Array.from(this) } }
   equals(other: Uint8Array) { return Buffer.compare(this, other) === 0 }
   compare(other: Uint8Array) { return Buffer.compare(this, other) }
-  copy(target: Uint8Array, at = 0, start = 0, end = this.length) {
-    const part = this.subarray(start, Math.min(end, start + target.length - at))
-    target.set(part, at)
+  copy(target: ArrayBufferView, at = 0, start = 0, end = this.length) {
+    if (start > this.length) throw new RangeError('The value of "sourceStart" is out of range')
+    const to = bytesOf(target)
+    if (start >= end || at >= to.length) return 0
+    const part = this.subarray(start, Math.min(end, start + to.length - at))
+    to.set(part, at)
     return part.length
   }
   write(text: string, offset = 0, length?: any, encoding?: string) {
@@ -124,7 +139,7 @@ export class Buffer extends Uint8Array {
   }
   fill(value: any, start = 0, end = this.length, encoding?: string): any {
     if (typeof value === 'number') return super.fill(value, start, end)
-    const bytes = typeof value === 'string' ? encodeText(value, encoding) : value
+    const bytes = typeof value === 'string' ? encodeText(value, encoding) : ArrayBuffer.isView(value) || Object.prototype.toString.call(value) === '[object ArrayBuffer]' ? bytesOf(value) : value
     if (!bytes.length) return super.fill(0, start, end)
     for (let i = start; i < end; i++) this[i] = bytes[(i - start) % bytes.length]
     return this

@@ -306,6 +306,14 @@ export const scrolls = {
   },
 }
 
+/** 不让滚了，或者手势拿走了滚动：正在拖的到此为止，手指抬起时不再报一次。 */
+export function letGo(node: Node) {
+  if (!stateOf(node)?.dragging) return
+  scrolls.dragEnd(node)
+  // 后面没有惯性。
+  stateOf(node).released = false
+}
+
 /** `scale` 夹在 `minimumZoomScale` 和 `maximumZoomScale` 之间，`(x, y)` 放到视口中间。 */
 function zoomTo(node: Node, options: any) {
   const s = stateOf(node)

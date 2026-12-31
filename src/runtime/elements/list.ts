@@ -8,7 +8,7 @@ import { chainOf, defineCommands, defineElement, isNode, Node } from '../core/no
 import { beforeCommit, env, place, touch, wakeUp, rtlAbove } from '../core/tree.ts'
 import { insertInto, ref as setRef, spread } from '../core/rt.ts'
 import { newScroll, scrollTo, type Scroll } from '../input/scroll.ts'
-import { measureAll } from '../services/measure.ts'
+import { measureAll, remeasure } from '../services/measure.ts'
 import type { Sheet } from '../style/css.ts'
 import { contentSheet } from './scroll.ts'
 import { common } from './view.ts'
@@ -36,6 +36,16 @@ interface Cell {
 }
 interface Extra { node: Node; dispose(): void }
 
+/** 总数没变，前面是新来的一页：原来的开头两行一起往下移，末尾去掉同样多的行（最后几行没动的也算）。 */
+export function pageOnTop(old: any[], next: any[]): boolean {
+  const { length } = old
+  if (next.length !== length) return false
+  let end = length
+  while (end && Object.is(old[end - 1], next[end - 1])) end--
+  const by = next.indexOf(old[0])
+  return by > 0 && by + 1 < end && next[by + 1] === old[1] && next[end - 1] === old[end - 1 - by] && !old.slice(end - by, end).includes(next[0]) && old.indexOf(next[0]) < 0
+}
+
 export class ListState {
   props: any
   node: Node
@@ -58,8 +68,10 @@ export class ListState {
   /** 看得见的第一行，和它的开头离视口开头多远。 */
   anchor: { key: any; delta: number } | null = null
   /** 滚动的目标。途中量到更准的高度时，跟着改。 */
-  pinned: { index: number; viewPosition: number; viewOffset: number; until: number; end?: boolean } | null = null
+  pinned: { index: number; viewPosition: number; viewOffset: number; until: number; end?: boolean; animated?: boolean } | null = null
   following = false
+  /** 不是用户滚的，却离开了末尾：多半是视口刚变高、微信把位置夹住了。离内容末尾这么远，量到新的视口再定还跟不跟。 */
+  doubt: { left: number; tries: number } | null = null
   direction = 1
   wasAt = 0
   visible: [number, number] = [-1, -1]
@@ -150,6 +162,8 @@ export class ListState {
     }
     this.count = count
     this.offsets = null
+    // 前面来了一页、末尾去掉同样多的行：总数没变，也要能再问下一页。太短的列表离不开开头，不再问。
+    if (this.loadedAt === count && this.columns === 1 && was && this.keys && pageOnTop(was, this.keys) && this.total > this.viewportSize * (1 + (this.props.loadMoreAtStartThreshold ?? 1))) this.loadedAt = -1
     const lines = this.lines
     const at = new Map<any, number>()
     if (this.keys && this.columns === 1) this.keys.forEach((key, i) => at.set(key, i))
@@ -422,6 +436,7 @@ export class ListState {
     const { at } = this
     const moved = Math.abs(at - this.wasAt)
     if (moved > 0.5) this.direction = at > this.wasAt ? 1 : -1
+    const back = at < this.wasAt
     this.wasAt = at
     if (this.held) {
       this.moved = true
@@ -431,10 +446,35 @@ export class ListState {
     if (moved > 1 && !this.keeping) this.approached = true
     this.keeping = false
     const { threshold } = this
-    if (threshold >= 0 && !this.inverted && !this.scroll.aim[2]) this.following = this.total - this.viewportSize - at <= threshold + 0.5
+    // 动画到了：不再盯着目标，后面照旧跟着末尾或正在看的行。
+    if (this.pinned?.animated && !this.scroll.gliding && this.landed(this.positionOf(this.pinned))) this.pinned = null
+    if (threshold >= 0 && !this.inverted && !this.scroll.gliding) {
+      const left = this.total - at
+      const ends = left - this.viewportSize <= threshold + 0.5
+      if (!ends && this.following && !this.held && !this.outside && (back || this.doubt)) {
+        this.doubt = { left, tries: 0 }
+        remeasure()
+      } else {
+        this.following = ends
+        this.doubt = null
+      }
+    }
     if (!this.pinned) this.settle()
     dirty.add(this)
     wakeUp()
+  }
+  /** 量过一遍视口。 */
+  checked() {
+    if (!this.doubt) return
+    if (this.doubt.left - this.viewportSize <= this.threshold + 0.5) {
+      this.doubt = null
+      this.measured()
+    } else if (++this.doubt.tries > 1) {
+      this.doubt = null
+      this.following = false
+    }
+    // 这一遍可能是视口变高之前就开始量的。
+    else remeasure()
   }
   attached() {
     this.scroller = this.outside ? chainOf(this.node.parent).find((n) => n.tag === 'scroll') || null : this.node
@@ -455,7 +495,7 @@ export class ListState {
   measured() {
     if (!this.node.mounted) return
     this.offsets = null
-    if (this.following && !this.held) {
+    if (this.following && !this.held && !this.doubt) {
       const far = Math.max(0, this.total - this.viewportSize)
       const step = far - this.at
       const animated = !!this.props.maintainVisibleContentPosition?.animated && this.moved && step >= this.viewportSize / 4
@@ -472,11 +512,25 @@ export class ListState {
     const to = this.lead + offsets[line] - viewPosition * (this.viewportSize - size) - viewOffset
     return this.outside ? to : Math.max(0, Math.min(to, Math.max(0, this.total - this.viewportSize)))
   }
+  /** 就在 `to`，看得见的行也都量过了。 */
+  landed(to: number) {
+    if (Math.abs(to - this.at) > 0.5) return false
+    const start = this.at - this.lead
+    for (let line = this.lineAt(Math.max(0, start)), last = this.lineAt(Math.max(0, start + this.viewportSize)); line <= last; line++) if (!this.sizes.has(this.keyOf(line))) return false
+    return true
+  }
   scrollToIndex({ index = 0, animated = true, viewPosition = 0, viewOffset = 0, end = false }: any = {}) {
     if (!this.lines) return
-    this.pinned = { index: Math.max(0, Math.min(this.count - 1, index)), viewPosition: this.inverted ? 1 - viewPosition : viewPosition, viewOffset, until: Date.now() + 1000, end }
+    this.pinned = { index: Math.max(0, Math.min(this.count - 1, index)), viewPosition: this.inverted ? 1 - viewPosition : viewPosition, viewOffset, until: Date.now() + 1000, end, animated }
+    const to = this.positionOf(this.pinned)
+    // 动画滚到已经在的地方：微信不会报任何滚动，不能留着目标等它。
+    if (animated && this.scroll && !this.scroll.gliding && !this.held && this.landed(to)) {
+      this.pinned = null
+      this.scrolled()
+      return
+    }
     this.following = false
-    this.goTo(this.positionOf(this.pinned), animated)
+    this.goTo(to, animated)
     dirty.add(this)
     wakeUp()
   }

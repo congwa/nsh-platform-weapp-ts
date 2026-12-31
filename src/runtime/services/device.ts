@@ -8,6 +8,7 @@ import { allows, guard, mediaDenied, need, openDenied, refused } from './access.
 import { imageSource, typeOf } from './assets.ts'
 import { between, oneOf, range, type } from './check.ts'
 import { config, promisify, unavailable } from './config.ts'
+import { localFile } from './files.ts'
 
 type Listener = (payload?: any) => void
 export function emitter() {
@@ -118,7 +119,8 @@ export const ImageApi = {
     const uri = uriOf(src)
     const error = mediaDenied('Image.getSize / prefetch of', uri)
     if (error) return Promise.reject(error)
-    if (!sizes.has(uri)) {
+    // 应用自己写的文件可能换过内容，每次重新读。
+    if (!sizes.has(uri) || localFile(uri)) {
       const load = promisify('getImageInfo', { src: imageSource(uri) }).then(({ width, height }) => ({ width, height }), () => {
         sizes.delete(uri)
         throw new Error(`图片没有装上：${uri}`)

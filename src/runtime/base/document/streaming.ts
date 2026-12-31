@@ -6,22 +6,21 @@
 import { isCjk } from './cjk.ts'
 import { CodeMap, fenceCloses, fenceOpens, isBlankLine, runAt, stripContainers, TexEnd, type Fence } from './lines.ts'
 
-export const repairStreaming = (source: string): string => repair(source, false)
-
-function repair(source: string, lastLineEnded: boolean): string {
+export function repairStreaming(source: string): string {
   const last = lastBlock(source)
   if (last.kind === 'fenced') return source
-  if (last.kind === 'hold') return repair(source.slice(0, last.at).trimEnd(), true)
+  // 留着前一行的换行：那一行已经写完了，不会再当成正在写的。
+  if (last.kind === 'hold') return repairStreaming(source.slice(0, last.at))
   const tail = source.slice(last.at)
   if (!tail.trim()) return source
   let fixed = table(tail)
   if (fixed === null) {
-    const held = lastLineEnded ? -1 : heldLine(tail)
+    const held = heldLine(tail)
     if (held >= 0) fixed = inline(tail.slice(0, held).trimEnd())
     else {
       fixed = inline(tail)
       const count = (text: string) => text.split('\n').length
-      const again = lastLineEnded ? -1 : heldLine(fixed)
+      const again = heldLine(fixed)
       if (again >= 0 && count(fixed.slice(0, again)) === count(tail)) fixed = inline(fixed.slice(0, again).trimEnd())
     }
   }

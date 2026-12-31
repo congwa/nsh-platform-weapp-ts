@@ -98,7 +98,9 @@ export function parseColor(text: string, vars?: (name: string) => string | undef
   return made
 }
 
-function parse(text: string, vars?: (name: string) => string | undefined): Rgba | null {
+/** 颜色函数最多套这么多层，再深的不算颜色。 */
+const MAX_DEPTH = 64
+function parse(text: string, vars?: (name: string) => string | undefined, depth = 0): Rgba | null {
   if (text[0] === '#') {
     const hex = text.slice(1)
     if (!/^[0-9a-f]+$/i.test(hex)) return null
@@ -111,19 +113,19 @@ function parse(text: string, vars?: (name: string) => string | undefined): Rgba 
   if (lower === 'transparent') return [0, 0, 0, 0]
   if (Object.hasOwn(NAMED, lower)) return parse('#' + NAMED[lower])
   const call = /^([\w-]+)\((.*)\)$/s.exec(text)
-  if (!call) return null
+  if (!call || depth >= MAX_DEPTH) return null
   const [, name, body] = call
   if (name === 'var') {
     const [key, fallback] = splitTop(body)
     const value = vars?.(key.replace(/^--/, ''))
-    return value !== undefined ? parse(String(value).trim(), vars) : fallback ? parse(fallback, vars) : null
+    return value !== undefined ? parse(String(value).trim(), vars, depth + 1) : fallback ? parse(fallback, vars, depth + 1) : null
   }
   if (name === 'color-mix') {
     const [space, one, two] = splitTop(body)
     const read = (part: string): [Rgba | null, number | null] => {
       const m = /^(?:([\d.]+)%\s+)?(.*?)(?:\s+([\d.]+)%)?$/s.exec(part)
       const share = m[1] ?? m[3]
-      return [parse(m[2], vars), share === undefined ? null : parseFloat(share) / 100]
+      return [parse(m[2], vars, depth + 1), share === undefined ? null : parseFloat(share) / 100]
     }
     const [a, pa] = read(one)
     const [b, pb] = read(two)

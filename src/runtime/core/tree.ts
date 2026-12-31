@@ -221,9 +221,11 @@ function computeSheet(node: Node, env: Env): Sheet {
   if (props.__live) applyStyle(sheet, props.__live, env)
   // 淡入淡出乘上应用写的不透明度。
   if (props.__fade) sheet.opacity = props.__fade(sheet.opacity)
-  // 段落里的视图和图片跟着文字排。
-  if (node.parent && !node.away && isText(node.parent) && !isText(node) && node.tag !== 'raw' && sheet.position !== 'absolute' && sheet.display !== 'none') {
-    sheet.display = sheet.display === 'grid' ? 'inline-grid' : 'inline-flex'
+  // 段落里的视图和图片跟着文字排。只加点按和读屏的外壳（`__shell`）自己没有盒子，排在文字里的是它里面的。
+  const shelled = !!node.parent?.props.__shell && isText(node.parent.parent)
+  if (props.__shell && isText(node.parent)) sheet.display = 'contents'
+  else if (node.parent && !node.away && (shelled || (isText(node.parent) && !isText(node))) && node.tag !== 'raw' && sheet.position !== 'absolute' && sheet.display !== 'none') {
+    sheet.display = isText(node) ? 'inline-block' : sheet.display === 'grid' ? 'inline-grid' : 'inline-flex'
     if (sheet.flexDirection === undefined) sheet.flexDirection = 'column'
     if (sheet.maxWidth === undefined) sheet.maxWidth = '100%'
   }

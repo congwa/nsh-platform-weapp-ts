@@ -6,12 +6,12 @@
 
 | 项目 | 情况 |
 | --- | --- |
-| 对照的官方版本 | 主干的 `4e741f256`，结论见 [`upstream.md`](upstream.md) |
-| 官方兼容用例 | 8 组 6273 步，5749 步一致，524 步不同，每一步都有原因 |
-| 仓库里的测试 | 单元测试 198 项、应用测试 62 项，都在本机运行，没有 CI |
+| 对照的官方版本 | 0.12.0（`7b4d3a743`），结论见 [`upstream.md`](upstream.md) |
+| 官方兼容用例 | 主干 `4e741f256` 的 8 组 6273 步，5749 步一致，524 步不同，每一步都有原因；0.12.0 新增和改过的没有运行 |
+| 仓库里的测试 | 单元测试 312 项、应用测试 62 项，都在本机运行，没有 CI |
 | 运行兼容用例的脚本 | 不在仓库里 |
 | 微信开发者工具、真机 | 没有运行过 |
-| 安装 | 克隆仓库后 `npm link`，没有发布到 npm |
+| 安装 | `npm install -g nsh-platform-weapp-ts`，npm 上的版本是 0.11.1 |
 
 要解决的问题：
 
@@ -20,7 +20,6 @@
 | 没有在微信里运行过，启动、输入法、分包、`setData` 速度都不知道 | 高 |
 | 兼容用例不能由别人重跑，524 步的原因没有随代码保存 | 高 |
 | PC 端微信能报告按键，本项目没有接入：不能用 Tab 移动焦点，快捷键、方向键不起作用 | 中 |
-| 没有发布，应用不能锁定版本 | 中 |
 
 ## 一、终态设计
 
@@ -107,9 +106,9 @@ wx.onKeyDown ─▶ services/keyboard.ts ─▶ core/focus.ts ─▶ 焦点节�
 
 ### 5. 跟上官方
 
-对照版本从 `02c8f4f` 改为主干的 `4e741f256`。应用需要的最低版本仍是 nsh 0.11.0；两个版本接口不同的地方两种写法都接受。
+对照版本从 `02c8f4f` 改为 0.12.0（`7b4d3a743`）。应用需要的最低版本仍是 nsh 0.11.0；两个版本接口不同的地方两种写法都接受。
 
-`docs/upstream.md` 列出这 383 个提交中与 TSX 接口、组件、样式、动画有关的每一个，写明结论：跟进、已经一致、不适用，并附依据。下表是按提交标题选出的部分，编号是官方仓库的 PR 号；逐个读过代码后的结论以 `upstream.md` 为准。
+`docs/upstream.md` 列出这 1067 个提交中与 TSX 接口、组件、样式、动画有关的每一个，写明结论：跟进、已经一致、不适用，并附依据。下表是按提交标题选出的部分，编号是官方仓库的 PR 号；逐个读过代码后的结论以 `upstream.md` 为准。
 
 | 部分 | 内容 |
 | --- | --- |
@@ -131,7 +130,7 @@ wx.onKeyDown ─▶ services/keyboard.ts ─▶ core/focus.ts ─▶ 焦点节�
 
 - 包名 `nsh-platform-weapp-ts`，`npm i -g nsh-platform-weapp-ts` 后就能用 `nsh package --target weapp-ts`。
 - 推送 `v*` 标签时，GitHub Actions 运行全部检查，用可信发布（OIDC）发到 npm，并建 GitHub Release。仓库里不存 npm 令牌。
-- 本次版本是 `0.2.0`。`CHANGELOG.md` 写新增、修复、不兼容的改动和对照的官方版本。
+- 版本号的前两位和对照的官方版本相同，第三位自己递增。本次版本是 `0.12.0`。`CHANGELOG.md` 写新增、修复、不兼容的改动和对照的官方版本。
 
 ## 二、完整交付清单
 
@@ -158,13 +157,13 @@ wx.onKeyDown ─▶ services/keyboard.ts ─▶ core/focus.ts ─▶ 焦点节�
 - [ ] `.github/workflows/check.yml`：类型检查、单元测试、应用测试、兼容用例。兼容用例的 `base` 分 4 片，其余 6 组合成 3 个任务。nsh 用官方 Linux 发布包，固定版本并核对 sha256
 - [ ] `.github/workflows/release.yml`
 - [x] `scripts/upstream.ts`、`test/compat/source.json`
-- [ ] `package.json`：`test:compat`、`test:device` 命令，版本 `0.2.0`
+- [ ] `package.json`：`test:compat`、`test:device` 命令，版本 `0.12.0`
 
 **文档**
 
 - [ ] README：安装方式、键盘、已验证的环境、兼容用例的结果
 - [x] `docs/upstream.md`
-- [ ] `CHANGELOG.md`
+- [x] `CHANGELOG.md`
 
 ## 三、整体验收标准
 
@@ -175,10 +174,10 @@ wx.onKeyDown ─▶ services/keyboard.ts ─▶ core/focus.ts ─▶ 焦点节�
 - [ ] 没有“另外核对过”这一类：174 步都由脚本判断
 - [ ] 现在因为键盘和焦点不同的 79 步中，与输入框无关的 59 步改为一致；其余 20 步属于 `base-editor-props`、`base-editor`、`base-terminal-options`、`base-rich-editor-readonly-input`、`events-input`，原因记为 `input-keys`
 - [x] `docs/upstream.md` 没有缺结论的提交
-- [ ] `4e741f256` 新增和改动的官方用例全部运行（只剩 `base/roving-direction`，要方向键）
-- [ ] 官方 gallery 每一页都能打开，没有报错
-- [ ] tasks 的主包不超过 0.31 MB，gallery 的主包不超过 2 MB
-- [ ] 在空目录里执行 `npm i -g nsh-platform-weapp-ts` 后，能打包官方的 tasks 例子
+- [ ] 0.12.0 新增和改动的官方用例全部运行（到 `4e741f256` 为止的只剩 `base/roving-direction`，要方向键）
+- [x] 官方 gallery 每一页都能打开，没有报错（0.12.0，手机宽度 77 页）
+- [x] tasks 的主包不超过 0.31 MB，gallery 的主包不超过 2 MB（0.307 MB、1.50 MB）
+- [x] 在空目录里执行 `npm i -g nsh-platform-weapp-ts` 后，能打包官方的 tasks 例子（0.11.1）
 
 ### 设备测试
 

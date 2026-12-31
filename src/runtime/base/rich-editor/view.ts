@@ -4,7 +4,7 @@
 // 打字交给一个看不见的输入框（`sink`），和代码编辑器一样。
 
 import { AllSelection, NodeSelection, Selection, TextSelection, type EditorState } from 'prosemirror-state'
-import { Slice, type Node as Doc } from 'prosemirror-model'
+import { Slice, type Node as Doc, type ResolvedPos } from 'prosemirror-model'
 import { fontScale, locale, reduceMotion, token } from '../../core/env.ts'
 import { each } from '../../core/rt.ts'
 import { chainOf, env, warnOnce, whenPainted } from '../../core/tree.ts'
@@ -26,7 +26,7 @@ import { Flow } from './flow.ts'
 import { baseKeys } from './keys.ts'
 import { RichDecorationViewProps, RichNodeViewProps } from './node-view.ts'
 import { colorAlpha } from './paint.ts'
-import { cssStyle, faceOf, firstLine, markLook, nodeLook, piecesOf, runsOf, samePieces, sheetFor, within, type Colored, type Font, type Looks, type Piece } from './pieces.ts'
+import { cssStyle, faceOf, firstLine, hiddenIn, markLook, nodeLook, piecesOf, runsOf, samePieces, sheetFor, within, type Colored, type Font, type Looks, type Piece } from './pieces.ts'
 import { coreOf, nodeOf, type Box, type Geometry, type Point, type RichEditorSession } from './session.ts'
 import { roleOf } from './starter.ts'
 import { cellSheet, grips, gridOf, isCellSelection, selectedCells } from './table-view.ts'
@@ -464,11 +464,22 @@ function view(props: Props, session: RichEditorSession): Node {
 
   // 打字 ----------------------------------------------------------------------
   let field: Node | null = null
+  /** 光标往前跨过藏起来的字，落在哪里。 */
+  function pastHidden($head: ResolvedPos): number {
+    const ranges = decorations.length ? hiddenIn($head.parent, $head.start(), decorations) : []
+    return $head.start() + ranges.reduceRight((at, [from, to]) => (from < at && at <= to ? from : at), $head.parentOffset)
+  }
   function press(name: string) {
+    // 光标和段落开头之间只有藏起来的字，退格就当它在开头。
+    const { state } = core
+    const { $head, empty } = state.selection
+    const edge = name === 'Backspace' && empty && state.selection instanceof TextSelection && $head.parentOffset && pastHidden($head) === $head.start()
+    const here: EditorState = edge ? Object.create(state, { selection: { value: TextSelection.create(state.doc, $head.start()) }, storedMarks: { value: null } }) : state
+    const view = edge ? Object.create(core.view, { state: { value: here } }) : core.view
     const event = { key: name, keyCode: { Enter: 13, Backspace: 8 }[name] || 0, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault() {}, stopPropagation() {} }
-    if (core.prop('handleKeyDown', (f) => f(core.view, event))) return
+    if (core.prop('handleKeyDown', (f) => f(view, event))) return
     const command = baseKeys[name]
-    if (command && core.run((s, dispatch) => command(s, dispatch && ((tr) => dispatch(tr.scrollIntoView()))))) return
+    if (command && core.run((_, dispatch) => command(here, dispatch && ((tr) => dispatch(tr.scrollIntoView()))))) return
     if (name === 'Backspace') erase(() => 1)
   }
   /** 删掉光标前的；`count` 从光标前的几个字里算出删几个。 */
@@ -476,13 +487,15 @@ function view(props: Props, session: RichEditorSession): Node {
     const { selection, tr } = core.state
     if (!(selection instanceof TextSelection) || !selection.empty) return
     const { $head } = selection
+    const end = pastHidden($head)
+    const before = end - $head.start()
     const units: string[] = []
     $head.parent.forEach((child, offset) => {
-      const text = child.isText ? child.text.slice(0, Math.max(0, $head.parentOffset - offset)) : offset < $head.parentOffset ? '\ufffc' : ''
+      const text = child.isText ? child.text.slice(0, Math.max(0, before - offset)) : offset < before ? '\ufffc' : ''
       if (text) units.push(...(child.isText ? clusters(text) : ['\ufffc'.repeat(child.nodeSize)]))
     })
     const n = units.slice(units.length - Math.min(units.length, count(units))).join('').length
-    if (n) act(tr.delete($head.pos - n, $head.pos).scrollIntoView(), 'input')
+    if (n) act(tr.delete(end - n, end).scrollIntoView(), 'input')
   }
   function write(text: string, from?: number, to?: number) {
     const s = core.state.selection
@@ -839,7 +852,7 @@ function view(props: Props, session: RichEditorSession): Node {
   }
 
   /** `i` 是在小段里的序号。 */
-  interface Row { key: string; piece: Piece | null; text: string; i: number }
+  interface Row { key: string; piece: Exclude<Piece, { kind: 'hidden' }> | null; text: string; i: number }
   const words = (item: Accessor<Block>): Node => {
     const { id } = once(item)
     const pieces = computed(() => {
@@ -900,6 +913,7 @@ function view(props: Props, session: RichEditorSession): Node {
       const out: Row[] = []
       const seen = new Map<string, number>()
       list.forEach((p, i) => {
+        if (p.kind === 'hidden') return
         if (drawn?.breaks.has(i)) out.push({ key: `n${i}`, piece: null, text: '\n', i })
         const text = p.kind === 'fill' ? '\u200b' : p.kind === 'widget' ? '' : drawn ? drawn.texts[i] ?? '' : p.text ?? ''
         if (p.kind === 'text' || p.kind === 'fill') out.push({ key: `t${texts++}`, piece: p, text, i })

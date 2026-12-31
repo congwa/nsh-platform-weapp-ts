@@ -132,7 +132,7 @@ export function Terminal(props: Props): Node {
       () => {
         const list = runs()
         const cw = cell()
-        return list.map((r, i) => part({ tag: 'text', selectable: true, __base: () => ({ position: 'absolute', top: 0, left: r.at * cw, noWrap: true, lineHeight: height(), ...(r.style.bg !== undefined || r.style.inverse ? { minWidth: (list[i + 1]?.at ?? r.at + r.text.length) * cw - r.at * cw } : {}), ...styleOf(r.style) }) }, r.text))
+        return list.map((r, i) => part({ tag: 'text', selectable: true, __base: () => ({ position: 'absolute', top: 0, left: r.at * cw, noWrap: true, lineHeight: height(), ...(r.style.bg !== undefined || r.style.inverse ? { minWidth: r.width * cw } : {}), ...styleOf(r.style) }) }, r.text))
       },
       show(() => cursor() !== null, () => caret(cursor)),
     )

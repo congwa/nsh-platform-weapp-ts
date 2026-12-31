@@ -2,13 +2,14 @@
 
 import { clusters } from '../editor/model.ts'
 import type { DiffModel } from './model.ts'
-import type { Side, Source } from './source.ts'
+import { nameOf, type Side, type Source } from './source.ts'
 
 export type Kind = 'context' | 'added' | 'deleted' | 'modified'
 export type Row =
   | { type: 'line'; old?: number; new?: number; kind: Kind; hunk?: number }
   | { type: 'gap'; gap: number; lines: number; first: boolean; last: boolean; header: string | null }
   | { type: 'file'; file: number }
+  | { type: 'summary'; text: string }
 /** 每处收起来的地方从上面、从下面各展开了多少行。 */
 export type Expansions = ReadonlyMap<number, [number, number]>
 type Options = { split: boolean; context: number; all: boolean; headers: { old: number; new: number; text: string }[]; expansions: Expansions }
@@ -52,11 +53,13 @@ export function rowsOf(model: DiffModel, o: Options): Row[] {
   return rows
 }
 
-/** 补丁：每个文件一行文件头，后面是它的改动。 */
-export function fileRows(source: Source, split: boolean, headers: boolean, collapsed: ReadonlySet<string>): Row[] {
+/** 补丁：每个文件一行文件头，后面是它的改动。`custom`：文件头由应用画，改了什么也由它说明。 */
+export function fileRows(source: Source, split: boolean, custom: boolean, collapsed: ReadonlySet<string>): Row[] {
+  const headers = source.sections.length > 1 || custom
   return source.sections.flatMap((f, file): Row[] => {
     const rows: Row[] = headers ? [{ type: 'file', file }] : []
     if (collapsed.has(f.path)) return rows
+    if (f.summary) return custom ? rows : [...rows, { type: 'summary', text: headers ? f.summary : `${f.summary}  ${nameOf(f)}` }]
     for (const row of rowsOf(f.model, { split, context: 0, all: true, headers: f.headers, expansions: new Map() })) {
       if (row.type === 'line') rows.push({ ...row, old: row.old === undefined ? undefined : row.old + f.at.old, new: row.new === undefined ? undefined : row.new + f.at.new, hunk: row.hunk === undefined ? undefined : row.hunk + f.hunkAt })
       else if (row.type === 'gap') rows.push({ ...row, gap: row.gap + f.headerAt })

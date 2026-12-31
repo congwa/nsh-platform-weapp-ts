@@ -1,8 +1,8 @@
 // `crypto`：摘要、HMAC、随机数。
 
 import { unavailable } from '../services/config.ts'
-import { getRandomValues } from '../realm/random.ts'
-import { Buffer, toBytes } from './buffer.ts'
+import { fillRandom, getRandomValues } from '../realm/random.ts'
+import { Buffer, outOfRange, toBytes } from './buffer.ts'
 
 const rotl = (x: number, n: number) => (x << n) | (x >>> (32 - n))
 const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n))
@@ -218,15 +218,28 @@ export function randomUUID() {
   b[8] = (b[8] & 63) | 128
   return Array.from(b as Uint8Array, (x, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + x.toString(16).padStart(2, '0')).join('')
 }
-export function randomFillSync(target: any, offset = 0, size = target.byteLength - offset) {
-  const bytes = new Uint8Array(target.buffer || target, (target.byteOffset || 0) + offset, size)
-  getRandomValues(bytes)
+/** `offset` 和 `size` 都是字节数，不能超出 `target`：它可能只是一大块里的一段。 */
+export function randomFillSync(target: any, offset = 0, size?: number) {
+  const total = target.byteLength ?? 0
+  const length = size ?? total - offset
+  if (offset < 0 || length < 0 || offset + length > total) throw outOfRange('The value of "offset" or "size" is out of range')
+  if (length) fillRandom(new Uint8Array(target.buffer || target, (target.byteOffset || 0) + offset, length))
   return target
 }
+/** 只给一个数时是 `size`；出错交给回调。 */
 export function randomFill(target: any, ...rest: any[]) {
   const done = rest.pop()
-  randomFillSync(target, ...rest)
-  Promise.resolve().then(() => done(null, target))
+  if (typeof done !== 'function') throw new Error('Callback required')
+  const [size, offset] = rest.reverse()
+  Promise.resolve().then(() => {
+    try {
+      randomFillSync(target, offset, size)
+    } catch (error) {
+      done(error)
+      return
+    }
+    done(null, target)
+  })
 }
 export function randomBytes(size: number, done?: (error: any, bytes: Buffer) => void): any {
   const out = randomFillSync(new Buffer(size))
@@ -235,14 +248,19 @@ export function randomBytes(size: number, done?: (error: any, bytes: Buffer) => 
 }
 export function randomInt(min: number, max?: any, done?: any): any {
   if (max === undefined || typeof max === 'function') [min, max, done] = [0, min, max]
+  ;[min, max] = [Math.trunc(min) || 0, Math.trunc(max) || 0]
   const range = max - min
-  if (!(range > 0)) throw new RangeError('randomInt: max 要大于 min')
-  // 去掉余数造成的偏差。
-  const limit = Math.floor(0x100000000 / range) * range
-  const word = new Uint32Array(1)
-  do getRandomValues(word)
-  while (word[0] >= limit)
-  const n = min + (word[0] % range)
+  if (!(range > 0)) throw outOfRange(`crypto.randomInt: "max" must be greater than "min" (${min}), received ${max}`)
+  if (range > Number.MAX_SAFE_INTEGER) throw outOfRange(`crypto.randomInt：范围要小于 2^53，现在是 ${range}`)
+  // 取 53 位，去掉余数造成的偏差。
+  const limit = 2 ** 53 - (2 ** 53 % range)
+  const words = new Uint32Array(2)
+  let drawn: number
+  do {
+    getRandomValues(words)
+    drawn = (words[0] >>> 11) * 2 ** 32 + words[1]
+  } while (drawn >= limit)
+  const n = min + (drawn % range)
   if (!done) return n
   Promise.resolve().then(() => done(null, n))
 }

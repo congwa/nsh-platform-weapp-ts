@@ -76,6 +76,17 @@ test('分包：放得下就只有主包；懒加载的页面分开放，共用�
   assert.deepEqual([...place(0.4, 'split')].sort(), [['a.js', 0], ['b.js', 0], ['big.js', 0], ['both.js', 0]])
 })
 
+test('分包：共用代码多的页面放在一起，共用的只算一次大小', () => {
+  const chunk = (name: string, imports: string[] = [], lazy: string[] = []): Chunk => ({ name, code: '', imports, lazy, entry: name === 'app.js' })
+  const chunks = [chunk('app.js', [], ['a.js', 'b.js', 'c.js', 'd.js']), chunk('home.js'), chunk('a.js', ['x.js']), chunk('b.js', ['y.js']), chunk('c.js', ['x.js']), chunk('d.js', ['y.js']), chunk('x.js'), chunk('y.js')]
+  // 入口动态导入的算启动代码，这里再隔一层。
+  chunks[0].lazy = ['home.js']
+  chunks[1].lazy = ['a.js', 'b.js', 'c.js', 'd.js']
+  const sizes = new Map([['app.js', 0.1], ['home.js', 0.1], ['a.js', 0.2], ['b.js', 0.2], ['c.js', 0.15], ['d.js', 0.15], ['x.js', 0.5], ['y.js', 0.5]].map(([n, s]) => [n as string, (s as number) * PACK_LIMIT]))
+  const at = placeChunks(chunks, sizes, 'auto', 0)
+  assert.deepEqual([...at].sort(), [['a.js', 0], ['b.js', 1], ['c.js', 0], ['d.js', 1], ['x.js', 0], ['y.js', 1]])
+})
+
 test('生成被打断后，下次仍认得这个目录，用户的文件不动', () =>
   temporary(async (work) => {
     const out = path.join(work, 'out')

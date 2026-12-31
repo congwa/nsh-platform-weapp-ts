@@ -5,7 +5,7 @@
 
 import { batch, context, cleanup, computed, effect, getOwner, listen, runWithOwner, signal, untracked, type Accessor, type Signal } from '../core/reactive.ts'
 import { isNode, Node } from '../core/node.ts'
-import { append, bindProp, h, hear, insert, prop, ref, spread } from '../core/rt.ts'
+import { append, bindProp, h, hear, insert, prop, ref, share, spread } from '../core/rt.ts'
 import type { Sheet } from '../style/css.ts'
 import { STATE } from '../style/tailwind.ts'
 
@@ -84,19 +84,11 @@ function wrap(value: any): any {
   return value
 }
 
-/** 应用写在触发器上的状态（`busy`、`invalid`），组件自己的加在后面。 */
-export const ownState = (n: Node) => ({ ...(n.props.accessibilityState as object) })
-
-/** 应用给的元素（触发器、按钮）上加自己的处理函数。 */
+/** 应用给的元素（触发器、按钮）上加组件的属性和处理函数。别的组件传下来的插槽也一样：都落在应用的元素上。 */
 export function wire(slot: () => any, own: (node: Node) => Props) {
-  const owner = getOwner()
-  const done = new WeakSet<Node>()
   const visit = (value: any): any => {
     if (isNode(value)) {
-      if (!done.has(value) && value.tag !== 'raw') {
-        done.add(value)
-        runWithOwner(owner, () => untracked(() => dress(value, own(value))))
-      }
+      if (value.tag !== 'raw') untracked(() => share(value, own(value)))
       return value
     }
     if (Array.isArray(value)) return value.map(visit)

@@ -3,11 +3,11 @@
 import { chainCommands, createParagraphNear, deleteSelection, exitCode, joinBackward, joinDown, joinForward, joinTextblockBackward, joinTextblockForward, joinUp, lift, liftEmptyBlock, newlineInCode, selectAll, selectNodeBackward, selectNodeForward, selectParentNode, selectTextblockEnd, selectTextblockStart, setBlockType, splitBlockAs, wrapIn } from 'prosemirror-commands'
 import { redo, undo } from 'prosemirror-history'
 import { Fragment, type Attrs, type ContentMatch, type Mark, type MarkType, type Node, type NodeType, type ResolvedPos, type Schema } from 'prosemirror-model'
-import { liftListItem, sinkListItem, splitListItem as splitEmptyItem, wrapInList } from 'prosemirror-schema-list'
 import { NodeSelection, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
 import { Mapping, ReplaceAroundStep, ReplaceStep, canJoin, canSplit, insertPoint, joinPoint, liftTarget } from 'prosemirror-transform'
 import { splitFragment } from './block-image.ts'
 import { insertFragment } from './html.ts'
+import { liftListItem, sinkListItem, splitListItem as splitEmptyItem, wrapInList } from './lists.ts'
 import { splitAttrs, splitMarks } from './schema.ts'
 
 type AnyAttrs = Record<string, any>
@@ -429,7 +429,7 @@ export function insertInto(tr: Transaction, from: number, to: number, content: F
   if (select) selectEnd(tr)
   return true
 }
-export const insertAt = (from: number, to: number, content: Fragment, raw?: string | null, select = true) => edit((tr) => insertInto(tr, from, to, content, raw, select))
+export const insertAt = (from: number, to: number, content: Fragment, raw?: string | null, select = true) => edit((tr) => from <= to && insertInto(tr, from, to, content, raw, select))
 export const insertHere = (content: Fragment, raw?: string | null): Command => (state, dispatch) => insertAt(state.selection.from, state.selection.to, content, raw)(state, dispatch)
 
 export const setHorizontalRule = (type: NodeType): Command => (state, dispatch) => {
@@ -505,9 +505,10 @@ function convertList(list: Node, type: NodeType, item: NodeType, attrs?: AnyAttr
   return type.validContent(Fragment.from(items)) ? type.create(attrs, items) : null
 }
 
+/** 每一段文字从哪里到哪里。 */
 const textblocks = (doc: Node) => {
-  const out: number[] = []
-  doc.descendants((node, pos) => (node.isTextblock ? (out.push(pos + 1), false) : true))
+  const out: [number, number][] = []
+  doc.descendants((node, pos) => (node.isTextblock ? (out.push([pos + 1, pos + 1 + node.content.size]), false) : true))
   return out
 }
 function adjacentLists(node: Node, start: number, item: NodeType): number | null {
@@ -525,29 +526,40 @@ function adjacentLists(node: Node, start: number, item: NodeType): number | null
 const liftOutOfLists = (item: NodeType): Command => (state, dispatch) => {
   if (!liftListItem(item)(state)) return false
   if (!dispatch) return true
-  const place = (pos: number, starts: number[]): [number, number] => {
-    let i = starts.length - 1
-    while (i > 0 && starts[i] > pos) i--
-    return [i, pos - (starts[i] || 0)]
-  }
+  const { selection } = state
+  const { from, to, anchor, head } = selection
   const before = textblocks(state.doc)
-  const { from, to, anchor, head } = state.selection
-  const [a, h] = [place(anchor, before), place(head, before)]
+  // 选区碰到的那几段。整个选中的条目从第一段前面开始，到最后一段后面。
+  const first = before.filter(([, end]) => end < from).length
+  const last = before.filter(([start]) => start <= to).length - 1
+  const place = (pos: number): [number, number] => {
+    const i = Math.min(Math.max(before.filter(([start]) => start <= pos).length - 1, first), last)
+    const [start, end] = before[i]
+    return [i, Math.min(Math.max(pos, start), end) - start]
+  }
   const tr = state.tr
-  for (let i = place(from, before)[0]; i <= place(to, before)[0]; i++) {
+  const liftOnce = (at: Selection) => {
+    const here = Object.create(after(state, tr), { selection: { value: at } })
+    let made: Transaction | null = null
+    if (!liftListItem(item)(here, (t) => (made = t)) || !made) return false
+    for (const step of (made as Transaction).steps) tr.step(step)
+    return true
+  }
+  // 选中的分隔线、图片没有文字，照着它自己走。
+  if (first > last) for (let n = 0; n < 64 && liftOnce(selection.map(tr.doc, tr.mapping)); n++);
+  for (let i = first; i <= last; i++) {
     for (let n = 0; n < 64; n++) {
-      const start = textblocks(tr.doc)[i]
-      if (start === undefined || !parentOf(tr.doc.resolve(start), (node) => node.type === item)) break
-      const here = Object.create(after(state, tr), { selection: { value: TextSelection.create(tr.doc, start) } })
-      let made: Transaction | null = null
-      if (!liftListItem(item)(here, (t) => (made = t)) || !made) break
-      for (const step of (made as Transaction).steps) tr.step(step)
+      const start = textblocks(tr.doc)[i]?.[0]
+      if (start === undefined || !parentOf(tr.doc.resolve(start), (node) => node.type === item) || !liftOnce(TextSelection.create(tr.doc, start))) break
     }
   }
   for (let at = adjacentLists(tr.doc, 0, item); at !== null && canJoin(tr.doc, at); at = adjacentLists(tr.doc, 0, item)) tr.join(at)
-  const now = textblocks(tr.doc)
-  const back = ([i, offset]: [number, number]) => Math.min((now[i] ?? 0) + offset, tr.doc.content.size)
-  dispatch(tr.setSelection(TextSelection.create(tr.doc, back(a), back(h))))
+  if (first <= last) {
+    const now = textblocks(tr.doc)
+    const back = ([i, offset]: [number, number]) => Math.min((now[i]?.[0] ?? 0) + offset, tr.doc.content.size)
+    tr.setSelection(TextSelection.create(tr.doc, back(place(anchor)), back(place(head))))
+  }
+  dispatch(tr)
   return true
 }
 const posOf = (root: Node, target: Node): number | null => {
@@ -702,7 +714,7 @@ const WITH: Record<string, (a: Args) => Command> = {
   deleteNode: (a) => deleteNode(a.node()),
   deleteRange(a) {
     const [from, to] = [a.pos('from'), a.pos('to')]
-    return edit((tr) => void tr.delete(from, to))
+    return edit((tr) => (from <= to ? void tr.delete(from, to) : false))
   },
   insertContentAt(a) {
     const content = a.get('content') ?? null
@@ -712,6 +724,7 @@ const WITH: Record<string, (a: Args) => Command> = {
     const [from, to] = a.range('range')
     const target = a.pos('targetPos')
     return edit((tr, state) => {
+      if (from > to) return false
       const { content } = state.doc.slice(from, to)
       tr.deleteRange(from, to)
       const at = tr.mapping.map(target)

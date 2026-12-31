@@ -116,10 +116,9 @@ const find = (forward: boolean, wrap: boolean): Command => edit((tr, state) => {
   const s = active(state)
   if (!s) return false
   const { from, to } = state.selection
-  const clamp = (n: number) => Math.min(Math.max(n, s.from), s.to)
   const found = forward
-    ? next(state.doc, s.q, Math.max(to, s.from), s.from, clamp(from), s.to, wrap)
-    : findAll(s.q, state.doc, s.from, Math.min(from, s.to)).pop() || (wrap ? findAll(s.q, state.doc, clamp(to), s.to).pop() : undefined)
+    ? next(state.doc, s.q, Math.max(to, s.from), s.from, Math.min(from, s.to), s.to, wrap)
+    : findAll(s.q, state.doc, s.from, Math.min(from, s.to)).pop() || (wrap ? findAll(s.q, state.doc, Math.max(to, s.from), s.to).pop() : undefined)
   if (!found) return false
   select(tr, found.from, found.to)
 })
@@ -127,7 +126,8 @@ const replace = (wrap: boolean, go: boolean): Command => (state, dispatch, view)
   const s = active(state)
   if (!s) return false
   const { from, to, empty } = state.selection
-  const found = empty ? undefined : findAll(s.q, state.doc, from, to).find((m) => m.from === from && m.to === to)
+  // 选区不全在查找的范围里，就不算选中了一处。
+  const found = empty || from < s.from || to > s.to ? undefined : findAll(s.q, state.doc, from, to).find((m) => m.from === from && m.to === to)
   if (!found) return go && find(true, wrap)(state, dispatch, view)
   return edit((tr) => {
     const text = replacement(s.q, found)

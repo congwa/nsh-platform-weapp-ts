@@ -70,6 +70,61 @@ test('线框字符集', () => {
   assert.deepEqual(scr(T(20, 1, '\x1b(0q\x1bcq')), ['q'])
 })
 
+test('线框字符集跟着光标存取', () => {
+  assert.deepEqual(scr(T(8, 3, '\x1b(0lqwqk\x1b(B lq\r\n\x1b(0x~`x\x1b(B|')), ['┌─┬─┐ lq', '│·◆│|', ''])
+  assert.deepEqual(scr(T(4, 1, '\x1b(0\x1b7\x1b(Bq\x1b8qq')), ['──'])
+  assert.deepEqual(scr(T(4, 1, '\x1b)0\x0e\x1b[?1049h\x0f\x1b[?1049lq')), ['─'])
+})
+
+test('重复上一个字', () => {
+  const vt = T(8, 2, '-\x1b[5b|')
+  assert.deepEqual(scr(vt), ['------|', ''])
+  // 和再发一次一样：用现在的样式，会折行。
+  vt.feed('\x1b[31m\x1b[b\x1b[2b')
+  assert.deepEqual(scr(vt), ['------||', '||'])
+  assert.deepEqual(vt.runs(1)[0].style, { fg: 1 })
+  assert.deepEqual(scr(T(8, 1, '\x1b[5b')), [''])
+  assert.deepEqual(scr(T(4, 2, 'x\x1b[99999b')), ['xxxx', 'x'])
+})
+
+test('光标上下移动不出滚动区；按制表位移动', () => {
+  const vt = T(4, 6, '\x1b[6;1Hbar\x1b[2;5r')
+  for (const [text, x, y] of [
+    ['\x1b[3;2H\x1b[99B', 1, 4], ['\x1b[99A', 1, 1], ['\x1b[9E', 0, 4], ['\x1b[9F', 0, 1],
+    // 从外面走，到屏幕的边为止。
+    ['\x1b[6;1H\x1b[9B', 0, 5], ['\x1b[1;1H\x1b[9A', 0, 0], ['\x1b[6d', 0, 5], ['\x1b[2;1H\x1b[9e', 0, 5],
+  ] as const) {
+    vt.feed(text)
+    assert.deepEqual([vt.x, vt.y], [x, y], JSON.stringify(text))
+  }
+  const tabs = new Vt(20, 1, 0)
+  for (const [text, x] of [['\x1b[19G\x1b[Z', 16], ['\x1b[Z', 8], ['\x1b[5Z', 0], ['\x1b[I', 8], ['\x1b[99I', 19]] as const) {
+    tabs.feed(text)
+    assert.equal(tabs.x, x, JSON.stringify(text))
+  }
+  tabs.feed('\x1b[20Ga\x1b[Zb')
+  assert.deepEqual(scr(tabs), ['                b  a'])
+  assert.deepEqual(scr(T(4, 3, 'abcd\x1b[LX')), ['X', 'abcd', ''])
+})
+
+test('声调、元音符号留在前一个字上', () => {
+  for (const text of ['cafe\u0301s', '\u0e17\u0e35\u0e48n', '\u1112\u1161\u11abn']) assert.deepEqual(scr(T(8, 1, text)), [text])
+  assert.deepEqual(scr(T(2, 2, 'ae\u0301b')), ['ae\u0301', 'b'])
+  assert.deepEqual(scr(T(2, 1, '中\u0301')), ['中\u0301'])
+  assert.deepEqual(scr(T(4, 1, 'e\u0301e\u0301\x1b[1Ga\x1b[K')), ['a'])
+  // 前面没有字，或者不是哪个字的记号：不要。
+  assert.deepEqual(scr(T(4, 1, '\u0301a\u200b\u202eb')), ['ab'])
+  assert.deepEqual(scr(T(12, 1, 'ab⚠\ufe0fcd1\ufe0f\u20e3e')), ['ab⚠cd1e'])
+  assert.deepEqual(T(8, 1, 'e\u0301x').runs(0).map((r) => [r.text, r.at, r.width]), [['e\u0301x', 0, 2]])
+})
+
+test('标题里的分号', () => {
+  assert.deepEqual(T(5, 2, '\x1b]0;make; ./run\x07\x1b]2;a;;b;\x1b\\').take(), [
+    { type: 'title', title: 'make; ./run' },
+    { type: 'title', title: 'a;;b;' },
+  ])
+})
+
 test('第一次量出大小时重排先到的内容，事件不重发', () => {
   const early = 'x'.repeat(30) + '\x07\r\n中文'
   const vt = T(80, 24, early)

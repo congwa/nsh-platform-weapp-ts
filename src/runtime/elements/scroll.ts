@@ -4,7 +4,7 @@ import { defineElement, emit, type Data, type Node } from '../core/node.ts'
 import { env, rtlAbove, sheetOf, touch } from '../core/tree.ts'
 import { applyStyle, toCss, type Sheet } from '../style/css.ts'
 import { applyRules, parseClasses } from '../style/tailwind.ts'
-import { leftOf, newScroll, resized, scrollTo, type Scroll } from '../input/scroll.ts'
+import { leftOf, letGo, newScroll, resized, scrollTo, type Scroll } from '../input/scroll.ts'
 import { AnimatedValue } from '../motion/animated.ts'
 import { common } from './view.ts'
 
@@ -121,6 +121,7 @@ defineElement('scroll', {
     const s: Scroll = node.own
     if (!s) return
     if (name === 'contentOffset' && value && !node.mounted) s.aim = [value.x || 0, value.y || 0, false]
+    if (name === 'scrollable' && value === false) letGo(node)
     if (name === 'zoomScale' && typeof value === 'number') s.zoom = value
     if (name === 'refreshing') {
       if (value) s.pulling = false
@@ -146,6 +147,7 @@ defineElement('scroll', {
   placed(node) {
     resized(node)
     const { content: size, tall, list }: any = node.own
+    list?.checked()
     // 微信把不满一屏的内容也报成一屏高，列表要的是行加起来的高度。
     const content = size && list && !node.props.horizontal && tall ? { width: size.width, height: tall } : size
     const key = content ? `${Math.round(content.width)},${Math.round(content.height)}` : ''

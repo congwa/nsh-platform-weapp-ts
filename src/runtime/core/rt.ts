@@ -71,6 +71,10 @@ export function prop(node: Node, name: string, value: any) {
     else if (isNode(value) && value.tag === 'hint') place(node, [value], [], null)
     return
   }
+  if (node.shared) {
+    node.shared.app[name] = value
+    value = node.shared.parts.reduce((app, own) => merged(name, own[name], app), value)
+  }
   if (value === undefined || value === null) {
     if (!(name in node.props)) return
     delete node.props[name]
@@ -86,13 +90,57 @@ export function prop(node: Node, name: string, value: any) {
 const tips = (value: any): any =>
   isNode(value) ? (value.tag === 'hint' ? value : null) : Array.isArray(value) ? value.map(tips) : typeof value === 'function' ? () => tips(value()) : null
 
-/** 组件库自己的处理函数：不占用应用的 `onX`。 */
-export function hear(node: Node, name: string, fn: (...args: any[]) => any) {
+/** 组件库自己的处理函数：不占用应用的 `onX`。`first`：排在已有的前面。 */
+export function hear(node: Node, name: string, fn: (...args: any[]) => any, first = false) {
   if (!node.extra) node.extra = new Map()
   const had = node.hears(name)
   if (!node.extra.has(name)) node.extra.set(name, [])
-  node.extra.get(name).push(fn)
+  const list = node.extra.get(name)
+  if (first) list.unshift(fn)
+  else list.push(fn)
   if (node.mounted && !had) touch(node)
+}
+
+/** 有一边写了就算的状态；别的状态以组件的为准。 */
+const EITHER = new Set(['disabled', 'selected', 'busy', 'hasPopup', 'invalid'])
+/** 同一个属性组件和应用都给了：以组件的为准，组件没给的用应用的。 */
+function merged(name: string, own: any, app: any) {
+  if (name === 'disabled') return own || app
+  if (name !== 'accessibilityState' || !own || !app) return own ?? app
+  const out = { ...app }
+  for (const key of Object.keys(own)) out[key] = EITHER.has(key) ? own[key] || app[key] : own[key] ?? app[key]
+  return out
+}
+
+/**
+ * 应用的元素接下组件给插槽的属性和处理函数；元素自己也是组件（按钮）时，插槽的组件先听到。应用以后改自己的属性，也还是合在一起；归属释放（换了元素、
+ * 组件没了）时还给应用。
+ */
+export function share(node: Node, own: Record<string, any>) {
+  const shared = (node.shared ||= { app: { ...node.props }, parts: [] })
+  const part: Record<string, any> = {}
+  shared.parts.push(part)
+  const give = (name: string, value: any) => {
+    part[name] = value
+    prop(node, name, shared.app[name])
+  }
+  for (const name of Object.keys(own)) {
+    const value = own[name]
+    if (HANDLER.test(name) || name === '__hold') {
+      hear(node, name, value, true)
+      cleanup(() => {
+        const left = node.extra.get(name).filter((fn) => fn !== value)
+        if (left.length) node.extra.set(name, left)
+        else node.extra.delete(name)
+        if (node.mounted) touch(node)
+      })
+    } else if (typeof value === 'function') renderEffect(() => give(name, value()))
+    else give(name, value)
+  }
+  cleanup(() => {
+    shared.parts = shared.parts.filter((p) => p !== part)
+    for (const name of Object.keys(part)) prop(node, name, shared.app[name])
+  })
 }
 
 /** 提示是一个元素：单独放，跟着自己读的东西换，不随别的属性重建。 */
@@ -128,7 +176,7 @@ function flatten(value: any, out: (Node | string)[]) {
   if (isNode(value)) out.push(value)
   else if (Array.isArray(value)) for (const item of value) flatten(item, out)
   else if (typeof value === 'function') flatten(value(), out)
-  else if (typeof value === 'object') throw new TypeError('对象不能作为子节点')
+  else if (typeof value === 'object' || typeof value === 'symbol') warnOnce('child', '子节点只能是元素、文字、数组或函数，别的不显示')
   else out.push(String(value))
 }
 

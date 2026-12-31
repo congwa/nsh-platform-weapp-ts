@@ -9,6 +9,10 @@ import { Flow, type Face, type Run } from '../../src/runtime/base/rich-editor/fl
 import { draggedRange, dropTarget, dropped } from '../../src/runtime/base/rich-editor/drop.ts'
 import { TableMap, tableAround } from '../../src/runtime/base/rich-editor/tables.ts'
 import { piecesOf } from '../../src/runtime/base/rich-editor/pieces.ts'
+import { RichEditor } from '../../src/runtime/base/rich-editor/view.ts'
+import { batch, root } from '../../src/runtime/core/reactive.ts'
+import { emit, walk, type Node } from '../../src/runtime/core/node.ts'
+import { fields } from '../../src/runtime/elements/input.ts'
 
 const editor = (content: string, format: any = 'markdown', more: any = {}) =>
   R.createRichEditor({ extensions: [R.StarterKit, R.TableKit], content, format, ...more })
@@ -312,4 +316,280 @@ test('视图装饰跟着文档走，`style` 是 CSS 声明', () => {
   assert.deepEqual(pieces.map((x) => x.text ?? x.kind), ['Go ', 'Pl', 'an', 'widget'])
   assert.deepEqual(pieces[1].styles, [{ color: '#f00', textDecorationLine: 'underline', textDecorationStyle: 'wavy', textDecorationColor: 'red' }])
   assert.throws(() => e.setDecorations('refs', [{ from: 1, kind: 'view' }]), TypeError)
+})
+
+test('HTML：white-space: pre-wrap 的块保留空白，不漏到旁边', () => {
+  const lines = (html: string) => {
+    const e = R.createRichEditor({ extensions: [R.StarterKit.configure({ trailingNode: false }), R.TableKit], content: html, format: 'html' })
+    const out: string[] = []
+    const visit = (n: any) => (n.type === 'paragraph' ? out.push((n.content || []).map((c: any) => c.text ?? '⏎').join('')) : n.content?.forEach(visit))
+    visit(e.doc)
+    return out
+  }
+  assert.deepEqual(lines('<p style="white-space: pre-wrap">   </p>'), ['   '])
+  assert.deepEqual(lines('<p style="white-space: pre-wrap">\t</p>'), ['\t'])
+  assert.deepEqual(lines('<p style="white-space: pre-wrap">  a  \n  b  </p>'), ['  a  ⏎  b  '])
+  assert.deepEqual(lines('<div style="white-space: pre-wrap"><p>trail  </p></div>'), ['trail  '])
+  assert.deepEqual(lines('<div style="white-space: pre-wrap"><p>   </p></div><p>  after  </p>'), ['   ', 'after'])
+  assert.deepEqual(lines('<ul><li><span style="white-space: pre-wrap">Hello</span>\n      world</li></ul>'), ['Hello world'])
+  for (const html of ['<div><span style="white-space: pre-wrap">  a  </span>\n    b</div>', '<span style="white-space: pre-wrap">  a  </span>\n    b', '<table><tbody><tr><td><span style="white-space: pre-wrap">  a  </span>\n    b</td></tr></tbody></table>']) assert.deepEqual(lines(html), ['  a  b'])
+  assert.deepEqual(lines('<table style="white-space: pre-wrap;"><tbody><tr><td></td><td>   </td><td><p>   </p></td><td><p><span>   <br>   </span></p></td><td>  lead  </td></tr></tbody></table>'), ['', '', '   ', '   ⏎   ', '  lead  '])
+})
+
+// 跟进官方 0.12.0：下面的输入和期望值来自官方的测试，或者拿同一批内容在官方的程序上跑出来的结果 ------
+
+const mdOf = (content: any, format: any = 'json') => editor(content, format).getMarkdown()
+const one = (...content: any[]): any => ({ type: 'doc', content: [p(...content)] })
+const bold = (text: string) => ({ type: 'text', text, marks: [{ type: 'bold' }] })
+
+test('Markdown：格式边上有空格、标点、换行，写出去再读回来还是原样', () => {
+  const same = (doc: any, markdown: string) => {
+    assert.equal(mdOf(doc), markdown)
+    assert.equal(mdOf(markdown, 'markdown'), markdown)
+  }
+  // 写在两头的特殊空格留在格式外面。
+  assert.equal(mdOf('**&#160;Plan&#12288;**', 'markdown'), '\u00a0**Plan**\u3000\n')
+  assert.equal(mdOf('pla&#110;**&#160;A**', 'markdown'), 'plan\u00a0**A**\n')
+  // 粗体以标点结尾，后面紧跟着字。
+  same(one(bold('计划。'), '明天'), '**计划。**&#26126;天\n')
+  // 格式里的换行、空行。
+  const lines = one(bold('Plan'), { type: 'hardBreak', marks: [{ type: 'bold' }] }, bold('Next'))
+  assert.deepEqual(editor(mdOf(lines)).doc, editor(lines, 'json').doc)
+  same(one(bold('Plan\nNext'), ' x'), '**Plan\nNext** x\n')
+  same(one(bold('Plan\n\nNext')), '**Plan\n&#10;Next**\n')
+})
+
+test('Markdown：中文标点旁边的粗体，单个波浪号，后面是中文标点的网址', () => {
+  const html = (markdown: string) => editor(markdown).getHTML()
+  assert.equal(html('**注意：**请看'), '<p><strong>注意：</strong>请看</p>')
+  assert.equal(html('**计划。**😀'), '<p><strong>计划。</strong>😀</p>')
+  assert.equal(html('1~3天或5~7天'), '<p>1~3天或5~7天</p>')
+  assert.equal(html('~~旧~~'), '<p><s>旧</s></p>')
+  assert.ok(html('见 https://example.com。下一句').includes('href="https://example.com"'))
+})
+
+test('Markdown：折叠块写成 `<details>`，读回来一样', () => {
+  const details = (content: string) => R.createRichEditor({ extensions: [R.StarterKit, R.TableKit, R.Details], content, format: 'markdown' })
+  const source = '<details>\n<summary>Build logs</summary>\n\n- Build succeeded\n- Tests passed\n\n</details>\n'
+  const e = details(source)
+  assert.equal(brief(e.doc), 'doc(details(detailsSummary(Build logs),detailsContent(bulletList(listItem(paragraph(Build succeeded)),listItem(paragraph(Tests passed))))))')
+  assert.equal(e.getMarkdown(), source)
+  assert.equal(details(source.replace('<details>', '<details open>')).getMarkdown(), source.replace('<details>', '<details open>'))
+  // 没有折叠块的编辑器照旧，套着的也能读。
+  assert.ok(!JSON.stringify(editor(source).doc).includes('details"'))
+  const nested = '<details>\n<summary>a</summary>\n\n<details>\n<summary>b</summary>\n\nx\n\n</details>\n\n</details>\n'
+  assert.equal(details(nested).getMarkdown(), nested)
+  const start = performance.now()
+  for (const text of ['<details>'.repeat(20_000), '<details>\n\n'.repeat(5000) + 'x']) details(text)
+  assert.ok(performance.now() - start < 2000)
+})
+
+test('表格：列宽写到跨列的格子上，太宽、太细的数字收一收', () => {
+  const widths = (html: string) => {
+    const out: any[] = []
+    coreOf(editor(html, 'html')).state.doc.descendants((n) => void (n.type.name.startsWith('table') && 'colwidth' in n.attrs && out.push(n.attrs.colwidth)))
+    return out
+  }
+  assert.deepEqual(widths('<table><colgroup><col width="100"><col width="200"><col width="300"></colgroup><tr><td colspan="2">a</td><td>b</td></tr></table>'), [[100, 200], [300]])
+  assert.deepEqual(widths('<table><colgroup><col><col width="200"></colgroup><tr><td colspan="3">a</td><td>b</td></tr></table>'), [[0, 200, 0], null])
+  assert.deepEqual(widths('<table><colgroup><col width="1e308"><col width="1e-308"><col width="33.333333333333336"><col width="50%"></colgroup><tr><td>a</td><td>b</td><td>c</td><td>d</td></tr></table>'), [[1_000_000], null, [33.33], null])
+})
+
+test('表格：几个字就要出几十亿格的内容，不会卡死，内容还在', () => {
+  const start = performance.now()
+  for (const e of [
+    editor(`<table>${'<tr><td colspan="1000">x</td><td colspan="1000">y</td></tr>'.repeat(2000)}</table>`, 'html'),
+    editor(`|${'a|'.repeat(1000)}\n|${'-|'.repeat(1000)}\n${'|b|\n'.repeat(3000)}`),
+    table([cell('a', 1e300, 1e300)], [cell('b')]),
+  ]) {
+    const { pos } = tableOf(e)
+    e.run(R.setTextSelection(pos + 4))
+    for (const command of ['addRowAfter', 'addColumnAfter', 'deleteRow', 'deleteColumn', 'splitCell', 'fixTables']) assert.equal(e.run({ command }), false, command)
+    assert.ok(e.run(R.insertText('z')))
+    assert.ok(e.getText().includes('z'))
+  }
+  const e = table([cell('a'), cell('b')])
+  assert.equal(e.run(R.insertTable({ rows: 2000, cols: 2000 })), false)
+  // 要多出几千行的格子当普通内容贴进来，几行的照样加行。
+  caretIn(e, 0, 0)
+  pasteHtml(e, '<table><tr><td rowspan="3000">P</td></tr></table>')
+  assert.equal(tableOf(e).node.childCount, 1)
+  e.run(R.undo())
+  caretIn(e, 0, 0)
+  pasteHtml(e, '<table><tr><td rowspan="3">P</td></tr></table>')
+  assert.equal(grid(e), 'P|b/P|/P|')
+  // 剪贴板里写着套了几万层。
+  const deep = editor('a')
+  pasteHtml(deep, `<p data-pm-slice="1 1 ${JSON.stringify(Array(20_000).fill(['blockquote', null]).flat()).replace(/"/g, '&quot;')}">x</p>`)
+  assert.ok(performance.now() - start < 4000)
+})
+
+test('表格：贴到合并的格子中间，每一格都切对', () => {
+  const square = '<table><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table>'
+  const e = table([cell('a'), cell('b'), cell('c')], [cell('A', 2, 2), cell('B', 1, 2)], [])
+  caretIn(e, 1, 0)
+  assert.ok(pasteHtml(e, square))
+  assert.equal(grid(e), 'a|1|2/A|3|4/||')
+  assert.equal(TableMap.get(tableOf(e).node).problems, null)
+})
+
+test('列表：选中一整条再关掉列表，只提出这一条；选中的分隔线照样提出来', () => {
+  const li = (...content: any[]) => ({ type: 'listItem', content })
+  const ul = (...content: any[]) => ({ type: 'bulletList', content })
+  const toggled = (content: any, pos: number) => {
+    const e = editor({ type: 'doc', content: [content] } as any, 'json')
+    e.run(R.setNodeSelection(pos))
+    assert.ok(e.run(R.toggleList('bulletList', 'listItem')))
+    return [brief(e.doc), e.selection.type]
+  }
+  const three = ul(li(p('ab')), li(p('c')), li(p('d')))
+  assert.deepEqual(toggled(three, 1), ['doc(paragraph(ab),bulletList(listItem(paragraph(c)),listItem(paragraph(d))),paragraph())', 'text'])
+  assert.deepEqual(toggled(three, 7), ['doc(bulletList(listItem(paragraph(ab))),paragraph(c),bulletList(listItem(paragraph(d))),paragraph())', 'text'])
+  assert.deepEqual(toggled(ul(li(p('x'), ul(li(p('a'), { type: 'horizontalRule' })))), 10), ['doc(bulletList(listItem(paragraph(x))),paragraph(a),horizontalRule(),paragraph())', 'node'])
+})
+
+test('列表：条目直接放在文档下面、前面是分隔线时，命令不做也不出错', () => {
+  const make = (nodes: any[], content: any[]) => R.createRichEditor({ schema: R.defineSchema({ nodes: [...nodes, ['paragraph', { content: 'text*' }], ['text', {}]], marks: [] }), content: { type: 'doc', content } })
+  const li = (text: string) => ({ type: 'listItem', content: [text ? p(text) : { type: 'paragraph' }] })
+  for (const [items, at] of [[[li('')], 2], [[li('a'), li('')], 7], [[li('a'), li('b')], 7]] as [any[], number][]) {
+    const e = make([['doc', { content: 'listItem+' }], ['listItem', { content: 'paragraph+' }]], items)
+    e.run(R.setTextSelection(at))
+    for (const command of [R.liftListItem('listItem'), R.sinkListItem('listItem'), ...(items.at(-1).content[0].content ? [] : [R.splitListItem('listItem')])]) assert.deepEqual([e.can(command), e.run(command)], [false, false], command.command)
+  }
+  const nodes = [['doc', { content: 'list+' }], ['list', { content: '(hr | item)+' }], ['item', { content: '(paragraph | list)+' }], ['hr', {}]]
+  const item = (text: string) => ({ type: 'item', content: [p(text)] })
+  const wrapped = (before: any, at: number) => {
+    const e = make(nodes, [{ type: 'list', content: [before, item('p')] }])
+    e.run(R.setTextSelection(at))
+    return [e.can(R.wrapInList('list')), e.run(R.wrapInList('list')), brief(e.doc)]
+  }
+  assert.deepEqual(wrapped({ type: 'hr' }, 4), [false, false, 'doc(list(hr(),item(paragraph(p))))'])
+  assert.deepEqual(wrapped(item('a'), 8), [true, true, 'doc(list(item(paragraph(a),list(item(paragraph(p))))))'])
+})
+
+test('输入规则：一次提交一长串、盖掉选中的字，后面的字都还在', () => {
+  const typed = (text: string, from: number, to: number, input: string) => {
+    const e = R.createRichEditor({ extensions: [R.StarterKit.configure({ image: { inline: true } })], content: text, format: 'text' })
+    assert.ok(coreOf(e).prop('handleTextInput', (f) => f(coreOf(e).view, from, to, input)))
+    return coreOf(e).state.doc.textBetween(0, coreOf(e).state.doc.content.size, '', '*')
+  }
+  assert.equal(typed('hello world', 1, 1, '![a](b)'), '*hello world')
+  assert.equal(typed('x hello', 3, 3, '![😀](b)'), 'x *hello')
+  assert.equal(typed('![a hello', 4, 4, '](b)'), '* hello')
+  assert.equal(typed('![a](bxyz after', 7, 10, ')'), '* after')
+  assert.equal(typed('x xyz after', 3, 6, '![a](b)'), 'x * after')
+})
+
+test('字数上限：粘贴的内容不从表情中间断开', () => {
+  const pasted = (limit: number, html: string) => {
+    const e = editor('', 'markdown', { plugins: [R.characterCount({ limit })] })
+    e.pasteHTML(html)
+    return e.getText()
+  }
+  assert.equal(pasted(2, '<p>a😀b</p>'), 'a')
+  assert.equal(pasted(3, '<p>a😀b</p>'), 'a😀')
+  assert.equal(pasted(2, '<p>a</p><p>😀</p>').trim(), 'a')
+})
+
+test('位置：越界的选区收进文字里，倒过来的范围不做', () => {
+  const e = editor('Hello')
+  const selected = (...at: [number, number?]) => (assert.equal(e.run(R.setTextSelection(...at)), true), [e.selection.anchor, e.selection.head])
+  assert.deepEqual([selected(0, 99), selected(99, 2), selected(99)], [[1, 6], [6, 2], [6, 6]])
+  e.run(R.insertText('!'))
+  assert.equal(e.getText(), 'Hello!')
+  for (const command of [R.cut({ from: 5, to: 2 }, 6), R.deleteRange({ from: 5, to: 2 }), R.insertContentAt({ from: 5, to: 2 }, 'X')]) assert.equal(e.run(command), false)
+  for (const step of [{ stepType: 'replace', from: 5, to: 2 }, { stepType: 'addMark', mark: { type: 'bold' }, from: 5, to: 2 }, { stepType: 'replaceAround', from: 0, to: 8, gapFrom: 6, gapTo: 1, insert: 0 }]) assert.throws(() => e.dispatch({ steps: [step] }), RangeError)
+  assert.equal(e.getText(), 'Hello!')
+})
+
+test('查找：只替换范围里的，倒过来的范围什么都找不到', () => {
+  const make = (range: [number, number] | null) => {
+    const e = editor('cat cat cat', 'markdown', { plugins: [R.search()] })
+    e.run(R.setTextSelection(1, 4))
+    e.run(R.setSearchState({ search: 'cat', replace: 'dog' }, range && { from: range[0], to: range[1] }))
+    return e
+  }
+  const e = make([5, 8])
+  assert.equal(e.run(R.replaceCurrent()), false)
+  assert.ok(e.run(R.replaceNextNoWrap()))
+  assert.deepEqual([e.getText(), e.selection.anchor, e.selection.head], ['cat cat cat', 5, 8])
+  assert.ok(e.run(R.replaceCurrent()))
+  assert.equal(e.getText(), 'cat dog cat')
+  const back = make([8, 5])
+  for (const command of [R.findNext(), R.findPrev(), R.replaceNext(), R.replaceAll()]) assert.equal(back.run(command), false)
+})
+
+test('撤销：`depth` 很小时，丢掉的步骤不再留着', () => {
+  for (const depth of [0, 1, 2]) {
+    const e = R.createRichEditor({ extensions: [R.StarterKit.configure({ undoRedo: { depth } })], content: 'x\n\ny', format: 'markdown' })
+    // 两段轮着写，每次都单独算一步。
+    for (let i = 0; i < 100; i++) {
+      e.run(R.insertContentAt(i % 2 ? e.doc.content[0].content[0].text.length + 3 : 1, 'a'))
+      let events = 0
+      ;(coreOf(e).state as any).history$.done.items.forEach((item: any) => void (item.selection && events++))
+      assert.equal(events, e.undoDepth)
+      assert.ok(e.undoDepth <= depth + 20)
+    }
+    const kept = e.undoDepth
+    let undone = 0
+    while (e.run(R.undo())) undone++
+    assert.equal(undone, kept)
+  }
+})
+
+test('图片：宽高写进 HTML', () => {
+  for (const html of ['<img src="a.png" width="120">', '<img src="a.png" alt="A" title="T" width="120" height="50%">', '<img src="a.png">']) assert.equal(editor(html, 'html').getHTML(), html)
+  assert.equal(editor({ type: 'doc', content: [{ type: 'image', attrs: { src: 'a.png', width: 120, height: 80.5 } }] } as any, 'json').getHTML(), '<img src="a.png" width="120" height="80.5">')
+})
+
+/** 挂上编辑器；`back` 是按一次退格。 */
+const mounted = (t: any, session: any) => {
+  const node: any = root((dispose) => (t.after(dispose), batch(() => RichEditor({ editor: session }))))
+  const nodes: Node[] = []
+  walk(typeof node === 'function' ? (node as any)() : node, (n: Node) => void nodes.push(n))
+  const field: any = nodes.find((n) => n.tag === 'input')
+  field.own ??= { typed: String(field.props.value), shown: String(field.props.value), focus: true, selection: null, caret: null }
+  emit(field, 'onFocus', {})
+  const put = (value: string) => fields.input(field, { value, cursor: value.length })
+  return { type: (text: string) => put(field.own.typed + text), back: () => put(field.own.typed.slice(0, -1)) }
+}
+const concealed = (markdown: string, ranges: [number, number][]) => {
+  const e = editor(markdown, 'text', { plugins: [new R.RichEditorPlugin('syntax')] })
+  e.setDecorations('syntax', ranges.map(([from, to]) => ({ kind: 'inline', from, to, attrs: { style: 'color: #f00; Display: none' } })))
+  return e
+}
+
+test('装饰：`display: none` 藏起来的字不画，光标一步跨过去', () => {
+  const e = concealed('**Plan**', [[1, 3], [7, 9]])
+  const { state } = coreOf(e)
+  const list = state.plugins.flatMap((x: any) => (x.props.decorations?.call(x, state)?.list || []))
+  const pieces: any[] = piecesOf(state.doc.firstChild!, 1, list, [], () => false)
+  assert.deepEqual(pieces.map((x) => [x.kind, x.doc, x.text ?? x.size]), [['hidden', 0, 2], ['text', 2, 'Plan'], ['hidden', 6, 2]])
+  const face: Face = { size: 10, family: null, weight: null, spacing: 0, lineHeight: 20, align: 'left', transform: null }
+  const flow = new Flow(pieces.map((x): Run => ({ doc: x.doc, docSize: x.size ?? x.text.length, text: x.text ?? '', face, before: 0, after: 0, width: 0, height: 0 })), face, 200)
+  assert.deepEqual([flow.caret(0).x, flow.caret(2).x], [0, 0])
+  assert.equal(flow.caret(6).x, flow.caret(8).x)
+  assert.equal(flow.hit(0, 5).pos, 2)
+  // 后写的 `display` 说了算；整段都藏起来时还有放光标的地方；不把表情切成两半。
+  const shown = (style: string, from = 0, to = 2, text = 'ab') => piecesOf(coreOf(editor(text)).state.doc.firstChild!, 0, [{ kind: 'inline', from, to, attrs: { style } } as any], [], () => false).map((x) => x.kind).join()
+  assert.equal(shown(' DISPLAY : None !important ; color: #f00'), 'hidden,fill')
+  assert.equal(shown('display: none; display: flex'), 'text')
+  assert.equal(shown('x-display: none'), 'text')
+  assert.equal(shown('display: none', 0, 1, '😀'), 'text')
+})
+
+test('装饰：退格删的是看得见的字，藏起来的字挡不住两段接起来', (t) => {
+  const e = concealed('**Plan**', [[1, 3], [7, 9]])
+  const view = mounted(t, e)
+  e.run(R.setTextSelection(9))
+  view.back()
+  assert.equal(e.getText(), '**Pla**')
+  e.run(R.setTextSelection(3))
+  view.back()
+  assert.equal(e.getText(), '**Pla**')
+  const two = concealed('ab\n**cd** e', [[5, 7], [9, 11]])
+  const other = mounted(t, two)
+  two.run(R.setTextSelection(7))
+  other.back()
+  assert.equal(two.getText(), 'ab**cd** e')
 })
