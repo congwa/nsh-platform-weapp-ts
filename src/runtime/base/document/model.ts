@@ -99,6 +99,14 @@ export function plainText(document: Document): string {
 
 export const spanOf = (cell: Cell) => Math.max(1, cell.colspan ?? 1)
 export const widthOfRow = (row: Cell[]) => row.reduce((n, c) => n + spanOf(c), 0)
+/** 嵌套最多读这么多层，再深的当文字。 */
+export const DEPTH = 32
+/** 短的一行最多补这么多个空格子。有一行很宽时，不让别的行都补到一样宽；缺得更多的留着，显示成一个空格子。 */
+export const MAX_FILLED_CELLS = 64
+export function fillRow(row: Cell[], columns: number): Cell[] {
+  const missing = columns - widthOfRow(row)
+  return missing > MAX_FILLED_CELLS ? row : [...row, ...Array.from({ length: Math.max(0, missing) }, (): Cell => ({ content: [] }))]
+}
 export const columnsOf = (t: Table) => Math.max(0, (t.align || []).length, widthOfRow(t.head), ...(t.rows || []).map(widthOfRow))
 /** 块里有几个任务项。 */
 export function tasksIn(b: Block): number {

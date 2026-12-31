@@ -85,4 +85,16 @@ export function answerDialog(index: number | null, value?: string): boolean {
   } else top.close({ index, value })
   return true
 }
+/** 键盘：Escape 是取消，回车是第一个不是取消的按钮。对话框开着时别的键都到不了下面。 */
+export function dialogKey(stroke: string): boolean {
+  const top = open[0]
+  if (!top) return false
+  const { cancelIndex, buttons, required } = top.data
+  if (stroke === 'escape') top.cancelable || cancelIndex < 0 ? answerDialog(null) : answerDialog(cancelIndex)
+  else if (stroke === 'enter' && !top.data.sheet && !required) {
+    const button = buttons.find((b: any) => b.i !== cancelIndex)
+    if (button) answerDialog(button.i, top.data.input ?? undefined)
+  }
+  return true
+}
 export const resetDialogs = () => void (open.length = 0)

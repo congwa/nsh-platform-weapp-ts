@@ -5,17 +5,30 @@ import { Plugin, PluginKey, Selection, TextSelection, type Command, type EditorS
 import { CellSelection, TableMap, __pastedCells as pastedCells, addColumnAfter, addColumnBefore, addRow, addRowAfter, addRowBefore, cellAround, deleteCellSelection, deleteColumn, deleteRow, fixTables, goToNextCell, inSameTable, isInTable, mergeCells, removeColSpan, selectedRect, setCellAttr, splitCell, tableEditing, tableNodeTypes, toggleHeader, toggleHeaderCell } from 'prosemirror-tables'
 import { Transform } from 'prosemirror-transform'
 import { Args, chain, edit, parentOf, register, type Found } from './commands.ts'
+import { fits, isTooLarge, pasteFits } from './grid.ts'
 import { roleOf } from './starter.ts'
 
 export { CellSelection, TableMap, cellAround, deleteCellSelection }
 
 type Axis = 'row' | 'column'
+const selectedTable = (state: EditorState) => tableAt(state)!.node
 export const tableAround = ($pos: ResolvedPos): Found | null => parentOf($pos, (n) => roleOf(n) === 'table')
 /** 这个位置的表格，没有给位置时是选区所在的。 */
 export function tableAt(state: EditorState, pos?: number | null): Found | null {
   if (pos == null) return tableAround(state.selection.$head)
   const node = pos <= state.doc.content.size ? state.doc.nodeAt(pos) : null
   return node && roleOf(node) === 'table' ? { pos, start: pos + 1, depth: state.doc.resolve(pos).depth + 1, node } : null
+}
+
+/** 太大的表格什么都不做；要多出几列、几行的，放不下也不做。 */
+const within = (command: Command, more: [number, number] = [0, 0]): Command => (state, dispatch, view) => {
+  const table = tableAt(state)
+  if (table && isTooLarge(table.node)) return false
+  if (table && (more[0] || more[1])) {
+    const { width, height } = TableMap.get(table.node)
+    if (!fits(width + more[0], height + more[1])) return false
+  }
+  return command(state, dispatch, view)
 }
 
 /** 删掉一行一列以后，光标还留在表格里。选中了所有的行（列）时不能删。 */
@@ -34,7 +47,7 @@ const staying = (command: Command, from: 'left' | 'top', to: 'right' | 'bottom',
 
 function createTable(schema: Schema, rows: number, cols: number, header: boolean): Node | null {
   const types = tableNodeTypes(schema)
-  if (!types.table || !types.row || !types.cell || !rows || !cols) return null
+  if (!types.table || !types.row || !types.cell || !rows || !cols || !fits(cols, rows)) return null
   const row = (type: any) => {
     const cells = Array.from({ length: cols }, () => type?.createAndFill())
     return cells.every(Boolean) ? types.row.createChecked(null, cells) : null
@@ -63,9 +76,10 @@ export const deleteWholeTable: Command = (state, dispatch) => {
 /** 下一格；到头了添一行。 */
 export const nextCellOrRow: Command = (state, dispatch) => {
   if (goToNextCell(1)(state, dispatch)) return true
-  if (!isInTable(state)) return false
-  const rect = selectedRect(state)
-  return chain([edit((tr) => void addRow(tr, rect, rect.bottom)), goToNextCell(1)])(state, dispatch)
+  return isInTable(state) && within((s, d) => {
+    const rect = selectedRect(s)
+    return chain([edit((tr) => void addRow(tr, rect, rect.bottom)), goToNextCell(1)])(s, d)
+  }, [0, 1])(state, dispatch)
 }
 
 // 粘贴 ----------------------------------------------------------------------
@@ -91,7 +105,7 @@ const cut = (pieces: Piece[], axis: Axis, line: number, from: number, to: number
 
 /** 粘贴进表格：从光标所在的格子起放进去，放不下就加行加列；选中了几格时重复着填满。`prosemirror-tables` 的那个遇到合并的格子会放错位置或者出错。 */
 function pasteCells(state: EditorState, dispatch: (tr: Transaction) => void, slice: Slice): boolean {
-  if (!isInTable(state)) return false
+  if (!slice.content.size || !isInTable(state) || isTooLarge(selectedTable(state)) || !pasteFits(slice)) return false
   const { schema, selection } = state
   const types = tableNodeTypes(schema)
   const filled = selection instanceof CellSelection
@@ -103,6 +117,7 @@ function pasteCells(state: EditorState, dispatch: (tr: Transaction) => void, sli
   }
   const { map, table, tableStart, top, left, ...rect } = selectedRect(state)
   const [right, bottom] = filled ? [rect.right, rect.bottom] : [left + area.width, top + area.height]
+  if (!fits(Math.max(map.width, right), Math.max(map.height, bottom))) return false
   const fresh = piecesOf(types.table.create(null, area.rows.map((row) => types.row.create(null, row))))
 
   let pieces = piecesOf(table)
@@ -187,7 +202,7 @@ const moveTable = (axis: Axis, pos: number | undefined, from: number, to: number
 export const setColumnWidth = (pos: number | null | undefined, col: number, width: number | null): Command => (state, dispatch) => {
   const table = tableAt(state, pos)
   const map = table && TableMap.get(table.node)
-  if (!table || !map || col >= map.width) return false
+  if (!table || !map || col >= map.width || isTooLarge(table.node)) return false
   return edit((tr) => {
     const cells = new Set(Array.from({ length: map.height }, (_, row) => map.map[row * map.width + col]))
     for (const at of cells) {
@@ -226,13 +241,14 @@ const number = (a: Args, key: string) => {
   return v ?? null
 }
 const plain = (command: Command) => () => command
+const sized = (command: Command, more?: [number, number]) => plain(within(command, more))
 register({
   insertTable: (a) => insertTable(a.maybePos('rows') ?? 3, a.maybePos('cols') ?? 3, a.get('withHeaderRow') !== false),
-  addColumnBefore: plain(addColumnBefore), addColumnAfter: plain(addColumnAfter), deleteColumn: plain(staying(deleteColumn, 'left', 'right', 'width')),
-  addRowBefore: plain(addRowBefore), addRowAfter: plain(addRowAfter), deleteRow: plain(staying(deleteRow, 'top', 'bottom', 'height')), deleteTable: plain(deleteTable),
-  mergeCells: plain(mergeCells), splitCell: plain(splitCell), mergeOrSplit: plain((state, dispatch) => mergeCells(state, dispatch) || splitCell(state, dispatch)),
-  toggleHeaderColumn: plain(toggleHeader('column')), toggleHeaderRow: plain(toggleHeader('row')), toggleHeaderCell: plain(toggleHeaderCell),
-  setCellAttribute: (a) => setCellAttr(a.string('name'), a.get('value') ?? null),
+  addColumnBefore: sized(addColumnBefore, [1, 0]), addColumnAfter: sized(addColumnAfter, [1, 0]), deleteColumn: sized(staying(deleteColumn, 'left', 'right', 'width')),
+  addRowBefore: sized(addRowBefore, [0, 1]), addRowAfter: sized(addRowAfter, [0, 1]), deleteRow: sized(staying(deleteRow, 'top', 'bottom', 'height')), deleteTable: plain(deleteTable),
+  mergeCells: sized(mergeCells), splitCell: sized(splitCell), mergeOrSplit: sized((state, dispatch) => mergeCells(state, dispatch) || splitCell(state, dispatch)),
+  toggleHeaderColumn: sized(toggleHeader('column')), toggleHeaderRow: sized(toggleHeader('row')), toggleHeaderCell: sized(toggleHeaderCell),
+  setCellAttribute: (a) => within(setCellAttr(a.string('name'), a.get('value') ?? null)),
   goToNextCell: plain(goToNextCell(1)), goToPreviousCell: plain(goToNextCell(-1)), fixTables: plain(fix),
   setCellSelection: (a) => setCellSelection(a.pos('anchorCell'), a.maybePos('headCell') ?? a.pos('anchorCell')),
   moveTableRow: (a) => moveTable('row', a.maybePos('table'), a.pos('from'), a.pos('to'), a.get('select') !== false),

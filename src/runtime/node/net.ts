@@ -4,15 +4,31 @@ import { bytesOf, utf8Encode } from '../realm/encoding.ts'
 import { bufferOf } from '../realm/fetch.ts'
 import { tcpDenied } from '../services/access.ts'
 
+/** 应用没读走的最多留这么多：微信不能让对方停下，再多就断开。 */
+const HELD = 64 * 1024 * 1024
+const sizeOf = (item: any) => 256 + (typeof item === 'string' ? 2 * item.length : item.byteLength)
+
 /** 按到达的先后读；没有数据时等着，结束后读到 null。 */
 class Queue<T> {
   private items: (T | null)[] = []
   private waits: { resolve(v: T | null): void; reject(e: any): void }[] = []
   private error: any = null
+  private held = 0
   ended = false
-  push(item: T) {
-    if (this.waits.length) this.waits.shift().resolve(item)
-    else this.items.push(item)
+  /** 留得太多时返回 false，读完已有的之后报错；连接由调用的人关。 */
+  push(item: T): boolean {
+    if (this.ended) return true
+    if (this.waits.length) {
+      this.waits.shift().resolve(item)
+      return true
+    }
+    this.held += sizeOf(item)
+    if (this.held > HELD) {
+      this.end(failed('ERR_NSH_QUOTA_EXCEEDED', '没有读走的数据太多，连接已经断开'))
+      return false
+    }
+    this.items.push(item)
+    return true
   }
   end(error?: any) {
     if (this.ended) return
@@ -21,7 +37,11 @@ class Queue<T> {
     for (const wait of this.waits.splice(0)) error ? wait.reject(error) : wait.resolve(null)
   }
   read(): Promise<T | null> {
-    if (this.items.length) return Promise.resolve(this.items.shift())
+    if (this.items.length) {
+      const item = this.items.shift()
+      this.held -= sizeOf(item)
+      return Promise.resolve(item)
+    }
     if (this.error) return Promise.reject(this.error)
     if (this.ended) return Promise.resolve(null)
     return new Promise((resolve, reject) => this.waits.push({ resolve, reject }))
@@ -36,7 +56,7 @@ export class Socket {
   private socket: any
   constructor(socket: any) {
     this.socket = socket
-    socket.onMessage(({ message }: any) => this.queue.push(bytesOf(message)))
+    socket.onMessage(({ message }: any) => void (this.queue.push(bytesOf(message)) || socket.close()))
     socket.onClose(() => this.queue.end())
     socket.onError((e: any) => this.queue.end(failed('EIO', e?.errMsg || 'TCP 连接出错')))
   }

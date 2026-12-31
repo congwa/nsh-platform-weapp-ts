@@ -28,15 +28,25 @@ function treeOf(lengths: ArrayLike<number>): Tree {
 const FIXED_LENGTHS = Uint8Array.from({ length: 288 }, (_, i) => (i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8))
 const fixed: Tree[] = [treeOf(FIXED_LENGTHS), treeOf(new Uint8Array(30).fill(5))]
 
+/** 解压后最多多少字节：应用可以用 `maxOutputLength` 定得更低。 */
+function limitOf(options: any): number {
+  const given = options?.maxOutputLength
+  if (given === undefined) return MAX
+  if (typeof given !== 'number') throw new TypeError('options.maxOutputLength must be a number')
+  if (!(given >= 0)) throw new RangeError('options.maxOutputLength must be a non-negative number')
+  return Math.min(MAX, given)
+}
+const tooLong = (limit: number) => new RangeError(limit === MAX ? '解压后的内容超过 64 MB' : `解压后的内容超过 ${limit} 字节`)
+
 /** 返回解出的内容和用掉的字节数。 */
-function inflateFrom(data: Uint8Array, start: number): [Uint8Array, number] {
+function inflateFrom(data: Uint8Array, start: number, limit: number): [Uint8Array, number] {
   let out = new Uint8Array(Math.max(1024, data.length * 4))
   let size = 0
   let at = start
   let hold = 0
   let have = 0
   const room = (n: number) => {
-    if (size + n > MAX) throw new RangeError('解压后的内容超过 64 MB')
+    if (size + n > limit) throw tooLong(limit)
     if (size + n <= out.length) return
     const next = new Uint8Array(Math.max(out.length * 2, size + n))
     next.set(out)
@@ -218,15 +228,16 @@ const same = (data: Uint8Array, at: number, sum: number, little: boolean) => dat
 const wrap = (bytes: Uint8Array) => Buffer.wrap(bytes)
 
 export const deflateRawSync = (data: any, _options?: any) => wrap(deflateTo(toBytes(data)))
-export const inflateRawSync = (data: any, _options?: any) => wrap(inflateFrom(toBytes(data), 0)[0])
+export const inflateRawSync = (data: any, options?: any) => wrap(inflateFrom(toBytes(data), 0, limitOf(options))[0])
 export function deflateSync(data: any, _options?: any) {
   const bytes = toBytes(data)
   return Buffer.concat([Uint8Array.of(0x78, 0x9c), deflateTo(bytes), word(adler(bytes), false)])
 }
-export function inflateSync(data: any, _options?: any) {
+export function inflateSync(data: any, options?: any) {
+  const limit = limitOf(options)
   const bytes = toBytes(data)
   if ((bytes[0] & 15) !== 8 || ((bytes[0] << 8) | bytes[1]) % 31) throw broken('incorrect header check')
-  const [out, end] = inflateFrom(bytes, 2)
+  const [out, end] = inflateFrom(bytes, 2, limit)
   if (!same(bytes, end, adler(out), false)) throw broken('incorrect data check')
   return wrap(out)
 }
@@ -234,7 +245,8 @@ export function gzipSync(data: any, _options?: any) {
   const bytes = toBytes(data)
   return Buffer.concat([Uint8Array.of(31, 139, 8, 0, 0, 0, 0, 0, 0, 255), deflateTo(bytes), word(crc32(bytes), true), word(bytes.length >>> 0, true)])
 }
-export function gunzipSync(data: any, _options?: any) {
+export function gunzipSync(data: any, options?: any) {
+  let left = limitOf(options)
   const bytes = toBytes(data)
   const parts: Uint8Array[] = []
   let at = 0
@@ -246,7 +258,8 @@ export function gunzipSync(data: any, _options?: any) {
     if (flags & 4) at += 2 + (bytes[at] | (bytes[at + 1] << 8))
     for (const flag of [8, 16]) if (flags & flag) at = bytes.indexOf(0, at) + 1 || bytes.length
     if (flags & 2) at += 2
-    const [out, end] = inflateFrom(bytes, at)
+    const [out, end] = inflateFrom(bytes, at, left)
+    left -= out.length
     if (!same(bytes, end, crc32(out), true)) throw broken('incorrect data check')
     if (!same(bytes, end + 4, out.length >>> 0, true)) throw broken('incorrect length check')
     parts.push(out)
@@ -255,10 +268,13 @@ export function gunzipSync(data: any, _options?: any) {
   return parts.length === 1 ? wrap(parts[0]) : Buffer.concat(parts)
 }
 /** 微信能读 Brotli 压缩的文件。 */
-export function brotliDecompressSync(data: any, _options?: any) {
+export function brotliDecompressSync(data: any, options?: any) {
+  const limit = limitOf(options)
   const file = temp.write(toBytes(data), '.br')
   try {
-    return wrap(bytesOf(wx.getFileSystemManager().readCompressedFileSync({ filePath: file, compressionAlgorithm: 'br' })))
+    const out = bytesOf(wx.getFileSystemManager().readCompressedFileSync({ filePath: file, compressionAlgorithm: 'br' }))
+    if (out.length > limit) throw tooLong(limit)
+    return wrap(out)
   } finally {
     temp.remove(file)
   }

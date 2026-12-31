@@ -4,7 +4,7 @@
 // 打字交给一个看不见的输入框（`sink`），和代码编辑器一样。
 
 import { AllSelection, NodeSelection, Selection, TextSelection, type EditorState } from 'prosemirror-state'
-import { Slice, type Node as Doc } from 'prosemirror-model'
+import { Slice, type Node as Doc, type ResolvedPos } from 'prosemirror-model'
 import { fontScale, locale, reduceMotion, token } from '../../core/env.ts'
 import { each } from '../../core/rt.ts'
 import { chainOf, env, warnOnce, whenPainted } from '../../core/tree.ts'
@@ -24,10 +24,10 @@ import type { Decoration } from './decor.ts'
 import { draggedRange, dropped, dropTarget } from './drop.ts'
 import { Flow } from './flow.ts'
 import { baseKeys } from './keys.ts'
-import { RichNodeViewProps } from './node-view.ts'
+import { RichDecorationViewProps, RichNodeViewProps } from './node-view.ts'
 import { colorAlpha } from './paint.ts'
-import { faceOf, firstLine, markLook, nodeLook, piecesOf, runsOf, samePieces, sheetFor, within, type Colored, type Font, type Looks, type Piece } from './pieces.ts'
-import { coreOf, type Box, type Geometry, type Point, type RichEditorSession } from './session.ts'
+import { cssStyle, faceOf, firstLine, hiddenIn, markLook, nodeLook, piecesOf, runsOf, samePieces, sheetFor, within, type Colored, type Font, type Looks, type Piece } from './pieces.ts'
+import { coreOf, nodeOf, type Box, type Geometry, type Point, type RichEditorSession } from './session.ts'
 import { roleOf } from './starter.ts'
 import { cellSheet, grips, gridOf, isCellSelection, selectedCells } from './table-view.ts'
 import { cellAround } from './tables.ts'
@@ -52,6 +52,12 @@ const union = (list: Box[]): Box | null => {
   if (!list.length) return null
   const [x, y] = [Math.min(...list.map((b) => b.x)), Math.min(...list.map((b) => b.y))]
   return { x, y, width: Math.max(...list.map((b) => b.x + b.width)) - x, height: Math.max(...list.map((b) => b.y + b.height)) - y }
+}
+/** 同一段里编号重复的，后面的加上序号。 */
+const viewKey = (seen: Map<string, number>, id: string) => {
+  const n = seen.get(id) || 0
+  seen.set(id, n + 1)
+  return n ? `${id}#${n}` : id
 }
 type Hit = { pos: number; up: boolean; node: boolean }
 
@@ -458,11 +464,22 @@ function view(props: Props, session: RichEditorSession): Node {
 
   // 打字 ----------------------------------------------------------------------
   let field: Node | null = null
+  /** 光标往前跨过藏起来的字，落在哪里。 */
+  function pastHidden($head: ResolvedPos): number {
+    const ranges = decorations.length ? hiddenIn($head.parent, $head.start(), decorations) : []
+    return $head.start() + ranges.reduceRight((at, [from, to]) => (from < at && at <= to ? from : at), $head.parentOffset)
+  }
   function press(name: string) {
+    // 光标和段落开头之间只有藏起来的字，退格就当它在开头。
+    const { state } = core
+    const { $head, empty } = state.selection
+    const edge = name === 'Backspace' && empty && state.selection instanceof TextSelection && $head.parentOffset && pastHidden($head) === $head.start()
+    const here: EditorState = edge ? Object.create(state, { selection: { value: TextSelection.create(state.doc, $head.start()) }, storedMarks: { value: null } }) : state
+    const view = edge ? Object.create(core.view, { state: { value: here } }) : core.view
     const event = { key: name, keyCode: { Enter: 13, Backspace: 8 }[name] || 0, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, preventDefault() {}, stopPropagation() {} }
-    if (core.prop('handleKeyDown', (f) => f(core.view, event))) return
+    if (core.prop('handleKeyDown', (f) => f(view, event))) return
     const command = baseKeys[name]
-    if (command && core.run((s, dispatch) => command(s, dispatch && ((tr) => dispatch(tr.scrollIntoView()))))) return
+    if (command && core.run((_, dispatch) => command(here, dispatch && ((tr) => dispatch(tr.scrollIntoView()))))) return
     if (name === 'Backspace') erase(() => 1)
   }
   /** 删掉光标前的；`count` 从光标前的几个字里算出删几个。 */
@@ -470,13 +487,15 @@ function view(props: Props, session: RichEditorSession): Node {
     const { selection, tr } = core.state
     if (!(selection instanceof TextSelection) || !selection.empty) return
     const { $head } = selection
+    const end = pastHidden($head)
+    const before = end - $head.start()
     const units: string[] = []
     $head.parent.forEach((child, offset) => {
-      const text = child.isText ? child.text.slice(0, Math.max(0, $head.parentOffset - offset)) : offset < $head.parentOffset ? '\ufffc' : ''
+      const text = child.isText ? child.text.slice(0, Math.max(0, before - offset)) : offset < before ? '\ufffc' : ''
       if (text) units.push(...(child.isText ? clusters(text) : ['\ufffc'.repeat(child.nodeSize)]))
     })
     const n = units.slice(units.length - Math.min(units.length, count(units))).join('').length
-    if (n) act(tr.delete($head.pos - n, $head.pos).scrollIntoView(), 'input')
+    if (n) act(tr.delete(end - n, end).scrollIntoView(), 'input')
   }
   function write(text: string, from?: number, to?: number) {
     const s = core.state.selection
@@ -746,7 +765,11 @@ function view(props: Props, session: RichEditorSession): Node {
     if (decorations.length) {
       docRev()
       const pos = tree.pos(b.id)
-      for (const d of near(b)) if (d.kind === 'node' && d.from === pos && d.to === pos + b.node.nodeSize && d.attrs.class) own.cls.push(d.attrs.class)
+      for (const d of near(b)) if (d.kind === 'node' && d.from === pos && d.to === pos + b.node.nodeSize ) {
+        if (d.attrs.class) own.cls.push(d.attrs.class)
+        const style = cssStyle(d.attrs.style)
+        if (style) own.style.push(style)
+      }
     }
     return own
   }
@@ -788,6 +811,15 @@ function view(props: Props, session: RichEditorSession): Node {
     }
     return label
   }
+  /** 图片外面那一层的类名限定的高度；图片按比例缩进去。 */
+  const tallest = ({ cls, style }: { cls: string[]; style: any[] }) => {
+    if (!cls.length && !style.length) return Infinity
+    const sheet = sheetFor(cls.join(' '), style)
+    const length = (v: any) => (typeof v === 'number' ? v : (/^([\d.]+)(px|rem)?$/.exec(String(v ?? '')) || []).slice(1).reduce((n: number, x, i) => (i ? (x === 'rem' ? n * 16 : n) : +x), NaN))
+    const around = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((n, k) => n + (length(sheet[k]) || 0), 0)
+    const most = Math.min(...[sheet.height, sheet.maxHeight].map(length).filter((v) => v >= 0))
+    return Math.max(0, most - around)
+  }
   const pictureOf = (n: () => Doc) => {
     const src = () => String(n().attrs.src || '')
     const number = (v: any) => (v === null || v === undefined || !Number.isFinite(parseFloat(v)) ? null : parseFloat(v))
@@ -799,20 +831,28 @@ function view(props: Props, session: RichEditorSession): Node {
     const box = () => {
       const [w, h, own] = [number(n().attrs.width), number(n().attrs.height), natural()]
       const ratio = own && own.width > 0 && own.height > 0 ? own.width / own.height : 0
-      if (w !== null && h !== null) return { width: w, height: h }
-      if (w !== null) return { width: w, height: ratio ? w / ratio : 0 }
-      if (h !== null) return { width: h * ratio, height: h }
-      return own ? { width: own.width, height: own.height } : { width: 0, height: 0 }
+      const [width, height] = w !== null && h !== null ? [w, h] : w !== null ? [w, ratio ? w / ratio : 0] : h !== null ? [h * ratio, h] : own ? [own.width, own.height] : [0, 0]
+      const most = tallest(nodeLook(look(), n()))
+      return height > most ? { width: (width * most) / height, height: most } : { width, height }
     }
     // 比一行宽的图片等比缩小。
     return part({ tag: 'image', src, accessibilityLabel: () => n().attrs.alt || undefined, __base: () => ({ ...box(), maxWidth: '100%', ...(box().width && box().height ? { aspectRatio: box().width / box().height, height: undefined } : {}) }), onLoad: () => survey() })
+  }
+  /** 装饰里的组件只建一次，位置跟着文档走。 */
+  const decorationView = ({ id, view }: Decoration) => {
+    const pos = () => {
+      for (const p of core.state.plugins) for (const d of (p.props.decorations as any)?.call(p, core.state)?.list || []) if (d.id === id) return d.from as number
+      return null
+    }
+    return once(() => view(new RichDecorationViewProps({ session, pos })))
   }
   const nodeView = (n: () => Doc, pos: () => number | null, selected: () => boolean) => {
     const { render, extension } = core.nodeViews.get(once(n).type.name)
     return render(new RichNodeViewProps({ session, node: n, selected, pos, extension }))
   }
 
-  interface Row { key: string; piece: Piece | null; text: string }
+  /** `i` 是在小段里的序号。 */
+  interface Row { key: string; piece: Exclude<Piece, { kind: 'hidden' }> | null; text: string; i: number }
   const words = (item: Accessor<Block>): Node => {
     const { id } = once(item)
     const pieces = computed(() => {
@@ -871,11 +911,13 @@ function view(props: Props, session: RichEditorSession): Node {
       const drawn = forced() ? flow().drawn() : null
       let [texts, leaf] = [0, 0]
       const out: Row[] = []
+      const seen = new Map<string, number>()
       list.forEach((p, i) => {
-        if (drawn?.breaks.has(i)) out.push({ key: `n${i}`, piece: null, text: '\n' })
+        if (p.kind === 'hidden') return
+        if (drawn?.breaks.has(i)) out.push({ key: `n${i}`, piece: null, text: '\n', i })
         const text = p.kind === 'fill' ? '\u200b' : p.kind === 'widget' ? '' : drawn ? drawn.texts[i] ?? '' : p.text ?? ''
-        if (p.kind === 'text' || p.kind === 'fill') out.push({ key: `t${texts++}`, piece: p, text })
-        else out.push({ key: p.kind === 'leaf' ? `l${leaf++}:${p.node.type.name}` : `w${i}`, piece: p, text })
+        if (p.kind === 'text' || p.kind === 'fill') out.push({ key: `t${texts++}`, piece: p, text, i })
+        else out.push({ key: p.kind === 'leaf' ? `l${leaf++}:${p.node.type.name}` : p.view ? viewKey(seen, p.view.id) : `w${i}`, piece: p, text, i })
       })
       return out
     })
@@ -928,27 +970,20 @@ function view(props: Props, session: RichEditorSession): Node {
         const p = row().piece
         if (p?.kind !== 'text') return { cls: '', style: [] as any[], token: null }
         const marks = markLook(look(), p.marks)
-        return { cls: [...marks.cls, ...p.classes].join(' '), style: marks.style, token: p.token }
+        return { cls: [...marks.cls, ...p.classes].join(' '), style: [...marks.style, ...p.styles], token: p.token }
       }, { equals: same })
       return part({ tag: 'text', class: () => own().cls, style: () => own().style, __base: () => (own().token ? tokenStyle(own().token) : {}) }, () => row().text)
-    }
-    const index = () => {
-      const f = once(() => flows.get(id)?.())
-      return f ? f.runs.findIndex((r) => r.text === null && r.doc === once(row).piece?.doc && (r.docSize > 0) === (once(row).piece?.kind === 'leaf')) : -1
     }
     // 行内的节点按它在小段里的序号登记。
     const measured = (n: Node) => {
       let key = ''
       const update = () => {
-        const i = index()
-        const next = i < 0 ? '' : `i${id}:${i}`
+        const next = `i${id}:${row().i}`
         if (next === key) return
         if (key && nodes.get(key) === n) nodes.delete(key)
         key = next
-        if (key) {
-          nodes.set(key, n)
-          survey()
-        }
+        nodes.set(key, n)
+        survey()
       }
       effect(() => {
         row()
@@ -957,7 +992,7 @@ function view(props: Props, session: RichEditorSession): Node {
       })
       cleanup(() => void (nodes.get(key) === n && nodes.delete(key)))
     }
-    if (first.piece.kind === 'widget') return part({ class: () => (row().piece as any)?.name || '', ref: measured })
+    if (first.piece.kind === 'widget') return part({ class: () => (row().piece as any)?.name || '', ref: measured }, first.piece.view ? decorationView(first.piece.view) : null)
     const node = () => (row().piece as Extract<Piece, { kind: 'leaf' }>).node
     const own = computed(() => nodeLook(look(), node()), { equals: same })
     const looked = { class: () => own().cls.join(' '), style: () => own().style }
@@ -1169,7 +1204,7 @@ function view(props: Props, session: RichEditorSession): Node {
     part(
       { tag: 'scroll', ref: (n: Node) => void (scroller = n), keyboardShouldPersistTaps: 'always', __base: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', minHeight: 0 }, onLayout: () => survey() },
       part(
-        { ...looks('content'), ref: (n: Node) => void (content = n), onPress: tap, onLongPress: hold, onLayout: () => survey(), __base: { position: 'relative', minHeight: '100%' } },
+        { ...looks('content'), ref: (n: Node) => void (content = n), focusable: false, onPress: tap, onLongPress: hold, onLayout: () => survey(), __base: { position: 'relative', minHeight: '100%' } },
         part(
           { class: () => columnGap().cls, style: () => columnGap().style, __base: { flexShrink: 0 } },
           spacer(() => range().above), each(shownBlocks, (item: Accessor<Block>) => block(item), (b: any) => b.id), spacer(() => range().below),
@@ -1236,8 +1271,8 @@ function view(props: Props, session: RichEditorSession): Node {
       })
     },
     async setDocJson(doc: any) {
-      const next = schema.nodeFromJSON(doc)
-      core.dispatch(core.state.tr.replaceWith(0, core.state.doc.content.size, next.content).setMeta('origin', 'api'))
+      const next = nodeOf(schema, doc)
+      core.dispatch(core.state.tr.replaceWith(0, core.state.doc.content.size, next.content).setMeta('origin', 'api').setMeta('preventClearDocument', true))
     },
     insertText: (text: string) => void act(core.state.tr.insertText(String(text)).scrollIntoView(), 'api'),
     setSelection(anchor: number, head: number) {

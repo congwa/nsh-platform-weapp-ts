@@ -1,18 +1,33 @@
 // HTML 和文档互转。
 
 import { DOMParser, Fragment, Slice, type ContentMatch, type Mark, type Node, type NodeType, type ResolvedPos, type Schema } from 'prosemirror-model'
+import { splitHtml } from './block-image.ts'
 import { Dom, readHtml } from './dom.ts'
 import { ownAttrs, textOf, type Attr, type Output } from './schema.ts'
 
-const parserOf = (schema: Schema) => DOMParser.fromSchema(schema)
+/** `white-space: pre-wrap` 里的块保留空白，只有空白的也留着；写在行内元素上的只管它自己。 */
+class Parser extends DOMParser {
+  matchTag(dom: any, context: any, after?: any) {
+    const rule = (DOMParser.prototype as any).matchTag.call(this, dom, context, after)
+    const type = rule?.node && this.schema.nodes[rule.node]
+    // 已经连换行都保留的（`options` 里的 2）照旧。
+    if (!type || type.isInline || !context.localPreserveWS || rule.preserveWhitespace != null || rule.consuming === false || type.whitespace === 'pre' || context.top.options & 2) return rule
+    return { ...rule, preserveWhitespace: true }
+  }
+}
+const parsers = new WeakMap<Schema, Parser>()
+const parserOf = (schema: Schema) => {
+  if (!parsers.has(schema)) parsers.set(schema, new Parser(schema, (DOMParser as any).schemaRules(schema)))
+  return parsers.get(schema)
+}
 
 export function docFromHtml(schema: Schema, html: string): Node {
-  return parserOf(schema).parse(readHtml(html) as any)
+  return parserOf(schema).parse(splitHtml(schema, readHtml(html)) as any)
 }
 
 /** `insertContent(html, 'html')`：标签之间的换行去掉，文字里的空白留着。 */
 export function insertFragment(schema: Schema, html: string): Fragment {
-  const body = readHtml(html)
+  const body = splitHtml(schema, readHtml(html))
   const strip = (dom: Dom) => {
     dom.childNodes = dom.childNodes.filter((c) => c.nodeType !== 3 || !/^\n(\s\s)?$/.test(c.nodeValue))
     dom.elements.forEach(strip)
@@ -25,7 +40,7 @@ export function insertFragment(schema: Schema, html: string): Fragment {
 
 /** 按光标所在的地方读粘贴的 HTML。复制时记下的开口（`data-pm-slice`）照着还原。 */
 export function pastedSlice(schema: Schema, html: string, context: ResolvedPos): Slice {
-  let dom = readHtml(html)
+  let dom = splitHtml(schema, readHtml(html))
   const marked = dom.querySelector('[data-pm-slice]')
   const data = marked && /^(\d+) (\d+)(?: -(\d+))? (.*)/.exec(marked.getAttribute('data-pm-slice'))
   if (data) for (let i = +(data[3] || 0); i > 0 && dom.elements.length; i--) dom = dom.elements[0]
@@ -106,7 +121,8 @@ function addContext(slice: Slice, context: string, schema: Schema): Slice {
     return slice
   }
   let { content, openStart, openEnd } = slice
-  for (let i = list.length - 2; i >= 0; i -= 2) {
+  // 剪贴板里写什么都行：套得太深就到此为止。
+  for (let i = list.length - 2; i >= 0 && Math.max(openStart, openEnd) < 256; i -= 2) {
     const type = schema.nodes[list[i]]
     if (!type || type.hasRequiredAttrs()) break
     content = Fragment.from(type.create(list[i + 1], content))

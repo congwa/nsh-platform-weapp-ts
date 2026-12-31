@@ -35,8 +35,10 @@ export class Columns {
     this.keys = columns.map((c) => String(c.key))
     const n = columns.length
     const from = this.keys.map((key) => (old ? old.keys.indexOf(key) : -1))
-    this.bases = this.specs.map((s, i) => (from[i] >= 0 && old.specs[from[i]].width === s.width ? fit(s, old.bases[from[i]]) : fit(s, s.width)))
-    this.settled = this.specs.map((s, i) => from[i] >= 0 && old.specs[from[i]].width === s.width && old.settled[from[i]])
+    // 应用没有改宽度，或把 `onColumnResize` 报的写了回来：用户拖过的留着，不再分剩下的宽度。
+    const stays = this.specs.map((s, i) => from[i] >= 0 && (old.specs[from[i]].width === s.width || old.bases[from[i]] === s.width))
+    this.bases = this.specs.map((s, i) => fit(s, stays[i] ? old.bases[from[i]] : s.width))
+    this.settled = stays.map((same, i) => same && old.settled[from[i]])
     this.fitted = from.map((i) => i >= 0 && old.fitted[i])
     this.room = old?.room ?? 0
     const same = old && old.keys.length === n && from.every((o, i) => o === i)
@@ -92,7 +94,7 @@ export class Columns {
   }
   setWidth(def: number, width: number) {
     if (Number.isNaN(width)) return false
-    this.settled[def] = true
+    this.settled[def] = this.fitted[def] = true
     this.bases[def] = fit(this.specs[def], width)
     return this.relayout()
   }

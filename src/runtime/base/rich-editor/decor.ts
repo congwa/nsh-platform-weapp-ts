@@ -3,14 +3,19 @@
 import type { Node } from 'prosemirror-model'
 import type { Mapping } from 'prosemirror-transform'
 
+let views = 0
 export type DecorAttrs = Record<string, any>
 export class Decoration {
   from: number
   to: number
-  kind: 'inline' | 'widget' | 'node'
+  /** `widget` 是 0.11.0 的写法：只有类名的一小块；`view` 画应用的组件。 */
+  kind: 'inline' | 'widget' | 'view' | 'node'
   attrs: DecorAttrs
   spec: Record<string, any>
   side: number
+  /** 组件和它的编号：文档改了、换了位置，编号一样就还是那一个。 */
+  view?: (props: any) => any
+  id = ''
   constructor(kind: Decoration['kind'], from: number, to: number, attrs: DecorAttrs, spec: Record<string, any> = {}, side = 0) {
     this.kind = kind
     this.from = from
@@ -23,9 +28,15 @@ export class Decoration {
   static node = (from: number, to: number, attrs: DecorAttrs, spec: any = {}) => new Decoration('node', from, to, attrs, spec)
   /** 占一个位置的小块；`make` 是它的类名。 */
   static widget = (pos: number, make: any, spec: any = {}) => new Decoration('widget', pos, pos, { class: typeof make === 'string' ? make : '' }, spec, spec.side ?? 0)
+  static view(pos: number, view: (props: any) => any, spec: any = {}, plugin = '') {
+    const made = new Decoration('view', pos, pos, {}, spec, spec.side ?? 0)
+    made.view = view
+    made.id = spec.key ? `k${plugin}:${spec.key}` : `v${++views}`
+    return made
+  }
   /** 文档改了以后在哪里；没有了是 null。 */
   map(mapping: Mapping, doc: Node): Decoration | null {
-    if (this.kind === 'widget') {
+    if (this.kind === 'widget' || this.kind === 'view') {
       const at = mapping.mapResult(this.from, this.side < 0 ? -1 : 1)
       return at.deleted ? null : this.at(at.pos, at.pos)
     }
@@ -39,7 +50,7 @@ export class Decoration {
     return from < to ? this.at(from, to) : null
   }
   private at(from: number, to: number) {
-    return from === this.from && to === this.to ? this : new Decoration(this.kind, from, to, this.attrs, this.spec, this.side)
+    return from === this.from && to === this.to ? this : Object.assign(new Decoration(this.kind, from, to, this.attrs, this.spec, this.side), { view: this.view, id: this.id })
   }
 }
 

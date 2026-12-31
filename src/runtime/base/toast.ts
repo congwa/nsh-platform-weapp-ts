@@ -1,5 +1,6 @@
 // 提示条：一条、一叠，和管它们先后的 `ToastManager`。
 
+import { keymap } from '../api/keymap.ts'
 import { reduceMotion } from '../core/env.ts'
 import { each } from '../core/rt.ts'
 import { AnimatedValue, type AnimatedNode } from '../motion/animated.ts'
@@ -84,6 +85,9 @@ export function ToastStack(props: Props) {
   }
   const all = computed(() => nodes().map((n) => heightOf(n)()))
   changes(expanded, () => props.onExpandedChange?.({ expanded: true }), () => props.onExpandedChange?.({ expanded: false }))
+  // 有通知时 Escape 交给应用关；在后面打开的弹出层先关。
+  const escapes = computed(() => (props.closeOnEscape ?? true) && nodes().length > 0)
+  effect(() => void (escapes() && keymap.bind('escape', () => props.onCancel?.())))
   const height = () => {
     const { expandedGap: gap, collapsedPeek: peek } = motion()
     const list = all()
@@ -126,13 +130,15 @@ export function ToastStack(props: Props) {
   effect(() => {
     const here = new Set(nodes())
     for (const node of [...heights.keys()]) if (!here.has(node)) heights.delete(node)
+    // 按着的时候最后一条没了，收不到抬手。
+    if (!here.size) untracked(() => expanded.set(false))
   })
   return host(
     props,
     {
       __base: () => ({ position: 'relative', height: height() }),
       __states: () => bits({ expanded: expanded() }),
-      onTouchStart: () => expanded.set(true),
+      onTouchStart: () => void (untracked(nodes).length && expanded.set(true)),
       onTouchEnd: () => expanded.set(false),
       onTouchCancel: () => expanded.set(false),
     },

@@ -17,10 +17,15 @@ import { afterAnswer, api, cleanup, computed, effect, host, NO_REF, part, show, 
 import { overscan, sameRange, slots } from '../slots.ts'
 import { sink } from '../sink.ts'
 import { completions } from './completion.ts'
+import { EditLog } from './edit-log.ts'
 import { Layout, type Font, type Piece } from './layout.ts'
-import { findAll, foldsOf, high, low, mapped, Model, replacement, type Edit, type Fold, type Match, type Position, type Sel } from './model.ts'
+import { addFolds, findAll, foldsOf, high, low, mapped, Model, replacement, type Edit, type Fold, type Match, type Position, type Sel } from './model.ts'
 import { rulesOf } from './rules.ts'
 
+/** 比它长的行不着色。 */
+const LONG_LINE = 20000
+/** 记这么多份没有传回来的文本。 */
+const UNECHOED = 200
 const MATCH = ['#fbbf24', '#d97706']
 const WARNING = ['#d97706', '#fbbf24']
 const INFO = ['#2563eb', '#60a5fa']
@@ -59,9 +64,28 @@ export function Editor(props: Props): Node {
     untracked(() => bump(textRev))
   })
   let known: string | null | undefined
+  /** 报告过、应用还没有传回来的文本。传回来的是较早的一份时，后面的还在路上，不能盖掉。 */
+  let unechoed: string[] = []
+  let echoes = false
+  const echoed = (value: string) => {
+    if (value === m.text) {
+      if (unechoed.length) echoes = true
+      unechoed = []
+      return true
+    }
+    // 应用还没有传回来过时，只认最早的一份：不传回来的应用照样能换文本。
+    const at = echoes ? unechoed.indexOf(value) : unechoed[0] === value ? 0 : -1
+    if (at >= 0) {
+      echoes = true
+      unechoed.splice(0, at + 1)
+      return true
+    }
+    unechoed = []
+    return false
+  }
   const take = (value: string | null | undefined) => {
     known = value
-    if (value != null && lf(value) !== m.text) act(() => m.replaceAll(lf(value)), { quiet: true })
+    if (value != null && !echoed(lf(value))) act(() => m.replaceAll(lf(value)), { quiet: true, whole: true })
   }
   effect(() => {
     const value = props.value
@@ -101,7 +125,14 @@ export function Editor(props: Props): Node {
   given(() => void (blocks = marksOf(props.blocks, (b) => ({ start: { line: b.line, column: 0 }, end: { line: b.line, column: Infinity } }))))
   given(() => void (ranges = props.foldRanges ? marksOf(props.foldRanges, lineSpan) : null))
 
+  /** 上次报告以后的改动（`onChange` 的 `edits`）。 */
+  const log = new EditLog(m)
   m.onEdit = (edits, before) => {
+    let shift = 0
+    for (const e of edits) {
+      log.changes.push({ from: e.from + shift, to: e.to + shift, len: e.text.length })
+      shift += e.text.length - (e.to - e.from)
+    }
     const keep = (x: Mark): Mark => ({ item: x.item, from: mapped(x.from, edits, x.from < x.to), to: Math.max(mapped(x.from, edits, x.from < x.to), mapped(x.to, edits, false)) })
     decorations = decorations.map(keep)
     diagnostics = diagnostics.map(keep)
@@ -114,15 +145,22 @@ export function Editor(props: Props): Node {
     recolor(edits, before)
   }
 
-  /** 做一件会改文本或选区的事，然后通知应用。 */
-  function act(run: () => unknown, o: { quiet?: boolean; follow?: boolean } = {}) {
-    const [text, sels, folds] = [m.text, m.sels, foldKey()]
+  /** 做一件会改文本或选区的事，然后通知应用。`whole`：整段文本换掉；`history`：撤销或重做。 */
+  function act(run: () => unknown, o: { quiet?: boolean; follow?: boolean; whole?: boolean; history?: boolean } = {}) {
+    const [text, sels, folds, logged] = [m.text, m.sels, foldKey(), log.changes.length]
     run()
     const [changed, moved] = [m.text !== text, m.sels !== sels]
+    if (o.whole) changed && complete.quit()
+    else complete.follow(log.changes.slice(logged), !!o.history)
+    if (o.quiet) log.reset(m)
     if (moved || changed) openFolds()
     if (changed) bump(textRev)
     if (moved || changed) bump(selRev)
-    if (changed && !o.quiet) props.onChange?.({ value: m.text })
+    if (changed && !o.quiet) {
+      if (known != null) unechoed = [...unechoed.slice(1 - UNECHOED), m.text]
+      const edits = log.take(m)
+      props.onChange?.({ value: m.text, edits })
+    }
     if (moved) props.onSelectionChange?.({ selections: selections() })
     if (foldKey() !== folds) props.onFoldChange?.({ folds: foldList() })
     if (moved || changed) {
@@ -147,7 +185,8 @@ export function Editor(props: Props): Node {
     else {
       const loading = loadLanguage(id)
       if (loading) return void loading.then(() => (painting = setTimeout(paint)))
-      marks = highlight(id, m.text) || []
+      const long = m.text.length > LONG_LINE && m.text.split('\n').some((line) => line.length > LONG_LINE)
+      marks = highlight(id, long ? m.text.split('\n').map((line) => (line.length > LONG_LINE ? '' : line)).join('\n') : m.text) || []
     }
     bump(colorRev)
   }
@@ -220,7 +259,7 @@ export function Editor(props: Props): Node {
     if (!f) return
     const on = how === 'toggle' ? !isFolded(f.startLine) : how === 'fold'
     const list = deep ? [f, ...inside(f)] : [f]
-    setFolds(on ? [...foldList(), ...list] : foldList().filter((x) => !list.some((y) => y.startLine === x.startLine)))
+    setFolds(on ? addFolds(foldList(), list) : foldList().filter((x) => !list.some((y) => y.startLine === x.startLine)))
   }
 
   // 排版 ----------------------------------------------------------------------
@@ -357,7 +396,7 @@ export function Editor(props: Props): Node {
       onBlur() {
         focused.set(false)
         keys.fill()
-        complete.close()
+        complete.quit()
         props.onBlur?.()
       },
       __base: () => {
@@ -494,9 +533,9 @@ export function Editor(props: Props): Node {
     switch (name) {
       case 'fold': case 'unfold': return m.sels.forEach((s) => fold(m.lineAt(s.h), name))
       case 'foldRecursive': case 'unfoldRecursive': return m.sels.forEach((s) => fold(m.lineAt(s.h), name === 'foldRecursive' ? 'fold' : 'unfold', true))
-      case 'foldAll': return setFolds(once(foldable))
+      case 'foldAll': return setFolds(addFolds(foldList(), once(foldable)))
       case 'unfoldAll': return setFolds([])
-      case 'foldSelection': return setFolds([...foldList(), ...m.sels.map((s) => ({ startLine: m.lineAt(low(s)), endLine: m.lineAt(high(s)) }))])
+      case 'foldSelection': return setFolds(addFolds(foldList(), m.sels.map((s) => ({ startLine: m.lineAt(low(s)), endLine: m.lineAt(high(s)) }))))
       case 'findNext': return step(1)
       case 'findPrevious': return step(-1)
       case 'findWithSelection': {
@@ -525,7 +564,7 @@ export function Editor(props: Props): Node {
       case 'showCodeActions': return void caretBounds().then((bounds) => props.onCodeActionRequest?.({ range: { start: m.position(low(m.main)), end: m.position(high(m.main)) }, position: m.position(m.main.h), bounds }))
     }
     const page = Math.max(1, Math.floor(once(view).height / once(lh)) - 1)
-    act(() => m.run(name, page) === null && warnOnce(`editor.run:${name}`, `Editor.run：没有命令 ${name}`))
+    act(() => m.run(name, page) === null && warnOnce(`editor.run:${name}`, `Editor.run：没有命令 ${name}`), { history: name === 'undo' || name === 'redo' })
   }
 
   // 补全 ----------------------------------------------------------------------
@@ -557,9 +596,28 @@ export function Editor(props: Props): Node {
     markRev()
     return decorations.some((d) => d.item.gutter) ? props.gutterDecorationsWidth ?? 3 : 0
   })
+  /** 应用给的行号文字：只问看得见的行、第一行和最后一行。 */
+  const numbers = computed<Map<number, string> | null>(() => {
+    const read = props.lineNumbers
+    if (typeof read !== 'function') return null
+    textRev()
+    const rows = layout().rows
+    const lines = new Set([0, m.lines - 1])
+    for (let i = range()[0]; i < range()[1]; i++) if (rows[i]?.first) lines.add(rows[i].line)
+    return untracked(() => new Map([...lines].map((line) => [line, String(read(line) ?? '')])))
+  }, { equals: (a, b) => a === b || (!!a && !!b && a.size === b.size && [...a].every(([line, text]) => b.get(line) === text)) })
+  let widestNumber: { fn: any; lines: number; texts: Map<number, string>; width: number } | null = null
   const numberWidth = computed(() => {
     textRev()
-    return (props.lineNumbers ?? true) ? Math.ceil(layout().cell * Math.max(2, String(m.lines).length)) : 0
+    if (!(props.lineNumbers ?? true)) return 0
+    const l = layout()
+    const texts = numbers()
+    if (!texts) return Math.ceil(l.cell * Math.max(2, String(m.lines).length))
+    // 只在文字、函数或行数变了时变窄：跟着滚动变宽变窄，折行也会跟着变。
+    const now = Math.max(...[...texts].map(([, text]) => l.width(text, {})))
+    const kept = widestNumber && widestNumber.fn === props.lineNumbers && widestNumber.lines === m.lines && [...texts].every(([line, text]) => (widestNumber.texts.get(line) ?? text) === text)
+    widestNumber = { fn: props.lineNumbers, lines: m.lines, texts, width: kept ? Math.max(widestNumber.width, now) : now }
+    return Math.ceil(Math.max(l.cell * 2, widestNumber.width))
   })
   const foldWidth = () => ((props.folding ?? true) ? lh() : 0)
   const gutterMarks = (index: Accessor<number>) => each(
@@ -594,7 +652,7 @@ export function Editor(props: Props): Node {
       const row = rowOf(index())
       if (!row?.first) return { number: '', active: false, line: -1, fold: null as boolean | null }
       const can = foldable().some((f) => f.startLine === row.line) || isFolded(row.line)
-      return { number: String(row.line + 1), active: activeLines().includes(row.line), line: row.line, fold: can ? isFolded(row.line) : null }
+      return { number: numbers() ? numbers().get(row.line) ?? '' : String(row.line + 1), active: activeLines().includes(row.line), line: row.line, fold: can ? isFolded(row.line) : null }
     }, { equals: same })
     return part(
       { __base: () => ({ ...place(index), flexDirection: 'row', alignItems: 'center', paddingLeft: strip() }) },
@@ -602,13 +660,14 @@ export function Editor(props: Props): Node {
       show(() => props.lineNumbers ?? true, () => part({
         tag: 'text', class: () => looks('lineNumber', info().active && 'activeLineNumber').class(), style: () => looks('lineNumber', info().active && 'activeLineNumber').style(),
         __base: () => ({ width: numberWidth(), textAlign: 'right', lineHeight: lh() / fontScale(), color: token(info().active ? 'foreground' : 'muted-foreground') }),
+        focusable: false,
         onPress: () => {
           const { line } = untracked(info)
           if (line >= 0) props.onLineNumberPress?.({ line })
         },
       }, () => info().number)),
       show(() => props.folding ?? true, () => part(
-        { __base: () => ({ width: lh(), height: lh(), alignItems: 'center', justifyContent: 'center' }), onPress: () => untracked(info).fold !== null && fold(untracked(info).line, 'toggle') },
+        { __base: () => ({ width: lh(), height: lh(), alignItems: 'center', justifyContent: 'center' }), focusable: false, onPress: () => untracked(info).fold !== null && fold(untracked(info).line, 'toggle') },
         show(() => info().fold !== null, () => part({
           ...looks('foldMarker'),
           __base: () => {
@@ -621,7 +680,7 @@ export function Editor(props: Props): Node {
     )
   }
   const gutter = () => part(
-    { ...looks('gutter'), __base: { flexShrink: 0, paddingLeft: 12, paddingRight: 4 } },
+    { ...looks('gutter'), __base: { flexShrink: 0, alignSelf: 'stretch', paddingLeft: 12, paddingRight: 4 } },
     part({ __base: () => ({ position: 'relative', width: strip() + numberWidth() + foldWidth(), height: layout().height }) }, each(visible.list, (slot: any) => gutterRow(visible.item(untracked(slot))))),
   )
 
@@ -638,7 +697,7 @@ export function Editor(props: Props): Node {
     if (tokens.length > MOST_TOKENS) tokens = []
     let next = 0
     const out: Span[] = []
-    for (const s of l.segments(row.line, row.from, row.to)) {
+    for (const s of l.segments(row.line, row.from, row.cut ?? row.to)) {
       if (s.label) {
         out.push({ text: text.slice(s.from, s.to), token: null, tags: null, looks: [], font: own.find((p) => p.font && p.from <= s.from && p.to >= s.to)?.font || null, label: s.label.index })
         continue
@@ -715,8 +774,8 @@ export function Editor(props: Props): Node {
         style: () => [...looks('line').style(), ...over().map((i) => item(i)?.lineStyle)].filter(Boolean),
         __base: () => ({ ...place(index), lineHeight: (rowOf(index())?.height ?? lh()) / fontScale() }),
       },
-      part({ tag: 'text', pointerEvents: 'box-none', __base: { position: 'absolute', top: 0, left: 0, noWrap: true, numberOfLines: 1, overflow: 'visible' } }, () => spans().map(spanView), show(() => rowOf(index())?.folded, () =>
-        part({ tag: 'text', ...looks('foldPlaceholder'), __base: () => ({ color: token('muted-foreground') }), onPress: () => fold(untracked(() => rowOf(index()).line), 'unfold') }, ' ⋯ '))),
+      part({ tag: 'text', pointerEvents: 'box-none', __base: { position: 'absolute', top: 0, left: 0, noWrap: true, numberOfLines: 1, overflow: 'visible' } }, () => spans().map(spanView), show(() => rowOf(index())?.cut, () => part({ tag: 'text', __base: () => ({ color: token('muted-foreground') }) }, '⋯')), show(() => rowOf(index())?.folded, () =>
+        part({ tag: 'text', ...looks('foldPlaceholder'), __base: () => ({ color: token('muted-foreground') }), focusable: false, onPress: () => fold(untracked(() => rowOf(index()).line), 'unfold') }, ' ⋯ '))),
     )
   }
 
@@ -889,7 +948,7 @@ export function Editor(props: Props): Node {
       return { x: q.x, y: q.y }
     }, { equals: same })
     // 触屏没有 Tab：点一下就插入。
-    return part({ tag: 'text', ...looks('inlineCompletion'), onPress: () => complete.takeGhost(), __base: () => ({ position: 'absolute', left: p().x, top: p().y, whiteSpace: 'pre', color: token('muted-foreground'), backgroundColor: token('background') }) }, () => complete.ghost())
+    return part({ tag: 'text', ...looks('inlineCompletion'), focusable: false, onPress: () => complete.takeGhost(), __base: () => ({ position: 'absolute', left: p().x, top: p().y, whiteSpace: 'pre', color: token('muted-foreground'), backgroundColor: token('background') }) }, () => complete.ghost())
   })
 
   const widest = computed(() => {
@@ -903,7 +962,7 @@ export function Editor(props: Props): Node {
   })
   const area = () => part(
     {
-      ref: (n: Node) => void (box = n), onPress: press, onLongPress: hold,
+      ref: (n: Node) => void (box = n), focusable: false, onPress: press, onLongPress: hold,
       __base: () => ({ position: 'relative', height: filled(), minWidth: '100%', ...(props.softWrap ? {} : { width: widest() }) }),
     },
     active(), columnsAt(), guides(), matchAreas(), picked(), pairs(),
@@ -996,7 +1055,7 @@ export function Editor(props: Props): Node {
   api(props, root, caughtUp({
     focus, blur: () => field?.blur(),
     value: read(() => m.text),
-    setValue: (text: string) => void act(() => m.replaceAll(lf(text)), { follow: false }),
+    setValue: (text: string) => void act(() => m.replaceAll(lf(text)), { follow: false, whole: true }),
     edit: (list: any[]) => void act(() => m.apply(editsOf(list)), { follow: false }),
     insert: (text: string) => void act(() => m.insert(lf(text))),
     selections: read(selections),
@@ -1006,8 +1065,15 @@ export function Editor(props: Props): Node {
       const x = once(found).matches[once(current) ?? -1]
       if (!x || readOnly()) return step(1)
       const e = swap(x, lf(text))
-      act(() => m.apply([e], [{ a: e.from, h: e.from + e.text.length }]))
-      afterAnswer(() => step(1))
+      act(() => m.apply([e], [{ a: x.from < x.to ? e.from : e.from + e.text.length, h: e.from + e.text.length }]))
+      // 从换好的末尾往后找，不会选中换进来的字；末尾正好剩一个空的匹配时跳过它，`[ ]*$` 每行只停一次。
+      const [{ matches }, from] = [once(found), high(m.main)]
+      if (!matches.length) return
+      const next = matches.findIndex((r) => r.from >= from)
+      const at = matches[Math.max(0, next)]
+      const to = at.from === from && at.to === from ? matches[(next + 1) % matches.length] : at
+      act(() => m.select([{ a: to.from, h: to.to }]))
+      focused() || afterAnswer(() => reveal(to.from))
     },
     async replaceAll(text: string) {
       const { matches } = once(found)
@@ -1019,9 +1085,9 @@ export function Editor(props: Props): Node {
     foldLevel(level: number) {
       const all = once(foldable)
       const depth = (f: Fold) => all.filter((x) => x !== f && x.startLine <= f.startLine && x.endLine >= f.endLine).length + 1
-      setFolds([...foldList(), ...all.filter((f) => depth(f) === level)])
+      setFolds(addFolds(foldList(), all.filter((f) => depth(f) === level)))
     },
-    foldRange: (f: Fold) => setFolds([...foldList(), f]),
+    foldRange: (f: Fold) => setFolds(addFolds(foldList(), [f])),
     folds: read(foldList),
     setFolds: (list: Fold[]) => setFolds(list || []),
     scrollToLine: onLine('scrollToLine', (l) => {

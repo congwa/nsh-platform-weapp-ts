@@ -36,7 +36,7 @@ export function Sankey(props: Props) {
   const links = () => (props.links as any[]) || []
   const flow = computed<Flow | null>(() => {
     if (!plot.sized()) return null
-    const made = flowLayout(plot.rows().length, links().map((l) => ({ source: Number(l.source), target: Number(l.target), value: Number(l.value) > 0 ? Number(l.value) : 0 })), {
+    const made = flowLayout(plot.rows().length, links().map((l) => ({ source: Number(l.source), target: Number(l.target), value: Number(l.value) > 0 && Number.isFinite(Number(l.value)) ? Number(l.value) : 0 })), {
       ...plot.size(), nodeWidth: Math.max(0, props.nodeWidth ?? 24), nodePadding: Math.max(0, props.nodePadding ?? 8),
       align: props.nodeAlign || 'justify', iterations: props.iterations ?? 6, sqrt: props.valueScale === 'sqrt',
     })

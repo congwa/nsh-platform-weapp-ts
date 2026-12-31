@@ -1,7 +1,7 @@
 // 自己画的滚动条：跟着某个滚动区，能拖。
 
-import { reduceMotion } from '../core/env.ts'
-import { scrollTo } from '../input/scroll.ts'
+import { device, reduceMotion } from '../core/env.ts'
+import { leftOf, scrollTo } from '../input/scroll.ts'
 import { AnimatedValue } from '../motion/animated.ts'
 import { measureAll } from '../services/measure.ts'
 import { cleanup, clamp, computed, effect, hear, host, isNode, look, part, signal, untracked, type Node, type Props } from './parts.ts'
@@ -30,7 +30,7 @@ function Bar(props: Props) {
     if (!node?.rect || !node.own?.content) return
     const { offset, content } = node.own
     const old = untracked(metrics)
-    const at = untracked(drag) ? old.at : horizontal ? offset.x : offset.y
+    const at = untracked(drag) ? old.at : horizontal ? leftOf(node) : offset.y
     metrics.set({ view: horizontal ? node.rect.width : node.rect.height, content: horizontal ? content.width : content.height, at })
     if (moved && at !== old.at) awake()
   }
@@ -82,7 +82,7 @@ function Bar(props: Props) {
     if (!node || far <= 0) return
     const to = clamp(position / far, 0, 1) * untracked(range)
     metrics.set({ ...untracked(metrics), at: to })
-    scrollTo(node, horizontal ? to : 0, horizontal ? 0 : to, false)
+    scrollTo(node, horizontal ? leftOf(node, to) : 0, horizontal ? 0 : to, false)
   }
   let from = 0
   const along = (e: any) => (horizontal ? e.pageX : e.pageY)
@@ -109,26 +109,29 @@ function Bar(props: Props) {
     onResponderRelease: release,
     onResponderTerminate: release,
   }
+  // 藏着的时候整条都不接触摸：里面的写了 `box-none` 会重新接上，要一起关掉。
+  const inner = () => (shown() ? 'box-none' : 'none')
   return host(
     props,
     {
-      __base: { overflow: 'hidden', flexDirection: horizontal ? 'row' : 'column' }, __live: { opacity },
-      pointerEvents: () => (shown() ? 'box-none' : 'none'),
+      ...dragging, __base: { overflow: 'hidden', flexDirection: horizontal ? 'row' : 'column' }, __live: { opacity },
+      // 手机上轨道让触摸穿过去，在边上点一下内容不会跳，只有滑块能拖；电脑上按轨道就跳过去。
+      pointerEvents: () => (shown() && device.idiom === 'desktop' ? 'auto' : inner()),
+      // 按在轨道上：滑块的中间跳到手指下面，接着就能拖。
+      onResponderGrant(e: any) {
+        const position = clamp((horizontal ? e.locationX : e.locationY) - untracked(thumb) / 2, 0, untracked(travel))
+        hold(e, position)
+        go(position)
+        return true
+      },
     },
     part(
       {
-        ...dragging, __base: { flexGrow: 1, flexShrink: 1, flexDirection: horizontal ? 'row' : 'column' },
-        // 按在轨道上：滑块的中间跳到手指下面，接着就能拖。
-        onResponderGrant(e: any) {
-          const position = clamp((horizontal ? e.locationX : e.locationY) - untracked(thumb) / 2, 0, untracked(travel))
-          hold(e, position)
-          go(position)
-          return true
-        },
+        pointerEvents: inner, __base: { flexGrow: 1, flexShrink: 1, flexDirection: horizontal ? 'row' : 'column' },
         onLayout: ({ bounds }: any) => rail.set(horizontal ? bounds.size.width : bounds.size.height),
       },
       part(
-        { pointerEvents: 'box-none', __base: () => ({ flexShrink: 0, flexDirection: horizontal ? 'row' : 'column', [horizontal ? 'width' : 'height']: thumb(), translate: horizontal ? [at(), 0] : [0, at()] }) },
+        { pointerEvents: inner, __base: () => ({ flexShrink: 0, flexDirection: horizontal ? 'row' : 'column', [horizontal ? 'width' : 'height']: thumb(), translate: horizontal ? [at(), 0] : [0, at()] }) },
         part({
           ...look(props, 'thumb'), __base: { flexGrow: 1, flexShrink: 1 },
           ...dragging, onResponderGrant: (e: any) => hold(e, untracked(at)),

@@ -2,7 +2,7 @@
 
 import { batch, untracked } from '../core/reactive.ts'
 import { emit, type Node } from '../core/node.ts'
-import { setStates } from '../core/tree.ts'
+import { onUnmount, setStates } from '../core/tree.ts'
 import { STATE } from '../style/tailwind.ts'
 
 const RAW = ['onTouchStart', 'onTouchMove', 'onTouchEnd', 'onTouchCancel']
@@ -54,13 +54,16 @@ const negotiation = still()
 let block: (node: Node | null, on: boolean) => void = () => {}
 /** 手势归某个节点时，外面的滚动区停下。 */
 export const setBlock = (fn: typeof block) => void (block = fn)
+let endPresses: (node: Node) => void = () => {}
+/** 移动时拿到手势的节点：它自己和它里面的按下到此为止。 */
+export const setEndPresses = (fn: typeof endPresses) => void (endPresses = fn)
 
 const release = () => {
   if (!responder) return
   press(null)
   block(null, false)
 }
-function takeOver(node: Node, event: any) {
+function takeOver(node: Node, event: any, phase: Phase) {
   if (responder) {
     if (emit(responder, 'onResponderTerminationRequest', event) === false) {
       emit(node, 'onResponderReject', event)
@@ -69,18 +72,21 @@ function takeOver(node: Node, event: any) {
     emit(responder, 'onResponderTerminate', event)
   }
   press(node)
+  // 刚按下就拿到的不算：里面的按下照旧。
+  if (phase === 'move') endPresses(node)
   const grant = ++grants
   const on = emit(node, 'onResponderGrant', event) === true
   if (responder === node && grants === grant) block(node, on)
 }
-function negotiate(kind: string, path: Node[], event: any) {
+function negotiate(phase: 'start' | 'move', path: Node[], event: any) {
+  const kind = phase === 'start' ? 'onStartShouldSetResponder' : 'onMoveShouldSetResponder'
   const from = responder ? path.indexOf(responder) + 1 : 0
   const asked = path.slice(from)
   for (const [list, name] of [[asked.slice().reverse(), kind + 'Capture'], [asked, kind]] as [Node[], string][]) {
     for (const node of list) {
       if (node.props.panActivation) continue
       if (emit(node, name, event, negotiation) === true) {
-        if (node !== responder) takeOver(node, event)
+        if (node !== responder) takeOver(node, event, phase)
         return
       }
     }
@@ -103,7 +109,9 @@ export function dispatchTouch(phase: Phase, points: Point[], time: number, activ
   const down = points.filter((p) => !lifted || !p.changed)
   const event: any = { ...make(changed[0]), touches: down.map(make), changedTouches: changed.map(make), stopped: false, stopPropagation() { this.stopped = true } }
   event.nativeEvent = event
-  const path = changed[0].path
+  latest = event
+  // 按住以后去掉的节点不再参与。
+  const path = changed[0].path.filter((node) => node.mounted)
   batch(() =>
     untracked(() => {
       if (!lifted) follow(negotiation, event, phase === 'start' && points.length === 1)
@@ -117,9 +125,8 @@ export function dispatchTouch(phase: Phase, points: Point[], time: number, activ
           }
         }
         event.stopped = false
-        if (activated && hearsTouches(activated) && responder !== activated) takeOver(activated, event)
-        if (phase === 'start') negotiate('onStartShouldSetResponder', path, event)
-        else if (phase === 'move') negotiate('onMoveShouldSetResponder', path, event)
+        if (activated && hearsTouches(activated) && responder !== activated) takeOver(activated, event, phase)
+        if (phase === 'start' || phase === 'move') negotiate(phase, path, event)
         const node = responder
         if (!node) return
         if (phase === 'cancel') {
@@ -139,6 +146,16 @@ export function dispatchTouch(phase: Phase, points: Point[], time: number, activ
     }),
   )
 }
+
+/** 最后一次触摸。 */
+let latest: any = null
+/** 拿着手势的节点被去掉了：等这次改动全部做完再告诉它，它的处理函数可以接着改同一个列表。 */
+onUnmount.push((node) => {
+  if (node !== responder) return
+  const event = { ...latest, touches: [], changedTouches: latest.changedTouches.slice(0, 1) }
+  release()
+  setTimeout(() => emit(node, 'onResponderTerminate', event))
+})
 
 let states = 0
 export const PanResponder = {
@@ -197,5 +214,5 @@ export const PanResponder = {
   },
 }
 export const resetResponder = () => {
-  responder = null
+  responder = latest = null
 }

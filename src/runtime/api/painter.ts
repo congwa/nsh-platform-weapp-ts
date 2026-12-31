@@ -96,6 +96,8 @@ function arc(x: number, y: number, rx: number, ry: number, turn: number, large: 
   return [['ellipse', cx, cy, rx, ry, turn, from, to, !sweep]]
 }
 
+/** 反复 `path.addPath(path)` 会成倍变长，到这么多为止。 */
+const MAX_COMMANDS = 2 ** 20
 export class Path2D {
   /** @internal */
   commands: Command[] = []
@@ -104,7 +106,10 @@ export class Path2D {
     else if (typeof path === 'string') this.commands = parsePath(path)
   }
   addPath(path: Path2D) {
-    this.commands.push(...path.commands)
+    // 先记下长度：可以把自己接在后面。
+    const count = path.commands.length
+    if (this.commands.length + count > MAX_COMMANDS) throw new RangeError(`Path2D：路径超过 ${MAX_COMMANDS} 段`)
+    for (let i = 0; i < count; i++) this.commands.push(path.commands[i])
   }
 }
 for (const name of PATH) (Path2D.prototype as any)[name] = function (...args: any[]) { this.commands.push([name, ...args]) }

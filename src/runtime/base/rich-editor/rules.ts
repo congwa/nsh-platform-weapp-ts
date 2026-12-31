@@ -2,10 +2,10 @@
 
 import { closeHistory } from 'prosemirror-history'
 import { Fragment, Slice, type Attrs, type Mark, type MarkType, type Node, type NodeType, type ResolvedPos, type Schema } from 'prosemirror-model'
-import { wrapInList } from 'prosemirror-schema-list'
 import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
 import { canJoin, findWrapping, type Step } from 'prosemirror-transform'
 import { builtin, onto } from './commands.ts'
+import { wrapInList } from './lists.ts'
 import { docFromMarkdown, fragmentToMarkdown } from './markdown.ts'
 
 /** 编辑器给插件看的样子，和 ProseMirror 的 `EditorView` 对得上的那一小部分。 */
@@ -131,10 +131,10 @@ export const nodeRule = (source: string, type: NodeType, attrs: GetAttrs = null)
     const tr = state.tr
     const [group] = match.groups
     if (group) {
-      const start = Math.min(from + match.offsets[0], to)
-      const end = from + match.offsets[0] > to ? to : start + group.length
-      const last = [...match.text].pop()!
-      tr.insertText(last, from + match.text.length - last.length).replaceWith(start, end, node)
+      // 新打的字先进文档，盖掉选中的；匹配到的字齐了，再把那一组换成节点。
+      const committed = Math.min(match.prefix ?? to - from, match.text.length)
+      const start = from + match.offsets[0]
+      tr.insertText(match.text.slice(committed), from + committed, to).replaceWith(start, start + group.length, node)
     } else {
       tr.insert(type.isInline ? from : from - 1, node)
       tr.delete(tr.mapping.map(from), tr.mapping.map(to))

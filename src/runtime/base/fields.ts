@@ -1,8 +1,9 @@
 // 滑块、数字框、验证码、时间。
 
 import { reduceMotion } from '../core/env.ts'
-import { whenPainted } from '../core/tree.ts'
+import { rtlAbove, whenPainted } from '../core/tree.ts'
 import { grab } from './grab.ts'
+import { focus, onKeys } from './keys.ts'
 import { clampTo, isNumber, likewise, normalize, numberText, parse, Range, stepped } from './numeric.ts'
 import { afterAnswer, api, bits, cleanup, computed, drawn, effect, FILL, h, host, look, NO_REF, part, show, signal, untracked, type Node, type Props, named, UNNAMED } from './parts.ts'
 
@@ -31,6 +32,8 @@ export function Slider(props: Props) {
 
   let rail: Node = null
   let length = 0
+  /** 从右到左：最小值在右边。 */
+  let mirrored = false
   let drag: { thumb: Thumb; from: number; value: number | Pair; moved: boolean; undecided: boolean } | null = null
   const cancel = () => {
     drag = null
@@ -61,12 +64,13 @@ export function Slider(props: Props) {
       start(at, box) {
         const upright = untracked(vertical)
         length = upright ? box.height : box.width
-        const picked = pick(upright ? box.height - at.y : at.x)
+        mirrored = !upright && rtlAbove(rail)
+        const picked = pick(upright ? box.height - at.y : mirrored ? length - at.x : at.x)
         drag = { ...picked, value: untracked(value), moved: false }
         dragging.set(picked.thumb)
         if (picked.jump) dragTo(0)
       },
-      move: (d) => dragTo(untracked(vertical) ? -d.y : d.x),
+      move: (d) => dragTo(untracked(vertical) ? -d.y : mirrored ? -d.x : d.x),
       end() {
         if (untracked(disabled)) return cancel()
         const done = drag
@@ -79,14 +83,44 @@ export function Slider(props: Props) {
   effect(() => {
     if (disabled()) untracked(cancel)
   })
+  // 从一段变成一个值：起点的滑块没有了，正在拖它就取消。
+  effect(() => {
+    if (!isRange()) untracked(() => drag && Array.isArray(drag.value) && cancel())
+  })
+
+  // 键盘 ----
+  const thumbs: Partial<Record<Thumb, Node>> = {}
+  /** 按着方向键走到的值：抬起或离开时报 `onChangeEnd`。 */
+  let stepped: number | Pair | null = null
+  const settle = () => {
+    const done = stepped
+    stepped = null
+    if (done !== null) props.onChangeEnd?.({ value: done })
+  }
+  const nudge = (which: Thumb, to: (r: Range, v: number) => number) => () => {
+    const now = value()
+    const next = put(now, which, to(range(), of(now, which)))
+    if (same(next, now)) return
+    stepped = next
+    if (props.value == null) own.set(next)
+    props.onChange?.({ value: next })
+  }
+  const keys = (node: Node, which: Thumb) => {
+    const [up, down] = [nudge(which, (r, v) => r.stepBy(v, true)), nudge(which, (r, v) => r.stepBy(v, false))]
+    onKeys(node, {
+      right: up, up, left: down, down, pageup: nudge(which, (r, v) => r.page(v, true)), pagedown: nudge(which, (r, v) => r.page(v, false)),
+      home: nudge(which, (r) => r.min), end: nudge(which, (r) => r.max),
+    }, { fixed: untracked(vertical) })
+    return node
+  }
 
   const pct = (f: number) => `${+(f * 100).toFixed(3)}%`
   const thumb = (which: Thumb) =>
-    part(
+    keys(thumbs[which] = part(
       {
         class: () => `group ${props.thumbClass || ''}`, style: () => props.thumbStyle,
-        __base: () => ({ position: 'absolute', translate: ['-50%', '-50%'], ...(vertical() ? { left: '50%', top: pct(1 - fraction(which)) } : { top: '50%', left: pct(fraction(which)) }) }),
-        disabled, role: 'adjustable', 'data-dragging': () => dragging() === which || undefined,
+        __base: () => ({ position: 'absolute', translate: ['-50%', '-50%'], ...(vertical() ? { left: '50%', top: pct(1 - fraction(which)) } : { top: '50%', left: pct(fraction(which)), __rtl: { left: pct(1 - fraction(which)) } }) }),
+        disabled, focusable: true, onKeyUp: settle, onBlur: settle, role: 'adjustable', 'data-dragging': () => dragging() === which || undefined,
         ...named(props), accessibilityLabel: () => (which === 'start' ? props.startAccessibilityLabel ?? props.accessibilityLabel : props.accessibilityLabel),
         accessibilityValue: () => {
           const [r, v] = [range(), value()]
@@ -99,13 +133,13 @@ export function Slider(props: Props) {
         }),
       },
       show(() => props.renderThumb, () => part({ __base: { ...FILL, pointerEvents: 'none' }, accessibilityElementsHidden: true }, () => props.renderThumb?.({ start: which === 'start' }))),
-    )
+    ), which)
   const state = () => bits({ disabled: disabled() })
   const bar = part({
     ...look(props, 'range'), __states: state,
     __base: () => {
       const [from, to] = [isRange() ? fraction('start') : 0, 1 - fraction('end')]
-      return { position: 'absolute', pointerEvents: 'none', ...(vertical() ? { left: 0, right: 0, bottom: pct(from), top: pct(to) } : { top: 0, bottom: 0, left: pct(from), right: pct(to) }) }
+      return { position: 'absolute', pointerEvents: 'none', ...(vertical() ? { left: 0, right: 0, bottom: pct(from), top: pct(to) } : { top: 0, bottom: 0, left: pct(from), right: pct(to), __rtl: { left: pct(to), right: pct(from) } }) }
     },
   })
   rail = part({ ...look(props, 'indicator'), __states: state, __base: { width: '100%', height: '100%', pointerEvents: 'box-none' } }, bar, show(isRange, () => thumb('start')), thumb('end'))
@@ -120,7 +154,7 @@ export function Slider(props: Props) {
     rail,
   )
   const node = host(props, { skip: { ...NO_REF, ...UNNAMED }, disabled }, track, () => props.children)
-  api(props, node, { focus() {} })
+  api(props, node, { focus: (which?: Thumb) => focus((which !== 'end' && untracked(isRange) && thumbs.start) || thumbs.end || null) })
   return node
 }
 
@@ -211,7 +245,7 @@ export function NumberInput(props: Props) {
   })
   const button = (up: boolean) => {
     const name = up ? 'incrementButton' : 'decrementButton'
-    return part({ ...look(props, name), accessibilityElementsHidden: true, disabled: () => frozen() || next(up) === null, onPress: () => nudge(up) }, () => props[name])
+    return part({ ...look(props, name), accessibilityElementsHidden: true, focusable: false, disabled: () => frozen() || next(up) === null, onPress: () => nudge(up) }, () => props[name])
   }
   const [prefix, suffix] = [() => props.prefix, () => props.suffix]
   const node = host(
@@ -293,7 +327,7 @@ export function OtpInput(props: Props) {
   cleanup(() => clearTimeout(timer))
   const field = keys(
     {
-      disabled, keyboardType: () => (props.validationType === 'alphanumeric' ? 'default' : 'number-pad'), ...named(props),
+      disabled, masked: () => !!props.masked, keyboardType: () => (props.validationType === 'alphanumeric' ? 'default' : 'number-pad'), ...named(props),
       onFocus: () => {
         focused.set(true)
         blink(500)
@@ -501,7 +535,7 @@ export function timeParts({ props, precision, label, min, max }: TimeParts, time
     const entry = computed(() => (version(), { segment: s, value: editor.value(s), label: editor.label(s) }), { equals: (a: any, b: any) => a.label === b.label })
     return part(
       {
-        ...look(props, 'segment'), accessibilityElementsHidden: true, __states: () => bits({ focused: chosen(), disabled: disabled() }),
+        ...look(props, 'segment'), accessibilityElementsHidden: true, focusable: false, __states: () => bits({ focused: chosen(), disabled: disabled() }),
         onPress: () => {
           if (untracked(disabled)) return
           if (untracked(chosen) && s === 'period') edit((e) => e.period(!e.value('period')))

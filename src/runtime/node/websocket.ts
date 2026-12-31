@@ -12,10 +12,15 @@ export class WebSocketConnection {
   private closing: ((v: void) => void)[] = []
   constructor(task: any) {
     this.task = task
-    task.onMessage(({ data }: any) => this.queue.push(typeof data === 'string' ? data : bytesOf(data)))
+    task.onMessage(({ data }: any) => {
+      if (this.queue.push(typeof data === 'string' ? data : bytesOf(data))) return
+      this.closeCode = 1008
+      this.closeReason = 'too many messages wait unread'
+      task.close({})
+    })
     task.onClose(({ code, reason }: any) => {
-      this.closeCode = code ?? 1005
-      this.closeReason = reason || ''
+      this.closeCode ??= code ?? 1005
+      this.closeReason ??= reason || ''
       this.queue.end()
       this.closing.splice(0).forEach((done) => done())
     })

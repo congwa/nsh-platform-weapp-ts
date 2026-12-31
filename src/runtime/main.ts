@@ -18,9 +18,9 @@ import { mountAgain, unmountApp } from './core/rt.ts'
 import { prepareRandom } from './realm/random.ts'
 import { config, configure, device, type Config } from './services/config.ts'
 import { address } from './services/device.ts'
-import { stopAudio } from './services/audio.ts'
 import { host, hostEvent, setHostModule, shareCard } from './services/host.ts'
 import { answerDialog, resetDialogs } from './services/dialogs.ts'
+import { startKeyboard, stopKeyboard } from './services/keyboard.ts'
 import { attachPage, detachPage, resetPages, syncPages, type Page } from './services/pages.ts'
 import { fields } from './elements/input.ts'
 import { images } from './elements/image.ts'
@@ -86,6 +86,7 @@ async function start(page: any, query: any) {
   if (url) address.current = url
   listenOnce()
   startEnv()
+  startKeyboard()
   Object.assign(host.params, { platform: 'weapp', navigation: config.navigation, capsule: device.capsule, statusBarHeight: device.statusBar, launch: wx.getLaunchOptionsSync?.() || {} })
   const node = new Node('root')
   setRoot(node)
@@ -123,7 +124,7 @@ const decode = (text: string) => {
 function stop() {
   unmountApp()
   stopEnv()
-  stopAudio()
+  stopKeyboard()
   resetPages()
   resetTouches()
   resetResponder()

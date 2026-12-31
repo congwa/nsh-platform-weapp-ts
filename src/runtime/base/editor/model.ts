@@ -13,6 +13,8 @@ export const high = (s: Sel) => Math.max(s.a, s.h)
 const at = (n: number): Sel => ({ a: n, h: n })
 const WORD = /[\p{L}\p{N}_]/u
 const isLow = (c: string) => c >= '\udc00' && c <= '\udfff'
+/** 一个字的 UTF-8 长度。 */
+const wide = (char: string) => (char.length > 1 ? 4 : char < '\u0080' ? 1 : char < '\u0800' ? 2 : 3)
 
 /** 编辑之后一个位置到了哪里。`after`：正好在这里插入时，跟着到插入内容的后面。 */
 export function mapped(pos: number, edits: Edit[], after: boolean): number {
@@ -436,15 +438,18 @@ export class Model {
   private relined(make: (lines: string[]) => string[]) {
     return this.apply(this.groups().map(([a, b]) => ({ from: this.starts[a], to: this.end(b), text: make(Array.from({ length: b - a + 1 }, (_, i) => this.line(a + i))).join('\n') })))
   }
-  /** 找 `text` 的下一处；`by` 是方向，到头绕回。 */
+  /** 找 `text` 的下一处；`by` 是方向，到头绕回。只在选区之间的空当里找，不和选中的重叠；光标可以在里面。 */
   private occurrence(text: string, by: 1 | -1): number {
-    const taken = new Set(this.sels.map(low))
-    const all: number[] = []
-    for (let i = this.text.indexOf(text); i >= 0; i = this.text.indexOf(text, i + text.length)) all.push(i)
-    const free = all.filter((i) => !taken.has(i))
-    if (!free.length) return -1
-    const here = low(this.main)
-    return (by > 0 ? free.find((i) => i > here) ?? free[0] : [...free].reverse().find((i) => i < here) ?? free[free.length - 1])
+    const picked = this.sorted().filter((s) => s.a !== s.h)
+    const main = picked.indexOf(this.main)
+    const gaps = Array.from({ length: picked.length + 1 }, (_, i) => [i ? high(picked[i - 1]) : 0, i < picked.length ? low(picked[i]) : this.text.length])
+    const order = by > 0 ? [...gaps.slice(main + 1), ...gaps.slice(0, main + 1)] : [...gaps.slice(0, main + 1).reverse(), ...gaps.slice(main + 1).reverse()]
+    for (const [from, to] of order) {
+      const gap = this.text.slice(from, to)
+      const at = by > 0 ? gap.indexOf(text) : gap.lastIndexOf(text)
+      if (at >= 0) return from + at
+    }
+    return -1
   }
   /** 做一个命令；返回有没有变。不认识的返回 `null`。 */
   run(name: string, page = 20): boolean | null {
@@ -571,7 +576,7 @@ export class Model {
           if (from === to) [from, to] = [this.starts[this.lineAt(from)] + this.lead(this.lineAt(from)).length, this.end(this.lineAt(to))]
           const inner = this.text.slice(from, to)
           const m = inner.trim()
-          if (m.startsWith(open) && m.endsWith(close) && m.length >= open.length + close.length) return { from, to, text: inner.replace(m, () => m.slice(open.length, -close.length).replace(/^ | $/g, '')), a: 0 }
+          if (m.startsWith(open) && m.endsWith(close) && m.length >= open.length + close.length && !endsSecond(m.slice(open.length, -close.length), open, close)) return { from, to, text: inner.replace(m, () => m.slice(open.length, -close.length).replace(/^ | $/g, '')), a: 0 }
           return { from, to, text: `${open} ${inner} ${close}`, a: open.length + 1, h: open.length + 1 + inner.length }
         })
       }
@@ -657,13 +662,36 @@ export class Model {
     const lines = text.split('\n')
     return this.sels.length > 1 && lines.length === this.sels.length ? this.each((s, i) => ({ from: low(s), to: high(s), text: lines[i] })) : this.insert(text)
   }
-  /** 整段换成新的文本：只动中间不一样的那段。 */
+  /** 整段换成新的文本：只动中间不一样的那段。选区跟着自己的文字；在换掉的那段里的，离它开头还是那么远。 */
   replaceAll(next: string) {
     const old = this.text
     let [a, b] = [0, 0]
     while (a < old.length && a < next.length && old[a] === next[a]) a++
+    // 不从代理对中间分开。
+    if (a && (isLow(old[a] || '') || isLow(next[a] || ''))) a--
     while (b < old.length - a && b < next.length - a && old[old.length - 1 - b] === next[next.length - 1 - b]) b++
-    return this.apply([{ from: a, to: old.length - b, text: next.slice(a, next.length - b) }])
+    if (b && isLow(next[next.length - b])) b--
+    const [to, end] = [old.length - b, next.length - b]
+    if (a === to && a === end) return false
+    /** `after`：正好在这里插入时，跟着到插入内容的后面。 */
+    const place = (pos: number, after: boolean) => {
+      // 在文本末尾接着写时，光标留在原处。
+      if (pos >= to && (b > 0 || a < to) && (after || pos > a)) return pos - to + end
+      if (pos <= a) return pos
+      // 落在换掉的内容里时，位置按 UTF-8 的字节数对应，不停在一个字的中间，和官方一样。
+      let left = 0
+      for (const char of old.slice(a, pos)) left += wide(char)
+      let at = a
+      for (const char of next.slice(a, end)) {
+        left -= wide(char)
+        if (left < 0) break
+        at += char.length
+      }
+      return at
+    }
+    // 紧挨在选区前面插入的不选中。
+    const after = this.sels.map((s) => ({ a: place(s.a, s.a < s.h), h: place(s.h, s.h < s.a) }))
+    return this.apply([{ from: a, to, text: next.slice(a, end) }], after)
   }
 }
 
@@ -691,7 +719,29 @@ export function insideCluster(text: string, at: number): boolean {
   return isLow(c) || EXTEND.test(c) || text[at - 1] === '\u200d' || (REGIONAL.test(c) && REGIONAL.test(clusters(text.slice(Math.max(0, at - 32), at)).pop() || ''))
 }
 
+/** `inner` 后面的 `close` 结束的是不是里面另一处注释，像 ` a *\/ x /* b `。从后往前数，字符串里单独的 `*\/` 不算。 */
+function endsSecond(inner: string, open: string, close: string) {
+  let depth = 1
+  const parts = inner.split(close).reverse()
+  for (let i = 0; i < parts.length; i++) {
+    const opens = parts[i].split(open).length - 1
+    if (opens >= depth) return i + 1 < parts.length
+    depth += 1 - opens
+  }
+  return false
+}
+
 // 查找 ----------------------------------------------------------------------
+/** 排好序，重叠的并在一起；挨着的分开，匹配不能跨过去。 */
+function merged(ranges: [number, number][]) {
+  const out: [number, number][] = []
+  for (const [a, b] of ranges.map(([a, b]): [number, number] => [Math.min(a, b), Math.max(a, b)]).sort((x, y) => x[0] - y[0] || x[1] - y[1])) {
+    const last = out[out.length - 1]
+    if (last && (a < last[1] || a === last[0] || (a === b && a === last[1]))) last[1] = Math.max(last[1], b)
+    else out.push([a, b])
+  }
+  return out
+}
 export interface Search { query: string; caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; inSelection?: boolean }
 export interface Match { from: number; to: number; groups: RegExpExecArray }
 export function findAll(text: string, s: Search | null | undefined, ranges: [number, number][] | null): { matches: Match[]; error: string | null; pattern: RegExp | null } {
@@ -703,21 +753,36 @@ export function findAll(text: string, s: Search | null | undefined, ranges: [num
     return { matches: [], error: String((e as Error).message || e), pattern: null }
   }
   const matches: Match[] = []
+  const scopes = ranges ? merged(ranges) : [[0, text.length]]
   const word = (c: string | undefined) => !!c && WORD.test(c)
   /** 按码点前进：带 `u` 的正则停在代理对中间会退回开头，永远走不完。 */
   const after = (at: number) => at + (text.codePointAt(at) > 0xffff ? 2 : 1)
   let end = -1
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    const [from, to] = [m.index, m.index + m[0].length]
-    // 紧跟着上一处的空匹配是它的一部分；不是整词的，里面可能还有。
-    if ((from === to && from === end) || (s.wholeWord && from < to && ((word(text[from]) && word(text[from - 1])) || (word(text[to - 1]) && word(text[to]))))) {
-      re.lastIndex = after(from)
-      continue
+  let sticky: RegExp | null = null
+  for (const [start, stop] of scopes) {
+    re.lastIndex = start
+    for (let m = re.exec(text); m && m.index <= stop; m = re.exec(text)) {
+      const from = m.index
+      if (from + m[0].length > stop) {
+        // 伸到范围外面：看在范围里能不能也匹配上。
+        sticky ||= new RegExp(re.source, `${re.flags}y`)
+        sticky.lastIndex = from
+        m = sticky.exec(text.slice(0, stop))
+        if (!m) {
+          re.lastIndex = after(from)
+          continue
+        }
+      }
+      const to = from + m[0].length
+      // 紧跟着上一处的空匹配是它的一部分；不是整词的，里面可能还有。
+      if ((from === to && from === end) || (s.wholeWord && from < to && ((word(text[from]) && word(text[from - 1])) || (word(text[to - 1]) && word(text[to]))))) {
+        re.lastIndex = after(from)
+        continue
+      }
+      end = to
+      re.lastIndex = from === to ? after(to) : to
+      matches.push({ from, to, groups: m })
     }
-    end = to
-    if (from === to) re.lastIndex = after(to)
-    if (ranges && !ranges.some(([a, b]) => from >= a && to <= b)) continue
-    matches.push({ from, to, groups: m })
   }
   return { matches, error: null, pattern: re }
 }
@@ -747,59 +812,58 @@ export function foldsOf(m: Model): Fold[] {
   return out.sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine)
 }
 
+/** 折起 `folded` 之外再折起 `more`：和已经折起的交叉的不折，同一行开始的留最长的一处。 */
+export function addFolds(folded: Fold[], more: Fold[]): Fold[] {
+  // 已经折起的都在里面时，合起来就是它自己：几千处折叠不用两两比较。
+  const known = new Set(more.map((f) => `${f.startLine},${f.endLine}`))
+  const extra = folded.filter((f) => !known.has(`${f.startLine},${f.endLine}`))
+  const crosses = (a: Fold, b: Fold) => a.startLine < b.startLine && b.startLine <= a.endLine && a.endLine < b.endLine
+  const all = [...folded, ...more.filter((f) => !extra.some((x) => crosses(x, f) || crosses(f, x)))].sort((a, b) => a.startLine - b.startLine || b.endLine - a.endLine)
+  const open: Fold[] = []
+  let last = -1
+  return all.filter((f) => {
+    if (f.startLine === last) return false
+    last = f.startLine
+    while (open.length && open[open.length - 1].endLine < f.startLine) open.pop()
+    if (open.length && f.endLine > open[open.length - 1].endLine) return false
+    open.push(f)
+    return true
+  })
+}
+
 // 补全 ----------------------------------------------------------------------
-/** 按顺序、不分大小写地匹配；返回分数（越小越好）和匹配到的位置。 */
-export function fuzzy(query: string, text: string): { score: number; at: number[] } | null {
-  if (!query) return { score: 0, at: [] }
-  const [q, t] = [query.toLowerCase(), text.toLowerCase()]
-  if (t.startsWith(q)) return { score: 0, at: [...q].map((_, i) => i) }
+/** 太长的名字只看前面这么多字。 */
+const MATCH_CHARS = 256
+/** 不分大小写时的一个字；土耳其语的 `ı`、`İ` 和 `i` 是同一个。 */
+const plain = (c: string) => (c < '\x80' ? c.toLowerCase() : c === 'ı' || c === 'İ' ? 'i' : [...c.toLowerCase()][0])
+export interface Fuzzy {
+  /** 从第几个字开始。 */
+  first: number
+  /** 匹配到的字之间隔着几个。 */
+  gaps: number
+  /** 大小写和打的不同的有几个。 */
+  misses: number
+  /** 匹配到的是第几个字。 */
+  at: number[]
+}
+/** 按顺序、不分大小写地匹配：取最紧凑的一处，一样紧凑时取靠前的。 */
+export function fuzzy(query: string, text: string): Fuzzy | null {
+  if (!query) return { first: 0, gaps: 0, misses: 0, at: [] }
+  const [own, chars] = [[...query], [...text].slice(0, MATCH_CHARS)]
+  const [q, t] = [own.map(plain), chars.map(plain)]
+  const span = (at: number[]) => at[at.length - 1] - at[0]
   let best: number[] | null = null
   for (let start = t.indexOf(q[0]); start >= 0; start = t.indexOf(q[0], start + 1)) {
     const hit = [start]
-    for (let i = 1; i < q.length; i++) {
-      const next = t.indexOf(q[i], hit[i - 1] + 1)
-      if (next < 0) return best && { score: 1 + best[best.length - 1] - best[0], at: best }
+    while (hit.length < q.length) {
+      const next = t.indexOf(q[hit.length], hit[hit.length - 1] + 1)
+      if (next < 0) break
       hit.push(next)
     }
-    if (!best || hit[hit.length - 1] - hit[0] < best[best.length - 1] - best[0]) best = hit
+    // 后面开始的也配不全。
+    if (hit.length < q.length) break
+    if (!best || span(hit) < span(best)) best = hit
+    if (span(best) + 1 === q.length) break
   }
-  return best && { score: 1 + best[best.length - 1] - best[0], at: best }
-}
-/** LSP 代码片段 → 文本和各个占位符的位置。 */
-export function snippet(source: string): { text: string; stops: { n: number; from: number; to: number }[] } {
-  let [i, text] = [0, '']
-  const stops: { n: number; from: number; to: number }[] = []
-  const read = (inside: boolean) => {
-    while (i < source.length) {
-      const c = source[i]
-      if (c === '\\' && /[$}\\,|]/.test(source[i + 1] || '')) {
-        text += source[i + 1]
-        i += 2
-      } else if (inside && c === '}') return void i++
-      else if (c === '$') {
-        const m = source.slice(i).match(/^\$(?:(\d+)|(\w+)|\{(\d+|\w+)([:|}]))/)
-        if (!m) {
-          text += c
-          i++
-          continue
-        }
-        i += m[0].length
-        const name = m[1] || m[2] || m[3]
-        const from = text.length
-        if (m[4] === ':') read(true)
-        else if (m[4] === '|') {
-          const end = source.indexOf('|}', i)
-          const list = source.slice(i, end < 0 ? source.length : end)
-          text += (list.match(/^(?:\\.|[^,\\])*/) || [''])[0].replace(/\\(.)/g, '$1')
-          i = end < 0 ? source.length : end + 2
-        }
-        if (/^\d+$/.test(name)) stops.push({ n: +name, from, to: text.length })
-      } else {
-        text += c
-        i++
-      }
-    }
-  }
-  read(false)
-  return { text, stops }
+  return best && { first: best[0], gaps: span(best) + 1 - q.length, misses: best.filter((i, k) => chars[i] !== own[k]).length, at: best }
 }

@@ -1,7 +1,7 @@
 // `nsh/i18n`。
 
 import { signal, untracked } from '../core/reactive.ts'
-import { chosenLocale, locale, localeSettings } from '../core/env.ts'
+import { chosenLocale, locale, localeSettings, setShownIn } from '../core/env.ts'
 
 type Table = Record<string, string>
 let translations = new Map<string, Table>()
@@ -19,6 +19,8 @@ function lookup(tag: string, key: string): string | undefined {
   return translations.get('en')?.[key]
 }
 const known = (tag: string) => [...shorter(tag)].some((t) => translations.has(t))
+// 有翻译但都不是用户的语言时，显示的是英文。
+setShownIn((languages) => (translations.size ? (languages.find(known) ?? 'en') : languages[0]))
 
 /** `nsh:rt` 的 `i18n(json)`：打包时收进来的翻译。 */
 export function installTranslations(json: string) {

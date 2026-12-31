@@ -7,9 +7,9 @@ import { decodeNamedCharacterReference } from 'decode-named-character-reference'
 import { decodeNumericCharacterReference } from 'micromark-util-decode-numeric-character-reference'
 
 import { parseColor } from '../../style/color.ts'
-import { alignAll, applyPatterns, inlineText, isWrap, pushText, Slugger, widthOfRow, withoutLinksAndImages, type Alert, type Align, type Block, type Cell, type Code, type Custom, type Extension, type Inline, type Item, type Length, type Reading } from './model.ts'
+import { alignAll, applyPatterns, fillRow, inlineText, isWrap, pushText, Slugger, widthOfRow, withoutLinksAndImages, type Alert, type Align, type Block, type Cell, type Code, type Custom, type Extension, type Inline, type Item, type Length, type Reading } from './model.ts'
 
-const words = (text: string) => new Set(text.split(' '))
+const words = (text: string) => new Set(text.split(/\s+/))
 const BLOCKS = words('address article aside blockquote center dd details dialog dir div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li main menu nav ol p pre search section summary table ul')
 /** 不显示的：元数据、脚本、表单、嵌入的对象。 */
 const DROPPED = words('audio base canvas colgroup datalist embed head iframe input link meta noscript object option param script select source style svg template textarea title track video')
@@ -144,13 +144,25 @@ const within = (n: Node, name: string) => {
 
 const isSpace = (c: string) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f'
 const collapsed = (text: string) => text.replace(/[ \t\n\r\f]+/g, ' ')
-const styleOf = (n: Node, property: string): string | undefined => {
-  for (const part of (n.attributes.style || '').split(';')) {
+/** 同一个属性写了几次：取看得懂的最后一个，`!important` 的优先。网页常把旧写法放在前面兜底。 */
+function styleOf<T>(n: Node, property: string, parse: (value: string) => T | undefined): T | undefined {
+  let last: T | undefined
+  for (const part of (n.attributes.style || '').split(';').reverse()) {
     const at = part.indexOf(':')
-    if (at > 0 && part.slice(0, at).trim().toLowerCase() === property) return part.slice(at + 1).trim()
+    if (at <= 0 || part.slice(0, at).trim().toLowerCase() !== property) continue
+    const value = part.slice(at + 1).trim()
+    const strong = /^(.*?)\s*!\s*important$/is.exec(value)
+    if (strong) {
+      const parsed = parse(strong[1])
+      if (parsed !== undefined) return parsed
+    } else last ??= parse(value)
   }
+  return last
 }
-const isHidden = (n: Node) => 'hidden' in n.attributes || n.attributes['aria-hidden']?.trim() === 'true' || styleOf(n, 'display')?.toLowerCase() === 'none'
+const DISPLAYS = words(`block inline inline-block contents list-item flow flow-root flex inline-flex grid inline-grid table inline-table table-row-group table-header-group table-footer-group
+  table-row table-cell table-column-group table-column table-caption ruby ruby-base ruby-text ruby-base-container ruby-text-container inherit initial unset revert revert-layer`)
+const displayed = (value: string) => (value.toLowerCase() === 'none' ? false : DISPLAYS.has(value.toLowerCase()) ? true : undefined)
+const isHidden = (n: Node) => 'hidden' in n.attributes || n.attributes['aria-hidden']?.trim() === 'true' || styleOf(n, 'display', displayed) === false
 const isBlank = (n: Node) => !n.name && ![...n.text].some((c) => !isSpace(c))
 const classes = (n: Node) => (n.attributes.class || '').split(/\s+/)
 const containsBlock = (n: Node): boolean => n.children.some((c) => BLOCKS.has(c.name) || containsBlock(c))
@@ -162,24 +174,24 @@ function standalone(n: Node): boolean {
   const block = (s: Node | undefined) => !s || BLOCKS.has(s.name) || s.name === 'br'
   return block(siblings[at - 1]) && block(siblings[at + 1])
 }
-function textOf(n: Node): string {
-  return n.children.map((c) => (!c.name ? c.text : c.name === 'br' ? '\n' : DROPPED.has(c.name) ? '' : textOf(c))).join('')
+function textOf(n: Node, skip = false): string {
+  return n.children.map((c) => (skip && c.name && isHidden(c) ? '' : !c.name ? c.text : c.name === 'br' ? '\n' : DROPPED.has(c.name) ? '' : textOf(c, skip))).join('')
 }
 function codeOf(n: Node): Code {
   const language = (e: Node) => classes(e).map((c) => /^lang(?:uage)?-(.*)$/.exec(c)?.[1]).find((l) => l !== undefined)
   let name: string | undefined
   for (const e of [...n.children.filter((c) => c.name === 'code'), n]) name ??= language(e)
   name ??= n.attributes.lang ?? n.attributes['data-lang']
-  return { ...(name ? { language: name } : {}), code: textOf(n).replace(/\n$/, '') }
+  return { ...(name ? { language: name } : {}), code: textOf(n, true).replace(/\n$/, '') }
 }
-/** MathML 里带着的 TeX（KaTeX、MathJax 这样写）。 */
+const TEX = /^\s*(application|text)\/x-(la)?tex\s*(;|$)/i
+/** MathML 里带着的 TeX（KaTeX、MathJax 这样写）；LaTeXML 写在 `alttext` 里。 */
 function texOf(n: Node): string | null {
   for (const c of n.children) {
-    if (c.name === 'annotation' && c.attributes.encoding?.toLowerCase() === 'application/x-tex') return textOf(c).trim()
-    const found = texOf(c)
-    if (found !== null) return found
+    const found = (c.name === 'annotation' && TEX.test(c.attributes.encoding || '') && textOf(c).trim()) || texOf(c)
+    if (found) return found
   }
-  return null
+  return (classes(n).includes('ltx_Math') && n.attributes.alttext?.trim()) || null
 }
 export function lengthOf(value: string | undefined): Length | undefined {
   const m = /^\s*(\d*\.?\d+)\s*(px|%)?\s*$/.exec(value || '')
@@ -187,13 +199,16 @@ export function lengthOf(value: string | undefined): Length | undefined {
 }
 const cssColor = (value: string | undefined) => (value && parseColor(value.trim()) ? value.trim() : undefined)
 const MARKS: Record<string, string> = { black: '#000000', white: '#ffffff', blue: '#3b82f6', yellow: '#facc15' }
-const markColor = (n: Node) => MARKS[(n.attributes.color || '').trim().toLowerCase()] ?? cssColor(n.attributes.color) ?? cssColor(styleOf(n, 'background-color'))
+const markColor = (n: Node) => MARKS[(n.attributes.color || '').trim().toLowerCase()] ?? cssColor(n.attributes.color) ?? styleOf(n, 'background-color', cssColor)
 /** 全透明的不算：会把字藏起来。 */
-const textColor = (n: Node) => [styleOf(n, 'color'), n.name === 'font' ? n.attributes.color : undefined].map(cssColor).find((c) => c && parseColor(c)[3] > 0)
+const textColor = (n: Node) => [styleOf(n, 'color', cssColor), n.name === 'font' ? cssColor(n.attributes.color) : undefined].find((c) => c && parseColor(c)[3] > 0)
 const alignOf = (n: Node): Align => {
   if (n.name === 'center') return 'center'
-  const value = (n.attributes.align ?? styleOf(n, 'text-align') ?? '').trim().toLowerCase()
-  return value === 'left' || value === 'start' ? 'left' : value === 'right' || value === 'end' ? 'right' : value === 'center' ? 'center' : 'none'
+  const read = (text: string): Align | undefined => {
+    const value = text.trim().toLowerCase()
+    return value === 'left' || value === 'start' ? 'left' : value === 'right' || value === 'end' ? 'right' : value === 'center' ? 'center' : undefined
+  }
+  return (n.attributes.align === undefined ? styleOf(n, 'text-align', read) : read(n.attributes.align)) ?? 'none'
 }
 const ALERTS = words('note tip important warning caution')
 const alertOf = (n: Node) => classes(n).map((c) => /^markdown-alert-(.*)$/.exec(c)?.[1]).find((a) => ALERTS.has(a)) as Alert | undefined
@@ -324,12 +339,11 @@ class Reader {
     if (headed && !head) return
     const columns = Math.max(0, ...[...(head ? [head] : []), ...read].map((r) => widthOfRow(r.cells)))
     if (!columns) return
-    const pad = (row: Cell[]) => [...row, ...Array.from({ length: columns - widthOfRow(row) }, () => ({ content: [] }))]
     const align = Array.from({ length: columns }, (_, i): Align => {
       const own = head?.align[i] ?? 'none'
       return own === 'none' ? read[0]?.align[i] ?? 'none' : own
     })
-    this.push(flow, { type: 'table', align, head: head?.cells.length ? pad(head.cells) : [], rows: read.map((r) => pad(r.cells)) })
+    this.push(flow, { type: 'table', align, head: head?.cells.length ? fillRow(head.cells, columns) : [], rows: read.map((r) => fillRow(r.cells, columns)) })
   }
   row(n: Node): { cells: Cell[]; align: Align[] } {
     const out = { cells: [] as Cell[], align: [] as Align[] }
@@ -378,7 +392,7 @@ class Reader {
       case 'img': {
         const { src, alt, title } = n.attributes
         if (!src?.trim()) return alt === undefined ? undefined : pushText(out, alt)
-        const length = (name: string) => lengthOf(n.attributes[name]) ?? lengthOf(styleOf(n, name))
+        const length = (name: string) => lengthOf(n.attributes[name]) ?? styleOf(n, name, lengthOf)
         const [width, height] = [length('width'), length('height')]
         return void out.push({ type: 'image', src: src.trim(), alt: alt || '', ...(title !== undefined ? { title } : {}), ...(width !== undefined ? { width } : {}), ...(height !== undefined ? { height } : {}) })
       }

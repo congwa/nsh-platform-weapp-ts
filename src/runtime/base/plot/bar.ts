@@ -309,6 +309,21 @@ export function Cell(props: Props) {
       })
       return found
     },
+    grid(from, step) {
+      const cells = rest().flatMap((_, row) => {
+        const b = at(row)
+        return b ? [{ row, x: b.x + b.width / 2, y: b.y + b.height / 2, w: b.width, h: b.height }] : []
+      })
+      const back = step === 'left' || step === 'up'
+      const pick = (list: typeof cells, last: boolean, by: (a: (typeof cells)[0], b: (typeof cells)[0]) => number) => [...list].sort(by)[last ? list.length - 1 : 0]?.row
+      const here = cells.find((c) => c.row === from)
+      if (!here) return pick(cells, back || step === 'end', (a, b) => a.y - b.y || a.x - b.x) ?? null
+      const along = step === 'up' || step === 'down' ? 'y' : 'x'
+      const line = cells.filter((c) => (along === 'x' ? Math.abs(c.y - here.y) < Math.max(here.h / 2, 0.5) : Math.abs(c.x - here.x) < Math.max(here.w / 2, 0.5)))
+      const ends = step === 'home' || step === 'end'
+      const reach = ends ? line : line.filter((c) => (back ? c[along] < here[along] : c[along] > here[along]))
+      return pick(reach, back || step === 'end', (a, b) => a[along] - b[along]) ?? here.row
+    },
     center(row) {
       const b = at(row)
       return b && { x: b.x + b.width / 2, y: b.y + b.height / 2 }

@@ -2,6 +2,7 @@
 
 import { batch } from '../core/reactive.ts'
 import { chainOf, defineElement, emit, isNode, type Node } from '../core/node.ts'
+import { setLayers } from '../core/focus.ts'
 import { afterCommit, env, revision, touch } from '../core/tree.ts'
 import { safeArea } from '../core/env.ts'
 import { untracked } from '../core/reactive.ts'
@@ -91,7 +92,7 @@ defineElement('modal', {
 
 type Side = 'top' | 'bottom' | 'left' | 'right'
 interface Box { left: number; top: number; width: number; height: number }
-interface Floating { at: { left: number; top: number } | null; side: Side | null; key: string; fresh: any; asked: any[] }
+interface Floating { at: { left: number; top: number } | null; side: Side | null; anchor?: Box; key: string; fresh: any; asked: any[] }
 
 const anchorOf = (node: Node): Node | null => (isNode(node.props.anchor) ? node.props.anchor : null)
 function anchorBox(node: Node): Box | null {
@@ -103,12 +104,12 @@ function anchorBox(node: Node): Box | null {
 }
 
 const OPPOSITE: Record<Side, Side> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }
-export function placeBox(anchor: Box, size: { width: number; height: number }, area: Box, side: Side, align: string, offset: number, rtl: boolean) {
+export function placeBox(anchor: Box, size: { width: number; height: number }, area: Box, side: Side, align: string, offset: number, rtl: boolean, flip = true) {
   const [right, bottom] = [area.left + area.width, area.top + area.height]
   const room = (s: Side) => (s === 'top' ? anchor.top - area.top : s === 'bottom' ? bottom - anchor.top - anchor.height : s === 'left' ? anchor.left - area.left : right - anchor.left - anchor.width) - offset
   const vertical = side === 'top' || side === 'bottom'
   const need = vertical ? size.height : size.width
-  if (room(side) < need && room(OPPOSITE[side]) > room(side)) side = OPPOSITE[side]
+  if (flip && room(side) < need && room(OPPOSITE[side]) > room(side)) side = OPPOSITE[side]
   const along = (start: number, length: number, own: number, flip: boolean) => (align === 'center' ? start + (length - own) / 2 : (align === 'end') !== flip ? start + length - own : start)
   let left = side === 'left' ? anchor.left - offset - size.width : side === 'right' ? anchor.left + anchor.width + offset : along(anchor.left, anchor.width, size.width, rtl)
   let top = side === 'top' ? anchor.top - offset - size.height : side === 'bottom' ? anchor.top + anchor.height + offset : along(anchor.top, anchor.height, size.height, false)
@@ -127,13 +128,16 @@ const refocus = (node: Node) => {
 }
 function position(node: Node) {
   const own: Floating = node.own
-  const anchor = anchorBox(node)
-  if (!node.mounted || !node.rect || !anchor || !own) return
   const p = node.props
+  // 正在关的留在打开时的那一边；触发器先没了的，按它最后的位置放。
+  const leaving = !!p.closing && !!own?.side
+  const anchor = anchorBox(node) || (leaving && own.anchor)
+  if (!node.mounted || !node.rect || !anchor || !own) return
+  own.anchor = anchor
   const inset = untracked(safeArea)
   const m = p.margin ?? env.snapMargin
   const area = { left: inset.left + m, top: inset.top + m, width: env.width - inset.left - inset.right - 2 * m, height: env.height - inset.top - inset.bottom - 2 * m }
-  const { left, top, side, available } = placeBox(anchor, node.rect, area, p.placement || 'bottom', p.align || 'center', p.offset || 0, env.rtl)
+  const { left, top, side, available } = placeBox(anchor, node.rect, area, leaving ? own.side : p.placement || 'bottom', p.align || 'center', p.offset || 0, env.rtl, !leaving)
   const key = [left, top, side, node.rect.width, node.rect.height].join()
   if (own.key === key) return
   if (!own.at) {
@@ -151,6 +155,8 @@ function position(node: Node) {
   touch(node)
   batch(() => emit(node, 'onPosition', { placement: side, bounds: pageBounds(node), available }))
 }
+
+setLayers(floats)
 
 const PLACING = ['anchor', 'placement', 'align', 'offset', 'margin']
 const moved = new Set<Node>()

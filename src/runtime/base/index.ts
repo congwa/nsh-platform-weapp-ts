@@ -23,7 +23,7 @@ export { DataTable } from './table.ts'
 export { DiffView } from './diff/view.ts'
 export { TextView } from './text-view/index.ts'
 export { RichEditor } from './rich-editor/view.ts'
-export { RichNodeViewProps } from './rich-editor/node-view.ts'
+export { RichDecorationViewProps, RichNodeViewProps } from './rich-editor/node-view.ts'
 export {
   defineSchema, starterSchema, createRichEditor, toggleMark, setMark, unsetMark, setBlockType, wrapIn, wrapInList,
   liftListItem, sinkListItem, splitListItem, lift, undo, redo, selectAll, insertText, insertContent,

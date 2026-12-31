@@ -2,7 +2,9 @@
 
 import { horizontalSizeClass } from '../api/device.ts'
 import { safeArea } from '../core/env.ts'
+import { keyboard } from '../core/focus.ts'
 import { each } from '../core/rt.ts'
+import { onKeys } from './keys.ts'
 import { bits, cleanup, clamp, computed, context, drawn, effect, host, look, kept, part, show, signal, untracked, type Props, type Sheet } from './parts.ts'
 
 type Axis = 'horizontal' | 'vertical'
@@ -11,6 +13,8 @@ const MIN = 100
 const LINE = 1
 const REACH = 4
 const SLOP = 10
+/** 方向键一次挪多远。 */
+const STEP = 10
 
 interface PanelProps { size: number | null; min: number; max: number; fixed: boolean; visible: boolean }
 interface Panel { id: number; props: PanelProps; start: number; length: number; dragged: number | null; report(size: number): void }
@@ -191,11 +195,24 @@ export function ResizablePanelGroup(props: Props) {
       state.set('idle')
       group.end()
     }
+    /** 系统收走了手指：回到开始时的大小，不通知。 */
+    const cancel = () => {
+      if (untracked(state) === 'dragging') group.move(0)
+      finish()
+    }
     effect(() => void (props.disabled && untracked(finish)))
     const styled = () => props.handleThumbClass != null || props.handleThumbStyle != null
-    return part(
+    const step = (by: number) => () => {
+      if (state() !== 'idle') return
+      group.start(index())
+      group.move(by)
+      group.end()
+    }
+    const node = part(
       {
-        role: 'adjustable', accessibilityLabel: () => props.handleAccessibilityLabel, hitSlop: () => (axis() === 'horizontal' ? { left: SLOP, right: SLOP } : { top: SLOP, bottom: SLOP }),
+        // 官方只在 Windows 和 Linux 上让它得到焦点，macOS 上不停。
+        focusable: () => keyboard.clicks && !props.disabled,
+        role: 'splitter', accessibilityLabel: () => props.handleAccessibilityLabel, hitSlop: () => (axis() === 'horizontal' ? { left: SLOP, right: SLOP } : { top: SLOP, bottom: SLOP }),
         __states: () => bits({ pressed: state() !== 'idle' }),
         __base: () => (axis() === 'horizontal'
           ? { position: 'absolute', top: 0, bottom: 0, left: line().at - REACH - LINE / 2, width: LINE + 2 * REACH, flexDirection: 'row', justifyContent: 'center' }
@@ -214,7 +231,7 @@ export function ResizablePanelGroup(props: Props) {
         },
         onResponderTerminationRequest: () => false,
         onResponderRelease: finish,
-        onResponderTerminate: finish,
+        onResponderTerminate: cancel,
         onPress: (e: any) => void (e?.clickCount === 2 && !untracked(() => props.disabled) && group.reset(index())),
       },
       part(
@@ -228,6 +245,8 @@ export function ResizablePanelGroup(props: Props) {
         ),
       ),
     )
+    onKeys(node, () => (untracked(axis) === 'horizontal' ? { left: step(-STEP), right: step(STEP) } : { up: step(-STEP), down: step(STEP) }), { fixed: true })
+    return node
   }
   return host(
     props,

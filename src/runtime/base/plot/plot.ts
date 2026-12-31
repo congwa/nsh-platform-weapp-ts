@@ -4,6 +4,7 @@ import { reduceMotion } from '../../core/env.ts'
 import { measureAll } from '../../services/measure.ts'
 import { AnimatedNode, AnimatedValue } from '../../motion/animated.ts'
 import { warnOnce } from '../../core/tree.ts'
+import { onKeys } from '../keys.ts'
 import { computed, context, effect, host, NO_REF, kept, part, show, signal, untracked, type Props } from '../parts.ts'
 import { anchor, equal, free, given, numbers, Pair, plotContext, settled, Tween, valueExtent, type Axis, type Mark, type PlotContext, type Point, type Size } from './context.ts'
 import { align, bandMap, extent, linearMap, ordinal, pointMap, shades, type AxisMap, type Range } from './scale.ts'
@@ -152,15 +153,19 @@ export function Plot(props: Props) {
     pointerY.set(y)
     flip.y.set(y > untracked(size).height / 2)
   }
-  const placeDots = (at: number) => {
+  const placeDots = (at: number, spring: any = null) => {
     for (const mark of marks()) {
       const p = mark.dot && mark.near?.(at)
       if (!p) continue
-      mark.dot.x.set(p.x)
-      mark.dot.y.set(p.y)
+      mark.dot.x.move(p.x, spring)
+      mark.dot.y.move(p.y, spring)
     }
   }
-  const follow = (index: number | null, pointerX: number | null) => {
+  /** 悬停的那一行是键盘走到的。 */
+  let keyed = false
+  const glide = () => (keyed && !reduceMotion() && props.motion?.pointer) || null
+  const follow = (index: number | null, pointerX: number | null, keys = false) => {
+    keyed = keys
     const was = hovered()
     if (was === index) {
       if (index !== null && pointerX !== null) {
@@ -175,14 +180,15 @@ export function Plot(props: Props) {
     const fadeTo = (to: number, timing: any) => (timing && !reduceMotion() ? void fade.timing(to, timing) : fade.set(to))
     if (index === null) return fadeTo(0, motion.exit)
     const row = places()[index]
+    const spring = was === null ? null : glide()
     if (hoverAxis() === 'x' || pointerX !== null) {
       const at = pointerX ?? row
       if (!Number.isFinite(at)) return
       rowAt(at)
-      cross.x.set(at)
-      placeDots(at)
+      cross.x.move(at, spring)
+      placeDots(at, spring)
     }
-    if (hoverAxis() === 'y' && Number.isFinite(row)) cross.y.set(row)
+    if (hoverAxis() === 'y' && Number.isFinite(row)) cross.y.move(row, spring)
     if (was === null) fadeTo(1, motion.enter)
   }
   const nearest = (at: number): number | null => {
@@ -215,7 +221,7 @@ export function Plot(props: Props) {
     untracked(() => {
       const index = hovered()
       if (index === null) return
-      if (index >= count || (!radial && !Number.isFinite(at[index]))) return follow(null, null)
+      if (index >= count || (!radial && !Number.isFinite(at[index]))) return follow(null, null, keyed)
       if (radial || hoverAxis() !== 'x') return
       rowAt(at[index])
       cross.x.set(at[index])
@@ -225,6 +231,53 @@ export function Plot(props: Props) {
   effect(() => {
     if (!interactive()) untracked(() => follow(null, null))
   })
+
+  // 键盘 --------------------------------------------------------------------
+
+  const centerOf = (row: number) => hits().reduceRight<Point | null>((found, hit) => found || hit.center(row), null)
+  /** 走到旁边有数据的那一行：两头停住；格子图按格子走。 */
+  const stepTo = (by: string): number | null => {
+    const from = hovered()
+    const grid = [...hits()].reverse().find((hit) => hit.grid)?.grid
+    if (grid) return grid(from, by)
+    const placed = rows().map((_, i) => i).filter((i) => (hits().length ? centerOf(i) : Number.isFinite(places()[i])))
+    const [first, last] = [placed[0] ?? null, placed[placed.length - 1] ?? null]
+    if (by === 'home') return first
+    if (by === 'end') return last
+    const here = placed.includes(from) ? from : null
+    if (by === 'right') return from === null ? first : placed.find((i) => i > from) ?? here ?? last
+    return from === null ? last : placed.filter((i) => i < from).pop() ?? here ?? first
+  }
+  const keyTo = (index: number | null) => {
+    if (index === null) return follow(null, null, true)
+    const { width, height } = size()
+    if (hits().length) {
+      const p = centerOf(index)
+      if (!p) return
+      pointAt(p.y)
+      return follow(index, p.x, true)
+    }
+    const at = places()[index]
+    if (hoverAxis() === 'x') pointAt(marks().map((m) => m.near?.(at)).find(Boolean)?.y ?? height / 2)
+    else {
+      cross.x.set(width / 2)
+      rowAt(width / 2)
+      pointAt(at)
+    }
+    follow(index, null, true)
+  }
+  const arrow = (by: string) => () => keyTo(stepTo(by))
+  const keys = () => {
+    if (!interactive()) return null
+    const grid = hits().some((hit) => hit.grid)
+    // 横轴从右往左画时，左右换过来。
+    const flipped = !hits().length && hoverAxis() === 'x' && xMap().backward
+    return {
+      left: arrow(flipped ? 'right' : 'left'), right: arrow(flipped ? 'left' : 'right'), home: arrow('home'), end: arrow('end'),
+      ...(grid ? { up: arrow('up'), down: arrow('down') } : {}),
+      ...(hovered() === null ? {} : { escape: () => keyTo(null) }),
+    }
+  }
 
   let turn = 0
   let origin: Point | null = null
@@ -244,7 +297,7 @@ export function Plot(props: Props) {
   const cellExtent = settled(() => valueExtent(cells().map((c) => c.values())))
   const plot: PlotContext = {
     props, rows, xValues, xs, xMap, yMap: (scale) => (scale === 'y2' ? y2Map() : yMap()), tween: (axis) => tweens[axis],
-    size, sized, bandAxis, surface: canvases, marks, bars: signal([]), cells, insets, hits, interactive, hovered, cross, fade, appear, appearing,
+    size, sized, bandAxis, surface: canvases, marks, bars: signal([]), cells, insets, hits, interactive, hovered, glide, cross, fade, appear, appearing,
     categories: (axis) => (axis === 'x' ? xCategories() : yCategories()),
     colors: (categories) => (props.colorScale?.type === 'ordinal' && categories ? colors(props.colorScale, categories) : null),
     shades: (values, found) => (values ? shades(props.colorScale, values, found === undefined ? cellExtent() : found) : null),
@@ -253,7 +306,7 @@ export function Plot(props: Props) {
   const root = host(
     props,
     {
-      tag: 'plot', skip: NO_REF, accessible: true, role: 'image',
+      tag: 'plot', skip: NO_REF, accessible: true, role: 'image', focusable: interactive, onBlur: () => void (origin || follow(null, null, true)),
       accessibilityLabel: () => props.accessibilityLabel ?? undefined, accessibilityValue: () => props.accessibilityValue ?? undefined,
       panActivation: () => (interactive() ? { activeOffsetX: SLOP, failOffsetY: SLOP } : undefined),
       onLayout: ({ bounds }: any) => size.set({ width: bounds.size.width, height: bounds.size.height }),
@@ -309,6 +362,7 @@ export function Plot(props: Props) {
     )
   }
   root.own = { bump: canvases.bump }
+  onKeys(root, keys, { fixed: true })
   return root
 }
 

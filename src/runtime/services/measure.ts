@@ -39,7 +39,7 @@ export function measureAll(nodes: Iterable<Node>): Promise<void> {
               const w = found[i++]
               const z = node.own?.percent ? found[i++] : null
               if (w && node.own) node.own.tall = w.height
-              if (r && w && node.own) node.own.content = { width: Math.max(z ? z.right - w.left : w.width, r.width), height: Math.max(w.height, r.height) }
+              if (r && w && node.own) node.own.content = { width: Math.max(!z ? w.width : node.own.rtl ? w.right - z.left : z.right - w.left, r.width), height: Math.max(w.height, r.height) }
             }
             resolve()
           })
@@ -54,8 +54,10 @@ function inParent(node: Node): Bounds {
   const { rect, parent } = node
   const outer = node.away ? null : parent?.rect
   if (!outer) return boundsOf(rect)
-  const offset = parent.own?.offset || { x: 0, y: 0 }
-  return { origin: { x: rect.left - outer.left + offset.x, y: rect.top - outer.top + offset.y }, size: { width: rect.width, height: rect.height } }
+  const { offset = { x: 0, y: 0 }, rtl, list, content } = parent.own || {}
+  // 从右到左的列表从右边数起。
+  const x = rtl && list && content ? Math.max(0, content.width - outer.width) - offset.x : offset.x
+  return { origin: { x: rect.left - outer.left + x, y: rect.top - outer.top + offset.y }, size: { width: rect.width, height: rect.height } }
 }
 export const pageBounds = (node: Node): Bounds => boundsOf(node.rect || { left: 0, top: 0, width: 0, height: 0 })
 

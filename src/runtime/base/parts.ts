@@ -5,7 +5,7 @@
 
 import { batch, context, cleanup, computed, effect, getOwner, listen, runWithOwner, signal, untracked, type Accessor, type Signal } from '../core/reactive.ts'
 import { isNode, Node } from '../core/node.ts'
-import { append, bindProp, h, hear, insert, prop, ref, spread } from '../core/rt.ts'
+import { append, bindProp, h, hear, insert, prop, ref, share, spread } from '../core/rt.ts'
 import type { Sheet } from '../style/css.ts'
 import { STATE } from '../style/tailwind.ts'
 
@@ -23,8 +23,14 @@ const HOST = new Set([
 ])
 const HANDLER = /^(on[A-Z]|__hold$)/
 
-/** 给已有的节点加上属性和处理函数。函数属性会跟踪。 */
+const read = (value: any) => (typeof value === 'function' ? value() : value)
+
+/** 给已有的节点加上属性和处理函数。函数属性会跟踪。`pointerEvents` 是样式，写在这里的放进 `__base`。 */
 export function dress(node: Node, own: Props) {
+  if ('pointerEvents' in own) {
+    const { pointerEvents, __base, ...rest } = own
+    own = { ...rest, __base: () => ({ ...read(__base), pointerEvents: read(pointerEvents) }) }
+  }
   for (const name of Object.keys(own)) {
     const value = own[name]
     if (HANDLER.test(name)) hear(node, name, value)
@@ -84,19 +90,11 @@ function wrap(value: any): any {
   return value
 }
 
-/** 应用写在触发器上的状态（`busy`、`invalid`），组件自己的加在后面。 */
-export const ownState = (n: Node) => ({ ...(n.props.accessibilityState as object) })
-
-/** 应用给的元素（触发器、按钮）上加自己的处理函数。 */
+/** 应用给的元素（触发器、按钮）上加组件的属性和处理函数。别的组件传下来的插槽也一样：都落在应用的元素上。 */
 export function wire(slot: () => any, own: (node: Node) => Props) {
-  const owner = getOwner()
-  const done = new WeakSet<Node>()
   const visit = (value: any): any => {
     if (isNode(value)) {
-      if (!done.has(value) && value.tag !== 'raw') {
-        done.add(value)
-        runWithOwner(owner, () => untracked(() => dress(value, own(value))))
-      }
+      if (value.tag !== 'raw') untracked(() => share(value, own(value)))
       return value
     }
     if (Array.isArray(value)) return value.map(visit)
@@ -121,6 +119,9 @@ export const show = (when: () => any, render: () => any, otherwise?: () => any) 
   const on = computed(() => !!when())
   return computed(() => (on() ? untracked(render) : otherwise ? untracked(otherwise) : null))
 }
+
+/** 弹窗里应用给的一块，外面包一层：和弹窗里面一样宽，但不撑宽弹窗，弹窗的宽度由各项决定。`off` 时照常。 */
+export const fitted = (slot: () => any, off = false) => show(() => slot() != null, () => part({ __base: off ? {} : { width: 0, minWidth: '100%' } }, slot))
 
 /**
  * 应用给的一块内容（`footer`、`empty` 这样的属性）：第一次用到时建，留到组件销毁，

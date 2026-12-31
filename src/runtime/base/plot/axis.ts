@@ -4,6 +4,9 @@ import { computed, each, effect, equalsOf, FILL, host, part, show, signal, untra
 import { anchor, enlist, free, given, grownView, plotOf, settled, type ValueScale } from './context.ts'
 import { tickText, ticksOf } from './scale.ts'
 
+/** 图从左往右画：从右到左的页面里，刻度的排列也不镜像。 */
+const LTR = { __rtl: { flexDirection: 'row-reverse' } }
+
 /** 两头的文字超出图表多少，数值的范围就往里收多少。 */
 function insetsOf(heights: Map<number, number>, shares: Map<number, number>, height: number): [number, number] {
   let [top, bottom] = [0, 0]
@@ -72,7 +75,7 @@ export function PlotAxis(props: Props) {
     props, { __base: FILL, pointerEvents: 'none' },
     show(() => plot.sized() && given(props, 'line'), () =>
       part(
-        { __base: () => ({ position: 'absolute', flexDirection: direction(), justifyContent: grow(), ...(alongX() ? { left: 0, top: edge(), width: extent(), height: 0 } : { top: 0, left: edge(), height: extent(), width: 0 }) }) },
+        { __base: () => ({ position: 'absolute', flexDirection: direction(), justifyContent: grow(), ...(alongX() ? { left: 0, top: edge(), width: extent(), height: 0 } : { top: 0, left: edge(), height: extent(), width: 0, ...LTR }) }) },
         part({ class: () => props.lineClass, style: () => props.lineStyle, __base: free }),
       ),
     ),
@@ -81,7 +84,7 @@ export function PlotAxis(props: Props) {
         const i = untracked(item) as number
         return part(
           {
-            __base: () => (at(i) === null ? { display: 'none' } : { position: 'absolute', width: 0, height: 0, alignItems: 'center', flexDirection: direction(), justifyContent: grow(), ...(alongX() ? { left: at(i), top: edge() } : { top: at(i), left: edge() }) }),
+            __base: () => (at(i) === null ? { display: 'none' } : { position: 'absolute', width: 0, height: 0, alignItems: 'center', flexDirection: direction(), justifyContent: grow(), ...(alongX() ? { left: at(i), top: edge() } : { top: at(i), left: edge(), ...LTR }) }),
             __live: () => glide(i),
           },
           part({ class: () => props.tickClass, style: () => props.tickStyle, __base: free }),
@@ -95,9 +98,9 @@ export function PlotAxis(props: Props) {
         // 比两边的空档宽时，朝着图表里面多出来。
         const near = () => (at(i) ?? 0) <= extent() / 2 || (inside() && !alongX())
         return part(
-          { __base: () => ({ position: 'absolute', flexDirection: 'row', alignItems: 'stretch', ...anchored(i) }), __live: () => glide(i) },
+          { __base: () => ({ position: 'absolute', flexDirection: 'row', alignItems: 'stretch', ...LTR, ...anchored(i) }), __live: () => glide(i) },
           part(
-            { __base: () => ({ ...(alongX() ? { flexGrow: '1', flexShrink: '1', flexBasis: '0%', minWidth: 0, flexDirection: 'row' } : { ...free, flexDirection: 'column' }), justifyContent: near() ? 'flex-start' : 'flex-end' }) },
+            { __base: () => ({ ...(alongX() ? { flexGrow: '1', flexShrink: '1', flexBasis: '0%', minWidth: 0, flexDirection: 'row', ...LTR } : { ...free, flexDirection: 'column' }), justifyContent: near() ? 'flex-start' : 'flex-end' }) },
             part(
               {
                 __base: () => ({ ...free, ...(alongX() ? { marginLeft: 'auto', marginRight: 'auto' } : inside() ? { marginTop: 'auto' } : { marginTop: 'auto', marginBottom: 'auto' }) }),

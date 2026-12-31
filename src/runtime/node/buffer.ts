@@ -4,9 +4,38 @@ import { atob as decode, base64Decode, base64Encode, btoa as encode, bytesOf, ut
 
 export type Encoding = 'utf8' | 'utf-8' | 'hex' | 'base64' | 'base64url' | 'latin1' | 'binary' | 'ascii' | 'utf16le' | 'ucs2'
 
+const words = (text: string) => text.split(' ')
+/** 官方认的写法，都换成下面 `switch` 里的名字。 */
+const NAMES = new Map(([
+  ['utf8', words('utf8 utf-8 unicode-1-1-utf8')], ['hex', ['hex']], ['base64', ['base64']], ['base64url', ['base64url']],
+  ['latin1', words('latin1 binary cp819 csisolatin1 ibm819 iso-8859-1 iso-ir-100 iso8859-1 iso88591 iso_8859-1 iso_8859-1:1987 l1')],
+  ['ascii', words('ascii us-ascii ansi_x3.4-1968')], ['windows-1252', words('windows-1252 cp1252 x-cp1252')],
+  ['utf16le', words('utf16le utf-16le utf16 utf-16 ucs2 ucs-2')], ['utf16be', words('utf16be utf-16be')],
+] as [string, string[]][]).flatMap(([name, list]) => list.map((x): [string, string] => [x, name])))
+const named = (encoding: any): string => {
+  const name = NAMES.get(String(encoding).trim().toLowerCase())
+  if (!name) throw new TypeError(`Unknown encoding: ${encoding}`)
+  return name
+}
+/** Windows-1252 里 0x80–0x9f 对应的字；没有对应的五个照原样。 */
+const CP1252 = Array.from('€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ')
+/** 参数超出范围：和 Node 同一个 `code`。 */
+export const outOfRange = (message: string) => Object.assign(new RangeError(message), { code: 'ERR_OUT_OF_RANGE' })
+/** 官方一次最多分配 1 GB。 */
+const allocate = (size: number) => {
+  if (size > 2 ** 30) throw outOfRange(`Buffer：${size} 字节超过 1 GB`)
+  return new Buffer(size)
+}
+const units = (text: string, byte: (unit: number, i: number) => number) => {
+  const out = new Uint8Array(text.length)
+  for (let i = 0; i < text.length; i++) out[i] = byte(text.charCodeAt(i), i)
+  return out
+}
+
 function encodeText(text: string, encoding: string = 'utf8'): Uint8Array {
-  switch (encoding.toLowerCase()) {
-    case 'utf8': case 'utf-8': return utf8Encode(text)
+  const name = named(encoding)
+  switch (name) {
+    case 'utf8': return utf8Encode(text)
     case 'hex': {
       const out = new Uint8Array(text.length >> 1)
       for (let i = 0; i < out.length; i++) {
@@ -16,37 +45,49 @@ function encodeText(text: string, encoding: string = 'utf8'): Uint8Array {
       }
       return out
     }
-    case 'base64': case 'base64url': return base64Decode(text.replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/]/g, ''))
-    case 'latin1': case 'binary': case 'ascii': return Uint8Array.from(text, (c) => c.charCodeAt(0) & 255)
-    case 'utf16le': case 'ucs2': case 'utf-16le': {
+    case 'base64': case 'base64url': {
+      const clean = text.replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/]/g, '')
+      // 末尾多出的一个字凑不成一个字节，和 Node 一样不要。
+      return base64Decode(clean.length % 4 === 1 ? clean.slice(0, -1) : clean)
+    }
+    // 一个 UTF-16 单元一个字节。
+    case 'latin1': case 'ascii': return units(text, (unit) => unit & 255)
+    case 'windows-1252': return units(text, (unit, i) => (CP1252.includes(text[i]) ? 128 + CP1252.indexOf(text[i]) : unit & 255))
+    default: {
       const out = new Uint8Array(text.length * 2)
-      for (let i = 0; i < text.length; i++) out.set([text.charCodeAt(i) & 255, text.charCodeAt(i) >> 8], i * 2)
+      const view = new DataView(out.buffer)
+      for (let i = 0; i < text.length; i++) view.setUint16(i * 2, text.charCodeAt(i), name === 'utf16le')
       return out
     }
-    default: throw new TypeError(`Unknown encoding: ${encoding}`)
   }
 }
 export function decodeText(bytes: Uint8Array, encoding: string = 'utf8'): string {
-  switch (encoding.toLowerCase()) {
-    case 'utf8': case 'utf-8': return utf8Decode(bytes)
+  const name = named(encoding)
+  switch (name) {
+    case 'utf8': return utf8Decode(bytes)
     case 'hex': return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
     case 'base64': return base64Encode(bytes)
     case 'base64url': return base64Encode(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-    case 'latin1': case 'binary': return Array.from(bytes, (b) => String.fromCharCode(b)).join('')
+    case 'windows-1252': return Array.from(bytes, (b) => CP1252[b - 128] ?? String.fromCharCode(b)).join('')
+    case 'latin1': return Array.from(bytes, (b) => String.fromCharCode(b)).join('')
     case 'ascii': return Array.from(bytes, (b) => String.fromCharCode(b & 127)).join('')
-    case 'utf16le': case 'ucs2': case 'utf-16le': {
+    default: {
+      const high = name === 'utf16le' ? 1 : 0
       let out = ''
-      for (let i = 0; i + 1 < bytes.length; i += 2) out += String.fromCharCode(bytes[i] | (bytes[i + 1] << 8))
+      for (let i = 0; i + 1 < bytes.length; i += 2) out += String.fromCharCode(bytes[i + 1 - high] | (bytes[i + high] << 8))
       return out
     }
-    default: throw new TypeError(`Unknown encoding: ${encoding}`)
   }
 }
 
 export class Buffer extends Uint8Array {
   static from(value: any, encoding?: any, length?: number): any {
     if (typeof value === 'string') return Buffer.wrap(encodeText(value, encoding))
-    if (Object.prototype.toString.call(value) === '[object ArrayBuffer]') return new Buffer(value, encoding, length)
+    if (Object.prototype.toString.call(value) === '[object ArrayBuffer]') {
+      // 长度超出末尾时到末尾为止。
+      const at = Math.trunc(Number(encoding)) || 0
+      return new Buffer(value, at, length === undefined ? undefined : Math.max(0, Math.min(Math.trunc(Number(length)) || 0, value.byteLength - at)))
+    }
     if (value && value.type === 'Buffer' && Array.isArray(value.data)) return Buffer.wrap(Uint8Array.from(value.data))
     return Buffer.wrap(ArrayBuffer.isView(value) ? bytesOf(value).slice() : Uint8Array.from(value as any))
   }
@@ -54,14 +95,14 @@ export class Buffer extends Uint8Array {
     return new Buffer(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength)
   }
   static alloc(size: number, fill?: any, encoding?: string) {
-    const out = new Buffer(size)
+    const out = allocate(size)
     if (fill !== undefined && fill !== 0) out.fill(fill, 0, size, encoding)
     return out
   }
-  static allocUnsafe = (size: number) => new Buffer(size)
-  static allocUnsafeSlow = (size: number) => new Buffer(size)
+  static allocUnsafe = (size: number) => allocate(size)
+  static allocUnsafeSlow = (size: number) => allocate(size)
   static isBuffer = (value: any): value is Buffer => value instanceof Buffer
-  static isEncoding = (name: any) => /^(utf-?8|hex|base64(url)?|latin1|binary|ascii|utf-?16le|ucs2)$/i.test(String(name))
+  static isEncoding = (name: any) => NAMES.has(String(name).trim().toLowerCase())
   static byteLength = (value: any, encoding?: string) => (typeof value === 'string' ? encodeText(value, encoding).length : value.byteLength)
   static concat(list: Uint8Array[], total = list.reduce((n, b) => n + b.length, 0)) {
     const out = new Buffer(total)
@@ -77,13 +118,17 @@ export class Buffer extends Uint8Array {
     for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1
     return Math.sign(a.length - b.length)
   }
-  toString(encoding?: string, start = 0, end = this.length) { return decodeText(this.subarray(start, end) as Uint8Array, encoding) }
+  /** 负的位置当 0，不从末尾数。 */
+  toString(encoding?: string, start = 0, end = this.length) { return decodeText(this.subarray(Math.max(0, start), Math.max(0, end)) as Uint8Array, encoding) }
   toJSON() { return { type: 'Buffer', data: Array.from(this) } }
   equals(other: Uint8Array) { return Buffer.compare(this, other) === 0 }
   compare(other: Uint8Array) { return Buffer.compare(this, other) }
-  copy(target: Uint8Array, at = 0, start = 0, end = this.length) {
-    const part = this.subarray(start, Math.min(end, start + target.length - at))
-    target.set(part, at)
+  copy(target: ArrayBufferView, at = 0, start = 0, end = this.length) {
+    if (start > this.length) throw new RangeError('The value of "sourceStart" is out of range')
+    const to = bytesOf(target)
+    if (start >= end || at >= to.length) return 0
+    const part = this.subarray(start, Math.min(end, start + to.length - at))
+    to.set(part, at)
     return part.length
   }
   write(text: string, offset = 0, length?: any, encoding?: string) {
@@ -94,7 +139,7 @@ export class Buffer extends Uint8Array {
   }
   fill(value: any, start = 0, end = this.length, encoding?: string): any {
     if (typeof value === 'number') return super.fill(value, start, end)
-    const bytes = typeof value === 'string' ? encodeText(value, encoding) : value
+    const bytes = typeof value === 'string' ? encodeText(value, encoding) : ArrayBuffer.isView(value) || Object.prototype.toString.call(value) === '[object ArrayBuffer]' ? bytesOf(value) : value
     if (!bytes.length) return super.fill(0, start, end)
     for (let i = start; i < end; i++) this[i] = bytes[(i - start) % bytes.length]
     return this

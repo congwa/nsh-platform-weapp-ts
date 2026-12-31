@@ -5,8 +5,9 @@ export interface Style { fg?: Color; bg?: Color; bold?: boolean; dim?: boolean; 
 export type Color = number | [number, number, number]
 interface Cell { ch: string; style: Style; /** 0 是宽字符的后一半。 */ width: 0 | 1 | 2 }
 type Row = Cell[]
-export interface Run { text: string; style: Style; at: number }
-interface Saved { x: number; y: number; style: Style }
+/** 从第几列起，占几列。 */
+export interface Run { text: string; style: Style; at: number; width: number }
+interface Saved { x: number; y: number; style: Style; /** G0、G1 是不是线框字符集。 */ boxes: boolean[]; /** 正在用哪一个。 */ set: number }
 export type VtEvent = { type: 'bell' } | { type: 'title'; title: string } | { type: 'reply'; data: string }
 
 const PLAIN: Style = {}
@@ -15,11 +16,19 @@ const blankCell = (style: Style): Cell => ({ ch: ' ', style: style.bg === undefi
 const blankRow = (cols: number, style: Style): Row => Array.from({ length: cols }, () => blankCell(style))
 const isBlank = (row: Row) => row.every((c) => c.ch === ' ' && c.style.bg === undefined)
 
-const COMBINING = /^[\u0300-\u036f\u0483-\u0489\u0591-\u05bd\u0610-\u061a\u064b-\u065f\u20d0-\u20ff\ufe00-\ufe0f\u200b-\u200f\u3099\u309a]$/
+/** 加在前一个字上的：声调、元音符号、变体选择符、零宽连接符。 */
+const MARKS = /^[\p{Mn}\p{Me}\u200c\u200d]$/u
+/** 拆开写的韩文：元音、韵尾接在前面的字母后面。 */
+const [VOWEL, FINAL] = [/^[\u1160-\u11a7\ud7b0-\ud7c6]$/, /^[\u11a8-\u11ff\ud7cb-\ud7fb]$/]
+/** 不占地方、也不属于哪个字的：零宽空格、文字方向。 */
+const INVISIBLE = /^[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]$/
+/** 一个字上的记号最多留这么长。 */
+const LONGEST_MARKED = 32
+const joins = (text: string, mark: string) => MARKS.test(mark) || (VOWEL.test(mark) && /[\u1100-\u11a7\ua960-\ua97c\uac00-\ud7c6]$/.test(text)) || (FINAL.test(mark) && /[\u1160-\u11ff\uac00-\ud7fb]$/.test(text))
 export function widthOf(ch: string): 0 | 1 | 2 {
   const c = ch.codePointAt(0)
   if (c < 0x300) return 1
-  if (COMBINING.test(ch)) return 0
+  if (MARKS.test(ch) || INVISIBLE.test(ch) || VOWEL.test(ch) || FINAL.test(ch)) return 0
   if (
     (c >= 0x1100 && c <= 0x115f) || c === 0x2329 || c === 0x232a || (c >= 0x2e80 && c <= 0x303e) || (c >= 0x3041 && c <= 0xa4cf) || (c >= 0xa960 && c <= 0xa97f) ||
     (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe6f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6) ||
@@ -45,10 +54,12 @@ export class Vt {
   /** 最后一列写满了，下一个字才换行。 */
   private wrapping = false
   private style: Style = PLAIN
-  private saved: Saved = { x: 0, y: 0, style: PLAIN }
+  private saved: Saved = { x: 0, y: 0, style: PLAIN, boxes: [false, false], set: 0 }
   private top = 0
   private bottom: number
   cursorVisible = true
+  /** 上一个打出来的字，`CSI b` 重复它。 */
+  private last = ''
   private autoWrap = true
   applicationCursor = false
   bracketedPaste = false
@@ -84,8 +95,10 @@ export class Vt {
       const cell = row[x]
       if (!cell.width) continue
       const last = out[out.length - 1]
-      if (last && last.style === cell.style && !wide && cell.width === 1) last.text += cell.ch
-      else out.push({ text: cell.ch, style: cell.style, at: x })
+      if (last && last.style === cell.style && !wide && cell.width === 1) {
+        last.text += cell.ch
+        last.width++
+      } else out.push({ text: cell.ch, style: cell.style, at: x, width: cell.width })
       wide = cell.width === 2
     }
     return out
@@ -159,6 +172,9 @@ export class Vt {
     this.y = Math.min(Math.max(0, y), this.rows - 1)
     this.wrapping = false
   }
+  /** 往上、往下 `n` 行：在滚动区里面时不出它的边。 */
+  private up(n: number) { return Math.max(this.y - n, this.y >= this.top ? this.top : 0) }
+  private down(n: number) { return Math.min(this.y + n, this.y <= this.bottom ? this.bottom : this.rows - 1) }
   /** 改到宽字符的一半时，另一半也清掉。 */
   private split(row: Row, x: number) {
     if (x > 0 && x < row.length && row[x].width === 0) {
@@ -181,7 +197,11 @@ export class Vt {
       const row = this.screen[this.y]
       let x = this.wrapping ? this.x : this.x - 1
       if (x >= 0 && !row[x].width) x--
-      if (x >= 0) row[x] = { ...row[x], ch: row[x].ch + ch }
+      if (x < 0) return
+      const cell = row[x]
+      // 表情的变体选择符、键帽会把一列的字画成两列宽：不要，留着程序算好的宽度。
+      if (cell.width === 1 && (ch === '\ufe0f' || ch === '\u20e3')) return
+      if (cell.ch.length < LONGEST_MARKED && joins(cell.ch, ch)) row[x] = { ...cell, ch: cell.ch + ch }
       return
     }
     if (this.wrapping && this.autoWrap) {
@@ -198,30 +218,30 @@ export class Vt {
     this.split(row, Math.min(this.cols, this.x + width))
     row[this.x] = { ch, style: this.style, width: this.cols > 1 ? width : 1 }
     if (width === 2 && this.cols > 1) row[this.x + 1] = { ch: '', style: this.style, width: 0 }
+    this.last = ch
     this.x += width
     if (this.x >= this.cols) {
       this.x = this.cols - 1
       this.wrapping = this.autoWrap
     } else this.wrapping = false
   }
-  private save() { this.saved = { x: this.x, y: this.y, style: this.style } }
-  private restore() {
-    this.goto(this.saved.x, this.saved.y)
-    this.style = this.saved.style
+  private cursor(): Saved { return { x: this.x, y: this.y, style: this.style, boxes: [...this.boxes], set: this.set } }
+  private restore({ x, y, style, boxes, set }: Saved) {
+    this.goto(x, y)
+    this.style = style
+    this.boxes = [...boxes]
+    this.set = set
   }
   private alternate(on: boolean, cursor: boolean) {
     if (on === !!this.primary) return
     if (on) {
-      this.primary = { screen: this.screen, saved: { x: this.x, y: this.y, style: this.style } }
+      this.primary = { screen: this.screen, saved: this.cursor() }
       this.screen = Array.from({ length: this.rows }, () => blankRow(this.cols, PLAIN))
     } else {
       const { screen, saved } = this.primary
       this.screen = screen
       this.primary = null
-      if (cursor) {
-        this.goto(saved.x, saved.y)
-        this.style = saved.style
-      }
+      if (cursor) this.restore(saved)
     }
     Object.assign(this, { top: 0, bottom: this.rows - 1, wrapping: false })
   }
@@ -282,14 +302,19 @@ export class Vt {
     if (mark) return
     const row = this.screen[this.y]
     switch (action) {
-      case 'A': return this.goto(this.x, this.y - n)
-      case 'B': case 'e': return this.goto(this.x, this.y + n)
+      case 'A': return this.goto(this.x, this.up(n))
+      case 'B': return this.goto(this.x, this.down(n))
+      // 和 `B` 不同，指的是屏幕上的位置，滚动区拦不住。
+      case 'e': return this.goto(this.x, this.y + n)
       case 'C': case 'a': return this.goto(this.x + n, this.y)
       case 'D': return this.goto(this.x - n, this.y)
-      case 'E': return this.goto(0, this.y + n)
-      case 'F': return this.goto(0, this.y - n)
+      case 'E': return this.goto(0, this.down(n))
+      case 'F': return this.goto(0, this.up(n))
       case 'G': case '`': return this.goto(n - 1, this.y)
       case 'd': return this.goto(this.x, n - 1)
+      // 制表位每 8 列一个：往后、往前 `n` 个。
+      case 'I': return this.goto((Math.floor(this.x / 8) + n) * 8, this.y)
+      case 'Z': return this.goto((Math.ceil(this.x / 8) - n) * 8, this.y)
       case 'H': case 'f': return this.goto(arg(1) - 1, n - 1)
       case 'J': {
         const kind = arg(0, 0)
@@ -307,6 +332,9 @@ export class Vt {
         const kind = arg(0, 0)
         return this.erase(this.y, kind === 0 ? this.x : 0, kind === 1 ? this.x + 1 : this.cols)
       }
+      case 'b':
+        for (let i = this.last ? Math.min(n, this.cols * this.rows) : 0; i > 0; i--) this.print(this.last)
+        return
       case 'X': return this.erase(this.y, this.x, this.x + n)
       case '@': case 'P': {
         const count = Math.min(n, this.cols - this.x)
@@ -325,6 +353,7 @@ export class Vt {
       }
       case 'L': case 'M': {
         if (this.y < this.top || this.y > this.bottom) return
+        this.x = 0
         this.wrapping = false
         for (let i = 0; i < Math.min(n, this.bottom - this.y + 1); i++) {
           this.screen.splice(action === 'L' ? this.bottom : this.y, 1)
@@ -346,13 +375,13 @@ export class Vt {
         else if (arg(0, 0) === 5) this.events.push({ type: 'reply', data: '\x1b[0n' })
         return
       case 'c': if (!arg(0, 0)) this.events.push({ type: 'reply', data: '\x1b[?1;2c' }); return
-      case 's': return this.save()
-      case 'u': return this.restore()
+      case 's': return void (this.saved = this.cursor())
+      case 'u': return this.restore(this.saved)
     }
   }
   private escape(byte: string) {
-    if (byte === '7') this.save()
-    else if (byte === '8') this.restore()
+    if (byte === '7') this.saved = this.cursor()
+    else if (byte === '8') this.restore(this.saved)
     else if (byte === 'D') this.linefeed()
     else if (byte === 'E') {
       this.x = 0

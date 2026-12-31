@@ -21,6 +21,7 @@ async function keys(text: string) {
 }
 
 // 在标题和一段文字之间新起一段再打字。每一条的结果都来自官方 nsh 0.11.0 的网页版：同样的按键，再读 Markdown。
+// 图片那条除外：0.11.0 之后图片默认自成一段，按官方主干的源码写。
 const cases: [string, string][] = JSON.parse(readFileSync(path.join(import.meta.dirname, 'typing.json'), 'utf8'))
 for (let part = 0; part < 4; part++) {
   test(`富文本：打字、回车、退格的结果和官方一致（${part + 1}/4）`, { ...skip, timeout: 60000 }, async () => {

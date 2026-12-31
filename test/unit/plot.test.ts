@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './setup.ts'
 import { flowLayout, type FlowLink, type FlowOptions } from '../../src/runtime/base/plot/sankey-layout.ts'
-import { align, bandOf, extent, linearMap, pointMap } from '../../src/runtime/base/plot/scale.ts'
+import { slicesOf } from '../../src/runtime/base/plot/round.ts'
+import { align, bandOf, extent, linearMap, pointMap, shades, ticksOf, tickText } from '../../src/runtime/base/plot/scale.ts'
 import { childrenOf, grow, squarify, treemapLayout, type TreemapOptions } from '../../src/runtime/base/plot/treemap-layout.ts'
 
 let seed = 11
@@ -16,6 +17,28 @@ test('比例尺：反着写的值域、反向的轴、只有一个值', () => {
   assert.deepEqual([linearMap([5, 5], [0, 100]).tick(5), linearMap([0, 1], [0, 100]).tick(NaN)], [50, NaN])
   assert.deepEqual([pointMap(3, [0, 100]).ticks(3, null), pointMap(1, [0, 100]).tick(0)], [[0, 50, 100], 50])
   assert.deepEqual([extent([3, NaN, -1, 2]), extent([NaN])], [[-1, 3], null])
+})
+
+test('刻度：应用给的几个值写出来不能一样，最多六位', () => {
+  const texts = (values: number[]) => {
+    const { digits } = ticksOf(linearMap([0, 100], [0, 100]), 0, 5, values)
+    return values.map((v) => tickText(v, digits))
+  }
+  assert.deepEqual(texts([0, 50, 100]), ['0', '50', '100'])
+  assert.deepEqual(texts([1, 1.25, 1.5]), ['1.0', '1.3', '1.5'])
+  assert.deepEqual(texts([1, 1.02, 1.04]), ['1.00', '1.02', '1.04'])
+})
+
+test('颜色比例尺：反着写的值域，两头的颜色对调', () => {
+  const scale = (domain: number[], values: number[]) => shades({ domain, range: ['#ff0000', '#0000ff'] }, values, null)
+  assert.deepEqual(scale([0, 10], [0, 3, 10]), [...scale([10, 0], [10, 7, 0])!])
+})
+
+test('饼图：最后一块停在终点，数很大也分得开', () => {
+  const end = 2 * Math.PI
+  assert.equal(slicesOf([0.1, 0.2, 0.3, 0.7], 0, end).at(-1)!.end, end)
+  const huge = slicesOf([1e308, 1e308, 1e308], 0, end)
+  huge.forEach((s, i) => near(s.end, (end * (i + 1)) / 3, '大数'))
 })
 
 test('比例尺：带子的位置，反向时从尾部开始', () => {
@@ -115,4 +138,42 @@ test('矩形树图：分组求和、写错的行、间距和标题', () => {
   assert.deepEqual([gap(of(0), of(1)), gap(of(2), of(3)), nested[0].last, childrenOf(nested, 0).length], [3, 1, 2, 2])
   const banded = (...values: number[]) => treemapLayout(grow(['g', 'h', 'a', 'b', 'c'], ['', '', 'g', 'g', 'h'], [0, 0, ...values]), { ...options, width: 400, height: 200, top: [20] }).filter((n) => n.depth === 0).map((n) => n.header)
   assert.deepEqual([banded(30, 30, 40), banded(60, 60, 1)], [[20, 20], [0, 0]])
+})
+
+test('图表：很大、很小的数不出错，按各占多少排', () => {
+  for (const [lo, hi] of [[-3e-308, 3e-308], [0, 5e-324], [0, 1e-310], [-1.7e308, 1.7e308]]) assert.deepEqual(ticksOf(linearMap([lo, hi], [0, 100]), 0, 10), { values: [], digits: 0 }, `${lo} ${hi}`)
+  const small = ticksOf(linearMap([0, 1e-300], [0, 100]), 0, 10)
+  assert.equal(small.values.length, 11)
+  assert.doesNotThrow(() => small.values.map((v) => tickText(v, small.digits)))
+  for (const extent of [[0, 1.7e308], [-1.7e308, 1.7e308], [0, 1e-320]] as [number, number][])
+    for (const most of [1, 5, 10]) {
+      const [a] = align(extent, [0, 1], most) || []
+      if (a) assert.ok(Number.isFinite(a.domain[1] - a.domain[0]) && a.step > 0)
+    }
+  assert.equal(align([0, 1.7e308], [0, 1], 5), null)
+
+  const flows = (unit: number) => flow(6, [[0, 3, 3 * unit], [0, 4, unit], [1, 3, 2 * unit], [2, 4, 4 * unit], [3, 5, 5 * unit], [4, 5, 0.5 * unit]], { width: 400, height: 300 }) as any
+  const plain = flows(1)
+  for (const unit of [1e39, 1e300, 1e-60, 1e-300, 1e-310]) flows(unit).nodes.forEach((n: any, i: number) => {
+    near(n.y0, plain.nodes[i].y0, `${unit}`)
+    near(n.y1, plain.nodes[i].y1, `${unit}`)
+  })
+  const crowded: [number, number, number][] = []
+  for (let i = 0; i < 64; i++) crowded.push([i, 64 + ((i * 7) % 32), Number.MAX_VALUE / (1 + (i % 5))], [64 + (i % 32), 96 + ((i * 5) % 48), 1e-3 * i])
+  const { nodes, links } = flow(144, crowded, { width: 400, height: 300 }) as any
+  for (const x of [...nodes, ...links]) assert.ok(Number.isFinite(x.y0) && Number.isFinite(x.y1))
+})
+
+test('矩形树图：数值悬殊、嵌套很深也画得出来', () => {
+  for (const values of [[1e308, 1e-100, 1e-100], [1e-100, 1e-100, 1e308], [1e308, 1e-100, 1e308, 1e-100, 1e-100]])
+    for (const [w, h] of [[600, 400], [400, 600]]) assert.ok(squarify(values, [0, 0, w, h], 1).flat().every(Number.isFinite))
+  const options: TreemapOptions = { width: 100, height: 50, ratio: 1, byValue: true, inner: [], outer: [], top: [] }
+  assert.equal(treemapLayout(grow(['a', 'b', 'c'], ['', '', ''], [1e308, 1e-100, 1e-100]), options).length, 1)
+  assert.equal(grow(['a', 'b', 'c'], ['', 'a', 'a'], [0, 1.7e308, 1.7e308]).value[0], Number.MAX_VALUE)
+
+  const deep = 50000
+  const tree = grow(Array.from({ length: deep }, (_, i) => String(i)), Array.from({ length: deep }, (_, i) => (i ? String(i - 1) : '')), Array.from({ length: deep }, (_, i) => (i === deep - 1 ? 3 : 0)))
+  assert.ok(tree.value.every((v) => v === 3))
+  const all = treemapLayout(tree, options)
+  assert.deepEqual([all.length, all[62].group, all[63].group], [64, true, false])
 })

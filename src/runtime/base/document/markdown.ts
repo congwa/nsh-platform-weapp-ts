@@ -18,14 +18,12 @@ import { math } from 'micromark-extension-math'
 import { mdxExpression } from 'micromark-extension-mdx-expression'
 import { mdxJsx } from 'micromark-extension-mdx-jsx'
 
-import { endUrls, markEmphasis, stripMarks } from './cjk.ts'
+import { besideCjk, stripMarks } from './cjk.ts'
 import { isContainer, splitContainers, type Segment } from './container.ts'
 import { htmlBlocks, htmlInlines, isElement, openingAlign } from './html.ts'
 import { rewriteTex } from './latex.ts'
-import { alignAll, append, applyPatterns, blocksText, inlineText, isWrap, pushText, Slugger, withoutLinksAndImages, type Alert, type Align, type Block, type Cell, type Custom, type Document, type Footnote, type Inline, type Item, type Reading } from './model.ts'
+import { alignAll, append, applyPatterns, blocksText, DEPTH, fillRow, inlineText, isWrap, pushText, Slugger, withoutLinksAndImages, type Alert, type Align, type Block, type Cell, type Custom, type Document, type Footnote, type Inline, type Item, type Reading } from './model.ts'
 import { repairStreaming } from './streaming.ts'
-
-const DEPTH = 32
 
 // 语法 ------------------------------------------------------------------------
 
@@ -117,6 +115,13 @@ const TREE: FromMarkdown = {
   },
 } as FromMarkdown
 
+/** 开头的 `---` 或 `+++` 后面有没有同样的一行收尾。没有时它只是一条分隔线，解析库会把后面的列表读成文字。 */
+const hasFront = (source: string) => {
+  const [first, ...rest] = source.replace(/^\ufeff/, '').split(/\r\n?|\n/)
+  const fence = first.trimEnd()
+  return (fence === '---' || fence === '+++') && rest.some((line) => line.trimEnd() === fence)
+}
+
 function tree(reading: Reading, source: string, first: boolean, mdx = reading.options.mdx): any {
   const { options } = reading
   try {
@@ -124,7 +129,7 @@ function tree(reading: Reading, source: string, first: boolean, mdx = reading.op
       extensions: [
         gfmAutolinkLiteral(), gfmFootnote(), gfmStrikethrough({ singleTilde: false }), gfmTable(), gfmTaskListItem(),
         ...(options.math ? [mathSyntax()] : []),
-        ...(options.frontmatter && first ? [frontmatter(['yaml', 'toml'])] : []),
+        ...(options.frontmatter && first && hasFront(source) ? [frontmatter(['yaml', 'toml'])] : []),
         ...(mdx ? [mdxJsx(), mdxExpression(), { disable: { null: ['autolink', 'codeIndented', 'htmlFlow', 'htmlText'] } }] : []),
       ],
       mdastExtensions: [gfmFootnoteFromMarkdown(), gfmTableFromMarkdown(), ...(mdx ? [mdxJsxFromMarkdown(), mdxExpressionFromMarkdown()] : []), TREE],
@@ -135,9 +140,13 @@ function tree(reading: Reading, source: string, first: boolean, mdx = reading.op
     throw error
   }
 }
-/** 标准的 GFM 语法树，不做本项目的那些改动。富文本编辑器用。 */
-export const gfmTree = (source: string): any =>
-  fromMarkdown(source, { extensions: [gfmAutolinkLiteral(), gfmFootnote(), gfmStrikethrough(), gfmTable(), gfmTaskListItem()], mdastExtensions: [gfmFootnoteFromMarkdown(), gfmTableFromMarkdown(), TREE] })
+/** GitHub 的 Markdown 语法树；中文旁边的强调和网址、单个波浪线和上面读得一样。富文本编辑器用。 */
+export function gfmTree(text: string): any {
+  const source = besideCjk(text)
+  const root = fromMarkdown(source, { extensions: [gfmAutolinkLiteral(), gfmFootnote(), gfmStrikethrough({ singleTilde: false }), gfmTable(), gfmTaskListItem()], mdastExtensions: [gfmFootnoteFromMarkdown(), gfmTableFromMarkdown(), TREE] })
+  if (source !== text) clean(root)
+  return root
+}
 
 /** 从前往后走一遍。不用递归：嵌套几千层也不会爆栈。 */
 export function walk(nodes: any[], visit: (node: any) => void) {
@@ -158,11 +167,13 @@ export const plainText = (nodes: any[]) => {
 const clean = (root: any) => walk([root], (node) => {
   for (const key of ['value', 'url', 'title', 'alt', 'lang', 'meta', 'identifier', 'label']) if (typeof node[key] === 'string') node[key] = stripMarks(node[key])
   for (const a of node.attributes || []) if (typeof a.value === 'string') a.value = stripMarks(a.value)
+  // 只有记号的文字去掉记号后是空的。
+  if (node.children) node.children = node.children.filter((n: any) => n.type !== 'text' || stripMarks(n.value))
 })
 
 interface Tree { source: string; root: any }
 function parseTree(reading: Reading, text: string, first: boolean): Tree {
-  const source = markEmphasis(reading.options.mdx ? text : endUrls(text))
+  const source = besideCjk(text, !reading.options.mdx)
   const root = tree(reading, source, first)
   if (source !== text) clean(root)
   return { source, root }
@@ -243,8 +254,12 @@ class Converter {
   segments(segments: Segment[], trees: Tree[]): Block[] {
     const out: Block[] = []
     for (const s of segments) {
-      if (isContainer(s)) out.push({ type: 'custom', name: s.name, attributes: s.attributes, text: '', children: this.segments(s.children, trees) })
-      else {
+      if (isContainer(s)) {
+        this.depth++
+        const children = this.segments(s.children, trees)
+        this.depth--
+        out.push({ type: 'custom', name: s.name, attributes: s.attributes, text: '', children })
+      } else {
         const { source, root } = trees.shift()
         this.source = source
         out.push(...this.blocks(root.children))
@@ -350,7 +365,8 @@ class Converter {
       case 'math': return void out.push({ type: 'math', tex: node.value })
       case 'html':
         if (options.html && this.isTag(node.value)) out.push(...htmlBlocks(this.reading, node.value))
-        else if (options.html && this.depth < DEPTH) out.push(...readMarkdown(this.reading, '\\' + node.value.trimStart()).blocks)
+        // 它后面的行按 Markdown 读，里面可能又有这样的一行：层数接着算。
+        else if (options.html && this.depth < DEPTH) out.push(...readMarkdown(this.reading, '\\' + node.value.trimStart(), this.depth).blocks)
         else out.push({ type: 'paragraph', content: literalLines(node.value) })
         return
       case 'thematicBreak': return void out.push({ type: 'rule' })
@@ -384,7 +400,7 @@ class Converter {
     const [head = [], ...rows]: Cell[][] = node.children.map(row)
     return {
       type: 'table', align: (node.align || []).map((a: Align | null) => a || 'none'), head,
-      rows: rows.map((r) => Array.from({ length: head.length }, (_, i) => r[i] || { content: [] })),
+      rows: rows.map((r) => fillRow(r.slice(0, head.length), head.length)),
     }
   }
   jsx(node: any): Custom {
@@ -478,11 +494,12 @@ class Converter {
   }
 }
 
-export function readMarkdown(reading: Reading, source: string): Document {
+/** @param depth 这段源码自己在第几层 */
+export function readMarkdown(reading: Reading, source: string, depth = 0): Document {
   source = source.replace(/\r\n?/g, '\n')
   if (reading.options.streaming) source = repairStreaming(source)
   if (reading.options.math) source = rewriteTex(source)
-  const segments = reading.extensions.some((e) => e.container) ? splitContainers(source, reading) : [{ from: 0, to: source.length }]
+  const segments = reading.extensions.some((e) => e.container) ? splitContainers(source, reading, depth) : [{ from: 0, to: source.length }]
   const ranges: { from: number; to: number }[] = []
   const flat = (list: Segment[]) => list.forEach((s) => (isContainer(s) ? flat(s.children) : ranges.push(s)))
   flat(segments)
@@ -493,6 +510,7 @@ export function readMarkdown(reading: Reading, source: string): Document {
     if (definitions) trees = ranges.map((r) => parseTree(reading, `${source.slice(r.from, r.to)}\n\n${definitions}`, r.from === 0))
   }
   const converter = new Converter(reading, trees)
+  converter.depth = depth
   const blocks = converter.segments(segments, trees)
   return { blocks, footnotes: converter.footnotes() }
 }

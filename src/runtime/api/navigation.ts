@@ -1,6 +1,6 @@
 // `NavStack`、`NavPage`、`Dialog`：语义与官方 `browser/navigation.js` 一致。
 
-import { batch, cleanup, computed, effect, renderEffect, signal, untracked, type Accessor, type Signal } from '../core/reactive.ts'
+import { batch, cleanup, computed, context, effect, renderEffect, signal, untracked, type Accessor, type Signal } from '../core/reactive.ts'
 import { Node } from '../core/node.ts'
 import { bindProp, cond, each, element, insert, insertInto, prop, spread } from '../core/rt.ts'
 import { reduceMotion, safeArea, windowSize } from '../core/env.ts'
@@ -129,14 +129,20 @@ export function NavPage(props: any): Node {
       return item
     })
   })
-  insert(node, [headerBar(props, fill), header, () => props.children])
+  const outer = barred()
+  const inner = () => outer() || hasBar(props)
+  insert(node, [headerBar(props, fill, outer), header, barred.Provider({ value: inner, get children() { return props.children } })])
   return node
 }
+/** 外面的页面已经有一行标题：它让开了状态栏，里面导航栈的标题不用再让。 */
+const barred = context<() => boolean>(() => false)
+const hasBar = (props: any) => props.headerVisible !== false && ['headerLeft', 'headerTitle', 'headerRight'].some((key) => given(props[key]))
 
 /** 微信的导航栏只有两样能改：底色，和黑或白的文字。 */
 function barLook({ headerStyle, headerClass }: any): [string, string] | null {
   themeVersion()
   colorScheme()
+  windowSize()
   const sheet: Sheet = {}
   const rules = parseClasses(typeof headerClass === 'string' ? headerClass : '')
   const scope = { env, states: 0, place: 0, data: null, group: () => null, container: () => null }
@@ -155,10 +161,10 @@ function barLook({ headerStyle, headerClass }: any): [string, string] | null {
 
 const given = (content: any) => content !== null && content !== undefined && content !== false
 /** 微信的导航栏放不进别的内容：`headerLeft`、`headerTitle`、`headerRight` 在它下面单独一行。 */
-function headerBar(props: any, fill: (into: Node, content: any) => void) {
-  return cond(() => props.headerVisible !== false && ['headerLeft', 'headerTitle', 'headerRight'].some((key) => given(props[key])), () => {
+function headerBar(props: any, fill: (into: Node, content: any) => void, outer: () => boolean) {
+  return cond(() => hasBar(props), () => {
     const item = element('headeritem')
-    const top = () => (config.navigation === 'custom' ? safeArea().top : 0)
+    const top = () => (config.navigation === 'custom' && !outer() ? safeArea().top : 0)
     bindProp(item, 'style', () => ({ flexDirection: 'row', alignItems: 'center', columnGap: 8, minHeight: 44 + top(), paddingTop: top(), paddingHorizontal: 12, flexShrink: 0, backgroundColor: props.headerStyle?.backgroundColor }))
     const side = (key: string, style: any, tint: () => any) => {
       const view = element('view')

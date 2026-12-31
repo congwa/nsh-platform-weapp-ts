@@ -2,13 +2,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './setup.ts'
+import { addTranslations, installTranslations, setLocale } from '../../src/runtime/api/i18n.ts'
 import { keymap, shortcutLabel } from '../../src/runtime/api/keymap.ts'
 import { setTheme, token } from '../../src/runtime/api/device.ts'
 import { Animated, createAnimatedValue } from '../../src/runtime/motion/animated.ts'
-import { keyboardFrame, syncEnv } from '../../src/runtime/core/env.ts'
+import { keyboardFrame, syncEnv, systemLanguage } from '../../src/runtime/core/env.ts'
 import { env } from '../../src/runtime/core/tree.ts'
 import { AudioPlayer } from '../../src/runtime/services/audio.ts'
 import { Haptics, MediaSession, Notifications, Picker, UrlScheme } from '../../src/runtime/services/device.ts'
+import { parseColor } from '../../src/runtime/style/color.ts'
 import { applyStyle, toCss, type Sheet } from '../../src/runtime/style/css.ts'
 import { applyRules, parseClasses, STATE } from '../../src/runtime/style/tailwind.ts'
 
@@ -39,6 +41,11 @@ test('样式：阴影的颜色和透明度分开写', () => {
   assert.notEqual(css('shadow-sm/20'), css('shadow-sm'))
   assert.match(css('drop-shadow-md drop-shadow-[#00ff00]'), /filter:drop-shadow\(/)
 })
+test('样式：只写了轮廓的线型，线宽是默认的 3', () => {
+  assert.match(css('', { outlineStyle: 'dashed' }), /outline-width:3px/)
+  assert.match(css('', { outlineStyle: 'dashed', outlineWidth: 1 }), /outline-width:1px/)
+})
+
 test('样式：transform-none 留下类名写的位移；style 的 transform 只换掉三维和倾斜', () => {
   assert.match(css('translate-x-2 transform-none'), /translate\w*\(8px/)
   assert.match(css('translate-x-2 rotate-z-45', { transform: [{ scale: 2 }] }), /translate.*scale\(2/)
@@ -102,4 +109,40 @@ test('样式：过渡的默认值，类名有时长，style 没有；all 不含�
   assert.deepEqual([moved('', { transitionProperty: 'opacity' }), moved('', { transitionDuration: '0.2s' }), moved('transition', { transitionProperty: 'none' })], [undefined, '200ms', undefined])
   assert.doesNotMatch(css('transition-all'), /[:,](all|width|height)[,;]/)
   assert.match(css('', { transitionDuration: 200 }), /transition-timing-function:ease(;|$)/)
+})
+test('书写方向：按应用的文字实际显示的语言，应用自己选的优先', () => {
+  const user = systemLanguage()
+  const rtl = (translations: string[], language: string) => {
+    installTranslations(JSON.stringify({ translations: Object.fromEntries(translations.map((tag) => [tag, { hello: tag }])) }))
+    systemLanguage.set(language)
+    syncEnv()
+    return env.rtl
+  }
+  assert.equal(rtl(['ar', 'en'], 'ar-SA'), true)
+  // 没有阿拉伯语：显示英文，从左到右。
+  assert.equal(rtl(['en', 'zh-CN'], 'ar-SA'), false)
+  assert.equal(rtl(['ar', 'en'], 'fr-FR'), false)
+  // 没有翻译时按用户的语言。
+  assert.equal(rtl([], 'ar-SA'), true)
+  assert.equal(rtl(['en'], 'ar-SA'), false)
+  addTranslations({ ar: { hello: 'مرحبا' } })
+  syncEnv()
+  assert.equal(env.rtl, true)
+  assert.equal(rtl(['en'], 'en-US'), false)
+  setLocale('ar')
+  syncEnv()
+  assert.equal(env.rtl, true)
+  setLocale(null)
+  assert.equal(rtl([], user), false)
+})
+test('颜色：color-mix 最多套 64 层，再深的不算颜色', () => {
+  for (const [open, close] of [['color-mix(in srgb, ', ', red)'], ['color-mix(in srgb, ', ' 40%, red)'], ['color-mix(in srgb, red, ', ')'], ['color-mix(in srgb, red, 40% ', ')']]) {
+    const nest = (leaf: string, mixes: number) => parseColor(open.repeat(mixes) + leaf + close.repeat(mixes))?.map(Math.round) ?? null
+    assert.deepEqual(nest('red', 64), [255, 0, 0, 1])
+    assert.equal(nest('red', 65), null)
+    // 最里面的颜色函数也算一层。
+    assert.deepEqual(nest('rgb(255 0 0)', 63), [255, 0, 0, 1])
+    assert.equal(nest('rgb(255 0 0)', 64), null)
+    assert.equal(nest('red', 10_000), null)
+  }
 })

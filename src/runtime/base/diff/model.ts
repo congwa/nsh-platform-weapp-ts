@@ -26,6 +26,8 @@ export const lineIn = (text: string, starts: number[], line: number) => {
   return text.slice(starts[line], text[end - 1] === '\n' && end > starts[line] ? end - 1 : end)
 }
 
+const comparable = (ignoreWhitespace: boolean) => (line: string) => (ignoreWhitespace ? line.replace(/[ \t\r\f]+/g, '') : line)
+
 export class DiffModel {
   readonly oldStarts: number[]
   readonly newStarts: number[]
@@ -42,15 +44,16 @@ export class DiffModel {
 
   static of(before: string, after: string, ignoreWhitespace = false) {
     const model = new DiffModel(before, after)
-    const plain = (line: string) => (ignoreWhitespace ? line.replace(/[ \t\r\f]+/g, '') : line)
+    const plain = comparable(ignoreWhitespace)
     model.hunks = diffLines(withBreaks(before, model.oldStarts).map(plain), withBreaks(after, model.newStarts).map(plain))
     return model
   }
 
-  /** 只在补丁自己标出的改动里比。 */
-  static within(before: string, after: string, blocks: Hunk[]) {
+  /** 只在补丁自己标出的范围里比：跳过的行不能互相抵消。 */
+  static within(before: string, after: string, blocks: Hunk[], ignoreWhitespace = false) {
     const model = new DiffModel(before, after)
-    const [a, b] = [withBreaks(before, model.oldStarts), withBreaks(after, model.newStarts)]
+    const plain = comparable(ignoreWhitespace)
+    const [a, b] = [withBreaks(before, model.oldStarts).map(plain), withBreaks(after, model.newStarts).map(plain)]
     for (const block of blocks) {
       const span = (range: Span, most: number): Span => [Math.min(range[0], most), Math.min(range[1], most)]
       const [x, y] = [span(block.old, a.length), span(block.new, b.length)]

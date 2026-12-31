@@ -52,14 +52,14 @@ async function htmlOf(project, options) {
   const safe = (text) => text.replace(/<\//g, '<\\/')
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 input,textarea{all:unset}
-html,body{margin:0;height:100%;overflow:hidden;font:16px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;font:16px system-ui,-apple-system,"PingFang SC",sans-serif}
 .harness-page{position:fixed;inset:0;display:block;background:${options.dark ? '#111' : '#fff'}}
 view,scroll-view,image,video,wx-canvas{display:block}</style><body><script>${options.oldRegExp ? OLD_REGEXP : ''}window.HARNESS={files:${safe(JSON.stringify(files))},templates:(${safe(group.getTmplGenObjectGroups())}),options:${safe(JSON.stringify(options))}}</script><script>${safe(await pageScript())}</script>`
 }
 
 /**
  * @param app 应用目录
- * @param options `{ width, height, dark, language, storage, query, project, oldRegExp }`
+ * @param options `{ width, height, dark, language, storage, query, project, oldRegExp, performance, platform }`，`platform` 默认 'ios'，要键盘时用 'mac' 或 'windows'
  */
 export async function open(app: string, options: any = {}) {
   const work = await mkdtemp(path.join(os.tmpdir(), 'nsh-weapp-test-'))
@@ -161,7 +161,8 @@ export async function open(app: string, options: any = {}) {
       for (const char of value) await send('Input.dispatchKeyEvent', { type: 'char', text: char })
       await sleep(80)
     }
-    const press = async (key, code) => {
+    /** 按一下 Chrome 的键。`code` 是按键的编号，焦点不在输入框里时可以不给。 */
+    const press = async (key, code = 0) => {
       await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: code, text: key === 'Enter' ? '\r' : undefined })
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code })
       await sleep(80)

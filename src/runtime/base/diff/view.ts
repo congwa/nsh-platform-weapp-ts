@@ -13,7 +13,7 @@ import { afterAnswer, api, computed, effect, host, NO_REF, part, show, signal, u
 import { overscan, sameRange, slots } from '../slots.ts'
 import { expandTabs, fileRows, Geometry, lineAt, MOST_TOKENS, rowsOf, widthOf, wrapStarts, type Expansions, type Kind, type Row } from './layout.ts'
 import { acceptHunk, DiffModel, inlineOf, revertHunk, type Inline } from './model.ts'
-import { describe, fileOf, fileOfHunk, fromPatch, fromTexts, hunkOf, lastNumber, lineOf, linesOf, numberOf, runsOf, SIDES, textLine, type Side, type Source } from './source.ts'
+import { describe, fileOf, fileOfHunk, fromPatch, fromTexts, hunkOf, lastBefore, lastNumber, lineOf, linesOf, nameOf, numberOf, runsOf, SIDES, textLine, type Side, type Source } from './source.ts'
 
 const [ADDED, DELETED] = [['#16a34a', '#4ade80'], ['#dc2626', '#f87171']]
 const BAR = 3
@@ -102,7 +102,7 @@ export function DiffView(props: Props) {
   // 行 ------------------------------------------------------------------------
   const rows = computed<Row[]>(() => {
     const s = source()
-    if (s.sections.length) return fileRows(s, split(), s.sections.length > 1 || !!props.renderFileHeader, collapsed())
+    if (s.sections.length) return fileRows(s, split(), !!props.renderFileHeader, collapsed())
     return rowsOf(s.model, { split: split(), context: props.contextLines ?? 3, all: !!props.expandAll, headers: [], expansions: expansions() })
   })
   const widest = computed(() => {
@@ -494,29 +494,41 @@ export function DiffView(props: Props) {
     )
   }
 
-  const band = (index: number): Sheet => ({ position: 'absolute', left: 0, right: 0, top: topOf(index), height: lh() })
+  // 分隔行、文件头、说明按画出来的内容认：补丁前面的文件变了时，后面的只挪位置，不重建。
+  // 应用自己画的拿得到全部信息，任何一项变了都重建。
+  const band = (item: Accessor<{ index: number }>): Sheet => ({ position: 'absolute', left: 0, right: 0, top: topOf(item().index), height: lh() })
   const FLEX: Sheet = { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }
   const gaps = each(among((row, index) => (row.type === 'gap' ? { row, index } : null)), (item: any) => {
-    const { row, index } = untracked(item) as { row: Row & { type: 'gap' }; index: number }
+    const { row } = untracked(item) as { row: Row & { type: 'gap' } }
     const info = { gap: row.gap, lines: row.lines, first: row.first, last: row.last, header: row.header }
-    if (untracked(() => props.renderSeparator)) return part({ __base: () => ({ ...band(index), flexDirection: 'row' }) }, part({ __base: { ...FLEX, flexDirection: 'row', alignItems: 'stretch' } }, () => props.renderSeparator?.(info)))
+    if (untracked(() => props.renderSeparator)) return part({ __base: () => ({ ...band(item), flexDirection: 'row' }) }, part({ __base: { ...FLEX, flexDirection: 'row', alignItems: 'stretch' } }, () => props.renderSeparator?.(info)))
     return part(
-      { ...looks('separator'), __base: () => ({ ...band(index), flexDirection: 'row', alignItems: 'center', paddingHorizontal: PAD, backgroundColor: token('muted'), color: token('muted-foreground') }), onPress: () => row.header === null && expand(row.gap, 'all') },
+      { ...looks('separator'), __base: () => ({ ...band(item), flexDirection: 'row', alignItems: 'center', paddingHorizontal: PAD, backgroundColor: token('muted'), color: token('muted-foreground') }), onPress: () => row.header === null && expand((untracked(item) as any).row.gap, 'all') },
       part({ tag: 'text' }, row.header ?? `⋯ ${row.lines}`),
     )
-  }, (item: any) => JSON.stringify(item))
+  }, ({ row }: any) => {
+    if (props.renderSeparator) return JSON.stringify(row)
+    const { sections } = source()
+    const file = sections[lastBefore(sections, row.gap, (f) => f.headerAt)]
+    return JSON.stringify([file?.path, row.gap - (file?.headerAt ?? 0), row.lines, row.header])
+  })
 
   const files = each(among((row, index) => (row.type === 'file' ? { file: describe(source(), row.file, collapsed()), index } : null)), (item: any) => {
-    const { file, index } = untracked(item) as any
-    if (untracked(() => props.renderFileHeader)) return part({ __base: () => ({ ...band(index), flexDirection: 'row' }) }, part({ __base: { ...FLEX, flexDirection: 'row', alignItems: 'stretch' } }, () => props.renderFileHeader?.(file)))
+    const { file } = untracked(item) as any
+    if (untracked(() => props.renderFileHeader)) return part({ __base: () => ({ ...band(item), flexDirection: 'row' }) }, part({ __base: { ...FLEX, flexDirection: 'row', alignItems: 'stretch' } }, () => props.renderFileHeader?.(file)))
     const count = (text: string, pair: string[]) => part({ tag: 'text', __base: () => ({ marginLeft: PAD, color: tone(pair) }) }, text)
     return part(
-      { ...looks('fileHeader'), __base: () => ({ ...band(index), flexDirection: 'row', alignItems: 'center', paddingHorizontal: PAD, backgroundColor: token('secondary'), color: token('secondary-foreground'), borderBottomWidth: 1, borderColor: token('border') }), onPress: () => fold(file.path, null) },
+      { ...looks('fileHeader'), __base: () => ({ ...band(item), flexDirection: 'row', alignItems: 'center', paddingHorizontal: PAD, backgroundColor: token('secondary'), color: token('secondary-foreground'), borderBottomWidth: 1, borderColor: token('border') }), onPress: () => fold(file.path, null) },
       part({ tag: 'text', __base: () => ({ color: token('muted-foreground') }) }, file.collapsed ? '▸' : '▾'),
-      part({ tag: 'text', __base: { ...FLEX, numberOfLines: 1, marginLeft: PAD, fontWeight: 500 } }, file.oldPath ? `${file.oldPath} → ${file.path}` : file.path),
+      part({ tag: 'text', __base: { ...FLEX, numberOfLines: 1, marginLeft: PAD, fontWeight: 500 } }, nameOf(file)),
       count(`+${file.added}`, ADDED), count(`−${file.deleted}`, DELETED),
     )
-  }, (item: any) => JSON.stringify(item))
+  }, ({ file }: any) => JSON.stringify(props.renderFileHeader ? file : [file.path, file.oldPath, file.added, file.deleted, file.collapsed]))
+
+  const summaries = each(among((row, index) => (row.type === 'summary' ? { text: row.text, index } : null)), (item: any) => part(
+    { __base: () => ({ ...band(item), justifyContent: 'center', paddingHorizontal: PAD, backgroundColor: token('background'), color: token('muted-foreground') }) },
+    part({ tag: 'text', __base: { numberOfLines: 1 } }, untracked(() => item().text)),
+  ), (item: any) => item.text)
 
   const actions = show(() => props.renderHunkActions, () => each(
     among((row, index) => {
@@ -598,7 +610,7 @@ export function DiffView(props: Props) {
     part(
       { __base: () => ({ position: 'relative', flexShrink: 0, height: geometry().height, marginLeft: inset().left, marginRight: inset().right }) },
       part({ __base: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row' } }, show(split, () => [side('old'), side('new')], () => side('both'))),
-      gaps, files, actions, cards, adder,
+      gaps, files, summaries, actions, cards, adder,
     ),
     part({ __base: () => ({ flexShrink: 0, height: inset().bottom }) }),
   )
@@ -738,7 +750,9 @@ export function DiffView(props: Props) {
     afterAnswer(() => untracked(() => {
       const row = rows().findIndex((r) => lineAt(r, side) === at)
       if (row < 0) return
-      const [top, height, y, room] = [topOf(row), geometry().heights[row], scrollY() - inset().top, view().height]
+      // 留白跟着行一起滚，盖在上面的按钮不动：要露在留白之间。
+      const [top, height, y, room] = [topOf(row), geometry().heights[row], scrollY(), Math.max(0, view().height - inset().top - inset().bottom)]
+      if (view().height && !room) return
       const vertical = options?.vertical ?? 'nearest'
       const bottom = top + height
       let to = top
@@ -748,7 +762,7 @@ export function DiffView(props: Props) {
         if (room && ((top >= y && bottom <= y + room) || (top <= y && bottom >= y + room))) return
         to = !room || top < y === height <= room ? top : bottom - room
       }
-      goTo({ side, line: at, above: top - to }, options?.animated ?? true)
+      goTo({ side, line: at, above: top - to + inset().top }, options?.animated ?? true)
     }))
   }
   const read = <T>(fn: () => T) => async () => untracked(fn)

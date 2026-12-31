@@ -2,6 +2,8 @@
 
 import { warnOnce } from '../core/tree.ts'
 import { List } from '../elements/list.ts'
+import { fold } from './listbox.ts'
+import { focus, listKeys, onKeys } from './keys.ts'
 import data from './emoji.tsv'
 import { api, bits, computed, drawn, effect, h, host, look, NO_REF, kept, part, show, signal, untracked, valueOf, type Node, type Props } from './parts.ts'
 
@@ -40,7 +42,7 @@ export function EmojiPicker(props: Props) {
   const nothing = kept(() => props.empty)
   const typed = valueOf<string>(() => props.query ?? undefined, () => props.defaultQuery ?? '')
   const searchable = () => props.searchable ?? true
-  const query = computed(() => (searchable() ? typed().trim().toLowerCase() : ''))
+  const query = computed(() => (searchable() ? fold(typed().trim()) : ''))
   const tone = () => props.skinTone ?? 'none'
   const columns = () => Math.max(1, Math.trunc(props.columns ?? 8))
   const annotations = computed(() => {
@@ -68,8 +70,8 @@ export function EmojiPicker(props: Props) {
       for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + 1)) if (!i || !LETTER.test(text[i - 1])) return true
       return false
     }
-    const names = [e.label, own?.label || ''].map((t) => t.toLowerCase())
-    const words = [...e.keywords, ...(own?.keywords || [])].map((t) => t.toLowerCase())
+    const names = [e.label, own?.label || ''].map(fold)
+    const words = [...e.keywords, ...(own?.keywords || [])].map(fold)
     if (names.some(starts)) return 0
     if (words.some(starts)) return 1
     return [...names, ...words].some((t) => t.includes(q)) ? 2 : -1
@@ -105,7 +107,10 @@ export function EmojiPicker(props: Props) {
 
   // 点亮的：搜索时是第一个 ---------------------------------------------------
   const lit = signal<Emoji | null>(null)
-  const highlight = (e: Emoji | null) => {
+  /** 第几个：同一个表情在「最近用过」和自己的组里各有一份。 */
+  const litAt = signal(-1)
+  const highlight = (e: Emoji | null, at = e ? untracked(cells).indexOf(e) : -1) => {
+    litAt.set(at)
     if (untracked(lit) === e) return
     lit.set(e)
     props.onHighlightChange?.({ highlighted: e && untracked(() => entry(e)) })
@@ -117,7 +122,7 @@ export function EmojiPicker(props: Props) {
     untracked(() => {
       const kept = q === last && lit() && list.includes(lit()) ? lit() : null
       last = q
-      highlight(kept ?? (q ? list[0] ?? null : null))
+      highlight(kept ?? (q ? list[0] ?? null : null), kept && list[litAt()] === kept ? litAt() : undefined)
     })
   })
   const choose = (e: Emoji) => {
@@ -135,6 +140,32 @@ export function EmojiPicker(props: Props) {
   effect(() => void (query() && (shownGroup = null)))
   let list: Node = null
   let field: Node = null
+
+  // 键盘 ----------------------------------------------------------------------
+  // 焦点在搜索框里时微信不报告按键；没有搜索框时整个组件接方向键。
+  /** 看得见的第一行、最后一行。 */
+  let visible: [number, number] | null = null
+  const rowsOf = () => rows().map((r, i) => ({ i, from: 'cells' in r ? r.from : -1, length: 'cells' in r ? r.cells.length : 0 })).filter((r) => r.length)
+  const goTo = (at: number) => {
+    const row = rowsOf().find((r) => at >= r.from && at < r.from + r.length)
+    if (!row) return
+    highlight(cells()[at], at)
+    if (visible && (row.i < visible[0] || row.i > visible[1])) list?.scrollToIndex({ index: row.i, viewPosition: row.i < visible[0] ? 0 : 1, animated: false })
+  }
+  const move = (by: string) => {
+    const last = cells().length - 1
+    const at = litAt()
+    if (at < 0 || at > last) return goTo(by === 'end' ? last : 0)
+    if (by === 'home' || by === 'end') return goTo(by === 'home' ? 0 : last)
+    if (by === 'left' || by === 'right') return goTo(Math.min(last, Math.max(0, at + (by === 'left' ? -1 : 1))))
+    const all = rowsOf()
+    const row = all.findIndex((r) => at < r.from + r.length)
+    const count = by.startsWith('page') ? (visible ? visible[1] - visible[0] + 1 : 10) : 1
+    const to = all[Math.min(all.length - 1, Math.max(0, row + (by === 'up' || by === 'pageup' ? -count : count)))]
+    if (to !== all[row]) goTo(to.from + Math.min(at - all[row].from, to.length - 1))
+  }
+  const accept = () => void (lit() && choose(lit()))
+  const keys = { ...listKeys(move), left: () => move('left'), right: () => move('right'), enter: accept, space: accept, escape: () => props.onCancel?.() }
   const size = signal(40)
 
   const cell = (row: () => Row, column: number) => {
@@ -142,8 +173,8 @@ export function EmojiPicker(props: Props) {
     const value = computed(() => (e() ? entry(e()) : undefined))
     return part(
       {
-        ...look(props, 'item'), role: 'option', accessibilityLabel: () => value()?.label ?? '', accessibilityElementsHidden: () => !e(),
-        __live: () => (e() ? {} : { visibility: 'hidden' }), __states: () => bits({ focused: e() && lit() === e() }),
+        ...look(props, 'item'), role: 'option', focusable: false, accessibilityLabel: () => value()?.label ?? '', accessibilityElementsHidden: () => !e(),
+        __live: () => (e() ? {} : { visibility: 'hidden' }), __states: () => bits({ focused: e() && litAt() === (row() as any).from + column }),
         onPress: () => void (untracked(e) && choose(untracked(e))),
       },
       drawn(() => props.renderItem, value, () => h('text', null, () => value()?.emoji ?? '')),
@@ -169,7 +200,7 @@ export function EmojiPicker(props: Props) {
   }
   const root = host(
     props,
-    { skip: NO_REF },
+    { skip: NO_REF, focusable: () => !searchable() },
     () => props.header,
     show(searchable, () =>
       part(
@@ -188,6 +219,7 @@ export function EmojiPicker(props: Props) {
       children: (r: any) => draw(typeof r === 'function' ? r : () => r),
       get class() { return props.listClass }, get style() { return [{ flexGrow: 1, flexShrink: 1, minHeight: 0 }, props.listStyle] },
       onViewableItemsChange: ({ viewableItems }: any) => {
+        visible = viewableItems.length ? [viewableItems[0].index, viewableItems[viewableItems.length - 1].index] : null
         const row = untracked(rows)[viewableItems[0]?.index]
         if (row && !untracked(query)) reportGroup(row.group)
       },
@@ -196,8 +228,9 @@ export function EmojiPicker(props: Props) {
     show(() => !cells().length, () => nothing),
     () => props.footer,
   )
+  onKeys(root, () => (searchable() ? null : keys))
   api(props, root, {
-    focus: () => field?.focus(),
+    focus: () => (untracked(searchable) ? field?.focus() : focus(root)),
     highlight(text: string) {
       const e = all.find(text)
       if (!e || !untracked(cells).includes(e)) return warnOnce(`emoji.highlight:${text}`, `EmojiPicker.highlight：没有显示 ${text}`)

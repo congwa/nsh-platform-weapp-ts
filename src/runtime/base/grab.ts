@@ -12,6 +12,8 @@ export interface Grab {
   start(at: { x: number; y: number }, rail: Rail): void
   move(delta: { x: number; y: number }): void
   end(): void
+  /** 系统收走了手指；没有给时和松开一样。 */
+  cancel?(): void
 }
 /** 里面的先拿到手指，外面的滚动区停下。 */
 export function grab(g: Grab): Props {
@@ -20,7 +22,6 @@ export function grab(g: Grab): Props {
   let ready = false
   let waiting: (() => void)[] = []
   const later = (run: () => void) => (ready ? run() : void waiting.push(run))
-  const finish = () => later(() => g.end())
   return {
     onStartShouldSetResponder: () => untracked(g.enabled),
     onResponderGrant: (e: any) => {
@@ -45,7 +46,7 @@ export function grab(g: Grab): Props {
       later(() => g.move(delta))
     },
     onResponderTerminationRequest: () => false,
-    onResponderRelease: finish,
-    onResponderTerminate: finish,
+    onResponderRelease: () => later(() => g.end()),
+    onResponderTerminate: () => later(() => (g.cancel ? g.cancel() : g.end())),
   }
 }

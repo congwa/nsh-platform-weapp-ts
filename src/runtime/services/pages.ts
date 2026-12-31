@@ -303,6 +303,11 @@ export function goBack(): boolean {
   return true
 }
 
+/** 用户按了 Escape：和系统的返回一样，先问应用。 */
+export function userBack() {
+  if (topModal() || !backHandler()) goBack()
+}
+
 function pop(screen: Node) {
   emit(screen, 'onBackPress')
   if (screen.props.popOnBack === false) {

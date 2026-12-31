@@ -365,6 +365,9 @@ export function listen<T>(from: Owner | null, fn: () => T): T {
 
 export const memoize = (value: any): any => (typeof value === 'function' ? computed(() => memoize(value())) : Array.isArray(value) ? value.map(memoize) : value)
 
+/** 只有一个子节点时，表达式写在读取 `children` 的地方：要在自己的 memo 里读才会跟着变。 */
+const childrenOf = (props: { children?: any }) => computed(() => memoize(props.children), { equals: (a, b) => !Array.isArray(a) && Object.is(a, b) })
+
 export interface Context<T> extends Accessor<T> {
   Provider(props: { value: T; children?: any }): any
 }
@@ -380,7 +383,7 @@ export function context<T>(fallback?: T): Context<T> {
     return root((stop) => {
       if (parent) run(parent, null, () => cleanup(stop))
       provide(key, props.value)
-      return untracked(() => memoize(props.children))
+      return childrenOf(props)
     })
   }
   return read
@@ -397,7 +400,7 @@ export function ErrorBoundary(props: { fallback: any; children?: any }) {
       })
     return computed(() => {
       provide(BOUNDARY, failed)
-      return untracked(() => memoize(props.children))
+      return childrenOf(props)
     })
   })
 }
@@ -424,7 +427,9 @@ export function Loading(props: { fallback?: any; children?: any }) {
   const count = signal(0)
   const view = computed(() => {
     provide(LOADING, count)
-    return untracked(() => memoize(props.children))
+    const children = childrenOf(props)
+    untracked(children)
+    return children
   })
   untracked(view)
   let shown = false

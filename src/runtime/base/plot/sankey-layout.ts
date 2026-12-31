@@ -20,7 +20,11 @@ export function flowLayout(count: number, given: FlowLink[], o: FlowOptions): Fl
   }
   if (!count) return { nodes, links, layers: 0 }
   const total = (list: number[]) => add(list.map((i) => links[i].value))
-  for (const n of nodes) n.value = Math.max(total(n.out), total(n.into))
+  for (const n of nodes) n.value = Math.min(Number.MAX_VALUE, Math.max(total(n.out), total(n.into)))
+  // 位置只看各占多少：很大、很小的数先除以最大的那个，加起来才放得下。
+  const largest = Math.max(...nodes.map((n) => n.value))
+  const unit = largest > 0 && !(largest >= 1e-20 && largest <= 1e20) ? largest : 1
+  const share = (v: { value: number }) => v.value / unit
   // 深度是从左边数第几层，高度是从右边数。
   const waiting = nodes.map((n) => n.into.length)
   const order = nodes.filter((n) => !n.into.length)
@@ -54,7 +58,7 @@ export function flowLayout(count: number, given: FlowLink[], o: FlowOptions): Fl
   const bySource = (n: FlowNode) => n.into.sort((a, b) => nodes[links[a].source].y0 - nodes[links[b].source].y0 || a - b)
   let scale = Infinity
   for (const c of columns) {
-    const sum = add(c.map((n) => n.value))
+    const sum = add(c.map(share))
     if (sum > 0) scale = Math.min(scale, (o.height - (c.length - 1) * gap) / sum)
   }
   scale = Number.isFinite(scale) ? Math.max(0, scale) : 0
@@ -62,7 +66,7 @@ export function flowLayout(count: number, given: FlowLink[], o: FlowOptions): Fl
     let y = 0
     for (const n of c) {
       n.y0 = y
-      n.y1 = y + n.value * scale
+      n.y1 = y + share(n) * scale
       y = n.y1 + gap
     }
     const left = (o.height - y + gap) / (c.length + 1)
@@ -71,7 +75,7 @@ export function flowLayout(count: number, given: FlowLink[], o: FlowOptions): Fl
       n.y1 += left * (i + 1)
     })
   }
-  for (const l of links) l.width = l.value * scale
+  for (const l of links) l.width = share(l) * scale
   for (const n of nodes) {
     byTarget(n)
     bySource(n)
@@ -107,7 +111,7 @@ export function flowLayout(count: number, given: FlowLink[], o: FlowOptions): Fl
         let [y, weight] = [0, 0]
         for (const l of right ? n.into : n.out) {
           const other = nodes[right ? links[l].source : links[l].target]
-          const v = links[l].value * Math.abs(other.layer - n.layer)
+          const v = share(links[l]) * Math.abs(other.layer - n.layer)
           y += level(other, n, right) * v
           weight += v
         }
@@ -136,10 +140,10 @@ export function flowLayout(count: number, given: FlowLink[], o: FlowOptions): Fl
 
   for (const n of nodes) {
     for (const side of ['out', 'into'] as const) {
-      const sum = total(n[side])
+      const sum = add(n[side].map((i) => share(links[i])))
       let y = n.y0
       for (const i of n[side]) {
-        const width = sum > 0 ? (links[i].value / sum) * (n.y1 - n.y0) : 0
+        const width = sum > 0 ? (share(links[i]) / sum) * (n.y1 - n.y0) : 0
         links[i][side === 'out' ? 'sourceWidth' : 'targetWidth'] = width
         links[i][side === 'out' ? 'y0' : 'y1'] = y + width / 2
         y += width

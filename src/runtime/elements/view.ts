@@ -5,13 +5,13 @@ import { beforeCommit, env, isText, onUnmount, touch, warnOnce } from '../core/t
 import { gestureOf, movers } from '../input/touch.ts'
 import { STATE } from '../style/tailwind.ts'
 
-const ROLES: Record<string, string> = { button: 'button', link: 'link', image: 'img', imagebutton: 'button', header: 'heading', checkbox: 'checkbox', radio: 'radio', switch: 'switch', adjustable: 'slider', search: 'searchbox', textbox: 'textbox', combobox: 'combobox', menu: 'menu', menuitem: 'menuitem', progressbar: 'progressbar', tab: 'tab', tablist: 'tablist', list: 'list', listitem: 'listitem', alert: 'alert', status: 'status', dialog: 'dialog', alertdialog: 'alertdialog', option: 'option', listbox: 'listbox', tree: 'tree', treeitem: 'treeitem', grid: 'grid', row: 'row', cell: 'gridcell', tooltip: 'tooltip', toolbar: 'toolbar', separator: 'separator' }
+const ROLES: Record<string, string> = { button: 'button', link: 'link', image: 'img', imagebutton: 'button', header: 'heading', checkbox: 'checkbox', radio: 'radio', switch: 'switch', adjustable: 'slider', search: 'searchbox', textbox: 'textbox', combobox: 'combobox', menu: 'menu', menuitem: 'menuitem', progressbar: 'progressbar', tab: 'tab', tablist: 'tablist', list: 'list', listitem: 'listitem', alert: 'alert', status: 'status', dialog: 'dialog', alertdialog: 'alertdialog', option: 'option', listbox: 'listbox', tree: 'tree', treeitem: 'treeitem', grid: 'grid', row: 'row', cell: 'gridcell', tooltip: 'tooltip', toolbar: 'toolbar', separator: 'separator', splitter: 'separator' }
 
 /** 子树里的文字。 */
-const wordsIn = (node: Node): string =>
+export const wordsIn = (node: Node): string =>
   node.tag === 'raw' ? String(node.props.text ?? '') : node.props.accessibilityLabel || node.children.map(wordsIn).filter((x) => x.trim()).join(isText(node) ? '' : ' ')
 
-/** 带说明的元素和已经发出去的读法：说明引用的文字变了要重发。 */
+/** 读法跟着别处文字的元素（引用的说明、合成一个来读的），和已经发出去的读法：文字变了要重发。 */
 const described = new Map<Node, string>()
 onUnmount.push((node) => void described.delete(node))
 beforeCommit.push(() => {
@@ -19,20 +19,21 @@ beforeCommit.push(() => {
 })
 
 /** 有取值范围的元素。 */
-const RANGES = new Set(['adjustable', 'progressbar', 'spinbutton', 'scrollbar'])
+const RANGES = new Set(['adjustable', 'progressbar', 'spinbutton', 'scrollbar', 'separator', 'splitter'])
 /**
  * 读出来的名字。小程序没有单独的说明，接在名字后面；取值文字只有滑块、进度条这类元素会读
- * （`aria-valuetext`），别的也接在后面。有说明、没有名字的用里面的文字。
+ * （`aria-valuetext`），别的也接在后面。有说明、没有名字的用里面的文字；`accessible` 把里面的合成一个来读，也用里面的文字。
  */
 export function labelOf(node: Node): string {
-  const { accessibilityLabel, accessibilityValue, accessibilityDescribedBy: by, accessibilityDescription, accessibilityHint, placeholder } = node.props
+  const { accessible, accessibilityLabel, accessibilityValue, accessibilityDescribedBy: by, accessibilityDescription, accessibilityHint, placeholder } = node.props
   const more = [(by instanceof Node && by.mounted && wordsIn(by)) || accessibilityDescription, accessibilityHint].filter(Boolean)
   // 输入框里写着的、`aria-valuenow` 里有的，不用再读一遍。
   const said = node.tag === 'input' ? node.own?.typed : accessibilityValue?.now
   const value = accessibilityValue?.text === String(said) || RANGES.has(node.props.role) ? '' : accessibilityValue?.text
   const name = [accessibilityLabel, value].filter(Boolean)
-  const label = [...(name.length || !more.length ? name : [wordsIn(node) || placeholder]), ...more].filter(Boolean).join('，')
-  if (by) described.set(node, label)
+  const whole = accessible === true && !accessibilityLabel && !isText(node)
+  const label = [...(whole ? [wordsIn(node), value] : name.length || !more.length ? name : [wordsIn(node) || placeholder]), ...more].filter(Boolean).join('，')
+  if (by || whole) described.set(node, label)
   else described.delete(node)
   return label
 }
@@ -40,7 +41,7 @@ export function labelOf(node: Node): string {
 /** 无障碍属性；没有时返回 null，用不带这些属性的模板。 */
 function aria(node: Node): Data | null {
   const p = node.props
-  if (!p.role && !p.accessibilityLabel && !p.accessibilityElementsHidden && !p.accessibilityState && p.importantForAccessibility === undefined && !p.accessibilityValue && p.__expanded === undefined && !p.accessibilityDescription && !p.accessibilityDescribedBy && !p.accessibilityHint) return null
+  if (!p.role && p.accessible !== true && !p.accessibilityLabel && !p.accessibilityElementsHidden && !p.accessibilityState && p.importantForAccessibility === undefined && !p.accessibilityValue && p.__expanded === undefined && !p.accessibilityDescription && !p.accessibilityDescribedBy && !p.accessibilityHint) return null
   const s = node.states
   const flag = (bit: number) => (s & bit ? 'true' : 'false')
   const state = p.accessibilityState || {}
@@ -84,14 +85,19 @@ export function common(node: Node, out: Data) {
   const q = slopOf(node)
   if (q) out.q = q
   const y = aria(node)
-  if (y) out.y = y
+  if (!y) return
+  out.y = y
+  // 弹层、浮层、一屏也是视图：换成带无障碍属性的模板。
+  if (out.k === 'v') out.k = 'a'
 }
 
 defineElement('view', {
   kind: 'v',
   describe(node, out) {
     common(node, out)
-    if (out.y) out.k = 'a'
+  },
+  prop(node, name) {
+    if ((name === 'contextMenu' || name === 'selectionMenu') && node.props.selectable) warnOnce(`view.${name}`, `选中文字后的菜单由微信显示，不能加应用的项：<View selectable> 的 ${name} 不起作用`)
   },
 })
 

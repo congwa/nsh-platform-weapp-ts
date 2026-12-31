@@ -1,18 +1,21 @@
 // 气泡、悬停卡片、提示、侧边面板。
 
 import { dismissKeyboard } from '../elements/input.ts'
+import { keyboard, watching } from '../core/focus.ts'
 import { reduceMotion, safeArea, windowSize } from '../core/env.ts'
 import { AnimatedValue } from '../motion/animated.ts'
-import { leaveBar } from './controls.ts'
-import { backdrop, fading, floating, keyboardLift, looksOf, openState, positive, presence, share, sheetMotion, shield, swipedAway, triggerRef, type Reason } from './popup.ts'
-import { afterAnswer, computed, effect, h, host, insert, lifecycle, look, kept, part, show, signal, untracked, wire, type Node, type Props } from './parts.ts'
+import { barTrigger, leaveBar } from './controls.ts'
+import { backdrop, fading, floating, keyboardLift, looksOf, openState, positive, presence, share, sheetMotion, shield, swipedAway, triggerRef, whileOpen, type Reason } from './popup.ts'
+import { afterAnswer, cleanup, computed, effect, h, host, insert, lifecycle, look, kept, part, show, signal, untracked, wire, type Node, type Props } from './parts.ts'
 
 /** 触发器：组件的状态和按下。 */
-export const trigger = (props: Props, open: () => boolean, node: { set(n: Node): void }, own: Props) =>
-  wire(() => props.trigger, (n) => {
+export function trigger(props: Props, open: () => boolean, node: { set(n: Node): void }, own: Props) {
+  const join = barTrigger()
+  return wire(() => props.trigger, (n) => {
     node.set(n)
-    return { accessibilityState: () => ({ ...props.trigger?.props?.accessibilityState, expanded: open(), hasPopup: true }), __expanded: () => open(), ...own }
+    return { ...join(n), accessibilityState: () => ({ expanded: open(), hasPopup: true }), __expanded: () => open(), ...own }
   })
+}
 const position = (props: Props) => ({ placement, bounds, available }: any) => props.onPosition?.({ placement, bounds, available })
 
 export function Popover(props: Props) {
@@ -32,7 +35,7 @@ export function Popover(props: Props) {
     show(popup.mounted, () =>
       leaveBar(() => [
         shield(() => open() && outside(), () => cancel('pressOutside', true)),
-        popup.part({ ...floating(props, () => props.anchor ?? ref.node()), onPosition: position(props), onRequestClose: () => cancel('cancel', props.closeOnEscape ?? true) }, () => props.children),
+        popup.part({ ...floating(props, () => props.anchor ?? ref.node()), onPosition: position(props), onRequestClose: () => cancel('cancel', props.closeOnEscape ?? true) }, whileOpen(open, () => props.children)),
       ]),
     ),
   )
@@ -50,19 +53,28 @@ export function HoverCard(props: Props) {
       leaveBar(() =>
         popup.part(
           { ...floating(props, () => ref.node()), onPosition: position(props), onPressOutside: () => open.request(false, 'pressOutside'), onRequestClose: () => open.request(false, 'cancel') },
-          () => props.children,
+          whileOpen(open, () => props.children),
         ),
       ),
     ),
   )
 }
 
-/** 官方在触摸屏上不自动弹出提示，只有 `open` 能让它出来。写在 `tooltip` 属性或子节点里，指着外面的节点。 */
+/** 官方在触摸屏上不自动弹出提示，只有 `open` 能让它出来；Windows 上键盘把焦点移到那个节点时也出来（macOS 上不）。写在 `tooltip` 属性或子节点里，指着外面的节点。 */
 export function Tooltip(props: Props) {
   const open = openState(props, (next, reason) => props.onOpenChange?.({ open: next, reason }))
   const popup = presence(() => open() && !props.disabled, { ...looksOf(props, ''), class: () => props.class, style: () => props.style })
   lifecycle(popup.mounted, () => props.onOpen?.(), () => props.onClose?.())
   const holder = h('hint')
+  // 提示自己先建好，再放进那个节点里。
+  if (keyboard.clicks) {
+    let node: Node | null = null
+    afterAnswer(() => {
+      node = holder.parent
+      if (node) watching.set(node, (on) => void (untracked(open) !== on && (!on || (!props.disabled && props.delay !== Infinity)) && open.request(on, 'focus')))
+    })
+    cleanup(() => node && watching.delete(node))
+  }
   insert(holder, show(popup.mounted, () => leaveBar(() => popup.part({ ...floating(props, () => holder.parent, { placement: 'top', offset: 4, margin: 4 }), __base: { pointerEvents: 'none' }, testID: () => props.testID }, () => props.children))))
   return holder
 }
@@ -220,7 +232,7 @@ export function Sheet(props: Props) {
       backdrop(props, { __fade: fading(dim), onPress: () => cancel('backdropPress', props.closeOnBackdropPress ?? true) }),
       part(
         {
-          tag: 'overlay', role: 'dialog', accessibilityLabel: () => props.accessibilityLabel, testID: () => props.testID,
+          tag: 'overlay', role: 'dialog', __modal: true, accessibilityLabel: () => props.accessibilityLabel, testID: () => props.testID,
           ...look(props, 'popup'),
           __base: () => {
             const [s, lift] = [side(), keyboardLift()]
@@ -245,7 +257,7 @@ export function Sheet(props: Props) {
         },
         show(() => props.grabber, () =>
           part({ ...look(props, 'grabber'), role: 'adjustable', accessibilityLabel: () => props.grabberAccessibilityLabel, accessibilityValue: () => (heights().length < 2 ? undefined : { min: 0, max: heights().length - 1, now: current() }), onPress: cycle }, grabbed)),
-        () => props.children,
+        whileOpen(open, () => props.children),
         show(() => footer() != null, () => part({ ...look(props, 'footer'), __base: { marginTop: 'auto', flexShrink: 0 }, ...(stepped ? { __live: { translate: [0, footerUp] } } : {}) }, footer)),
       ),
     ]

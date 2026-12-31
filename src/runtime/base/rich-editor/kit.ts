@@ -3,13 +3,13 @@
 import { toggleMark as toggleStored } from 'prosemirror-commands'
 import { redo, undo } from 'prosemirror-history'
 import { Fragment, type Schema } from 'prosemirror-model'
-import { liftListItem, sinkListItem } from 'prosemirror-schema-list'
 import { Plugin, type Command } from 'prosemirror-state'
 import { builtin, insertHere, liftNode, never, nodeType, removeEmptyTextStyle, setBlockAttr, setHardBreak, setHorizontalRule, setMark, setNode, splitListItemKeepMarks, toggleList, toggleMark, toggleNode, toggleWrap, unsetMark, wrapIn, type Registry, Args } from './commands.ts'
 import { clearDocument, codeBlockKeys, coreKeys, detailsKeys, historyPlugin, keymap, listKeys, mergeKeys, trailingNode, type Keys } from './keys.ts'
+import { liftListItem, sinkListItem } from './lists.ts'
 import { inputRules, markRule, nodeRule, pasteRule, pasteRules, textblockRule, typography, wrappingRule, type Match, type PasteRule, type Rule } from './rules.ts'
 import { makeSchema, pairs, type Attr, type Spec } from './schema.ts'
-import { DETAILS, MARKS, NODES, TABLE, styled, tableSpec } from './starter.ts'
+import { DETAILS, MARKS, NODES, TABLE, imageSpec, styled, tableSpec } from './starter.ts'
 import { tableKeys, tablePlugins } from './tables.ts'
 
 type Options = Record<string, any>
@@ -152,6 +152,8 @@ const STARTER: Record<string, () => Extension> = {
   codeBlockHighlight: () => plain('codeBlockHighlight', { defaultLanguage: null }, { plugins: (o) => [new Plugin({ highlight: { defaultLanguage: o.defaultLanguage || null } } as any)] }),
   text: () => block('text'),
   image: () => block('image', {
+    options: { inline: false },
+    node: (o) => imageSpec(o.inline === true),
     input: (_, s) => rulesOf(s, 'image'),
     commands: () => ({ setImage: (a) => insertHere(Fragment.from(nodeType(a.schema, 'image').createChecked(a.value))) }),
   }),

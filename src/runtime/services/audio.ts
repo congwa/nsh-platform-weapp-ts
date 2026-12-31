@@ -1,6 +1,7 @@
 // `Sound` 和 `AudioPlayer`：微信的 InnerAudioContext。
 
 import { batch } from '../core/reactive.ts'
+import { onStop } from '../core/env.ts'
 import { readDataUrl } from '../realm/encoding.ts'
 import { mediaDenied, need } from './access.ts'
 import { assets, temp } from './assets.ts'
@@ -126,6 +127,8 @@ export class AudioPlayer {
   static available = () => Promise.resolve(typeof wx.createInnerAudioContext === 'function')
   state: State = 'idle'
   private src: string
+  /** `blob:` 地址的内容：地址作废以后还能播放。 */
+  private bytes?: Uint8Array
   private source: { src: string; file?: string } | null = null
   private context: any = null
   private settings: { volume: number; rate: number; loop: boolean }
@@ -142,6 +145,7 @@ export class AudioPlayer {
     this.src = String(src)
     this.settings = { volume: volumeOf(options?.volume), rate: rateOf(options?.rate), loop: !!options?.loop }
     granted(this.src)
+    this.bytes = blobs.get(this.src)?.blob._bytes
     players.add(this)
   }
   on(event: string, listener: (e?: any) => void) {
@@ -171,7 +175,7 @@ export class AudioPlayer {
     if (this.closed) throw new Error('AudioPlayer 已经释放')
     if (this.context) return this.context
     if (this.state === 'idle') this.state = 'loading'
-    const context = (this.context = open((this.source ||= sourceOf(this.src)).src, this.settings))
+    const context = (this.context = open((this.source ||= sourceOf(this.bytes || this.src)).src, this.settings))
     const live = (f: (e?: any) => void) => (e?: any) => void (this.context === context && f(e))
     context.onCanplay(live(() => {
       this.buffer(false)
@@ -298,9 +302,9 @@ export class AudioPlayer {
 }
 
 /** 应用关掉时全部停下。模块只执行一次，再次进入还会用到原来的播放器，所以不释放。 */
-export function stopAudio() {
+onStop.push(() => {
   for (const player of players) player.halt('应用已经关掉')
   for (const voice of [...voices]) endVoice(voice)
-}
+})
 const dispose = (Symbol as any).dispose
 if (dispose) for (const type of [Sound, AudioPlayer]) (type.prototype as any)[dispose] = type.prototype.dispose

@@ -5,13 +5,14 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { MODULES, splitImports, toCommonJs, type Chunk } from '../../src/cli/bundle.ts'
+import { MODULES, nameModules, splitImports, toCommonJs, type Chunk } from '../../src/cli/bundle.ts'
 import { ignored, parse } from '../../src/cli/main.ts'
 import { readApp } from '../../src/cli/config.ts'
 import { openCommand } from '../../src/cli/devtools.ts'
 import { PACK_LIMIT, placeChunks } from '../../src/cli/packs.ts'
 import { commit, readRecord, sizedSvg } from '../../src/cli/project.ts'
 import { propertiesIn, runsOf } from '../../src/cli/unicode.ts'
+import { nodeWxml } from '../../src/cli/wxml.ts'
 import { regexp } from '../../src/runtime/realm/regexp.ts'
 
 const temporary = async (use: (dir: string) => Promise<void>) => {
@@ -65,6 +66,18 @@ test('`nsh/base` 的导入按文件拆开，字符串里的例子不动', () => 
   assert.equal(splitImports('import{Nope}from"nsh/base";', files), 'import{Nope}from"nsh/base";')
 })
 
+test('`nativeModule` 按名字取自带的模块：打包时写进第二个参数', () => {
+  assert.equal(nameModules('import{nativeModule as W}from"nsh";W(`nsh/base`);W("mine")'), 'import*as $module0 from"nsh/base";import{nativeModule as W}from"nsh";W("nsh/base",$module0);W("mine")')
+  // 不是它的调用、没有导入它的文件，不动。
+  for (const code of ['import{nativeModule}from"nsh";load("nsh/base")', 'W("nsh/base")']) assert.equal(nameModules(code), code)
+})
+
+test('模板：输入框、滚动区也带上无障碍属性', () => {
+  const field = /<input [^>]*>/.exec(nodeWxml())[0]
+  for (const name of ['role', 'disabled', 'expanded', 'haspopup', 'valuenow', 'valuemin', 'valuemax', 'valuetext']) assert.ok(field.includes(`aria-${name}=`), name)
+  assert.match(/<scroll-view [^>]*>/.exec(nodeWxml())[0], /aria-busy=/)
+})
+
 test('分包：放得下就只有主包；懒加载的页面分开放，共用的留在主包', () => {
   const chunk = (name: string, imports: string[] = [], lazy: string[] = []): Chunk => ({ name, code: '', imports, lazy, entry: name === 'app.js' })
   const chunks = [chunk('app.js', ['core.js'], ['site.js']), chunk('core.js'), chunk('site.js', ['core.js'], ['a.js', 'b.js']), chunk('a.js', ['core.js', 'big.js', 'both.js']), chunk('big.js'), chunk('b.js', ['both.js']), chunk('both.js')]
@@ -74,6 +87,17 @@ test('分包：放得下就只有主包；懒加载的页面分开放，共用�
   assert.equal(place(1, 'main').size, 0)
   assert.deepEqual([...place(1)].sort(), [['a.js', 0], ['b.js', 1], ['big.js', 0]])
   assert.deepEqual([...place(0.4, 'split')].sort(), [['a.js', 0], ['b.js', 0], ['big.js', 0], ['both.js', 0]])
+})
+
+test('分包：共用代码多的页面放在一起，共用的只算一次大小', () => {
+  const chunk = (name: string, imports: string[] = [], lazy: string[] = []): Chunk => ({ name, code: '', imports, lazy, entry: name === 'app.js' })
+  const chunks = [chunk('app.js', [], ['a.js', 'b.js', 'c.js', 'd.js']), chunk('home.js'), chunk('a.js', ['x.js']), chunk('b.js', ['y.js']), chunk('c.js', ['x.js']), chunk('d.js', ['y.js']), chunk('x.js'), chunk('y.js')]
+  // 入口动态导入的算启动代码，这里再隔一层。
+  chunks[0].lazy = ['home.js']
+  chunks[1].lazy = ['a.js', 'b.js', 'c.js', 'd.js']
+  const sizes = new Map([['app.js', 0.1], ['home.js', 0.1], ['a.js', 0.2], ['b.js', 0.2], ['c.js', 0.15], ['d.js', 0.15], ['x.js', 0.5], ['y.js', 0.5]].map(([n, s]) => [n as string, (s as number) * PACK_LIMIT]))
+  const at = placeChunks(chunks, sizes, 'auto', 0)
+  assert.deepEqual([...at].sort(), [['a.js', 0], ['b.js', 1], ['c.js', 0], ['d.js', 1], ['x.js', 0], ['y.js', 1]])
 })
 
 test('生成被打断后，下次仍认得这个目录，用户的文件不动', () =>

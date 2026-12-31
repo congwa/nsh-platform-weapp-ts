@@ -6,7 +6,7 @@ import { chainOf, elementOf, setStateRule, type Data, type Node, walk } from './
 import { applyStyle, isLive, toCss, type Env, type Live, type Sheet } from '../style/css.ts'
 import { applyRules, DEPS, parseClasses, PLACE, STATE, type Rules, type Scope } from '../style/tailwind.ts'
 
-export const env: Env = { dark: false, width: 375, height: 667, rtl: false, reduceMotion: false, fontScale: 1, insets: {}, snapMargin: 0 }
+export const env: Env = { dark: false, width: 375, height: 667, rtl: false, reduceMotion: false, fontScale: 1, insets: {}, snapMargin: 0, pixelRatio: 1 }
 
 /** 应用的根节点。启动时设上。 */
 export let root: Node = null
@@ -73,7 +73,11 @@ export function place(parent: Node, list: Node[], previous: Node[], before: Node
   const at = before ? rest.indexOf(before) : -1
   rest.splice(at < 0 ? rest.length : at, 0, ...list)
   parent.children = rest
-  for (const node of list) node.parent = parent
+  for (const node of list) {
+    // 画着的节点换了上级：容器查询、`group-*`、继承来的颜色要重新算。
+    if (node.mounted && node.parent !== parent) walk(node, (n) => void (((n.rules && n.rules.deps & (DEPS.container | DEPS.group)) || n.own?.inherits || n.tag === 'input') && touch(n)))
+    node.parent = parent
+  }
   touchKids(parent)
 }
 
@@ -178,7 +182,7 @@ export function warnOnce(key: string, message: string) {
 }
 
 /** 上级定下的方向：最近一个写了 `direction` 的，都没写时看系统语言。 */
-function rtlAbove(node: Node): boolean {
+export function rtlAbove(node: Node): boolean {
   for (let n = node.parent; n; n = n.parent) {
     const own = n.sheet?.direction
     if (own === 'rtl' || own === 'ltr') return own === 'rtl'
@@ -217,9 +221,11 @@ function computeSheet(node: Node, env: Env): Sheet {
   if (props.__live) applyStyle(sheet, props.__live, env)
   // 淡入淡出乘上应用写的不透明度。
   if (props.__fade) sheet.opacity = props.__fade(sheet.opacity)
-  // 段落里的视图和图片跟着文字排。
-  if (node.parent && !node.away && isText(node.parent) && !isText(node) && node.tag !== 'raw' && sheet.position !== 'absolute' && sheet.display !== 'none') {
-    sheet.display = sheet.display === 'grid' ? 'inline-grid' : 'inline-flex'
+  // 段落里的视图和图片跟着文字排。只加点按和读屏的外壳（`__shell`）自己没有盒子，排在文字里的是它里面的。
+  const shelled = !!node.parent?.props.__shell && isText(node.parent.parent)
+  if (props.__shell && isText(node.parent)) sheet.display = 'contents'
+  else if (node.parent && !node.away && (shelled || (isText(node.parent) && !isText(node))) && node.tag !== 'raw' && sheet.position !== 'absolute' && sheet.display !== 'none') {
+    sheet.display = isText(node) ? 'inline-block' : sheet.display === 'grid' ? 'inline-grid' : 'inline-flex'
     if (sheet.flexDirection === undefined) sheet.flexDirection = 'column'
     if (sheet.maxWidth === undefined) sheet.maxWidth = '100%'
   }
@@ -233,12 +239,20 @@ export function setStates(node: Node, states: number, on: boolean) {
   node.states = next
   if (!node.mounted) return
   if (node.rules && (node.rules.deps & DEPS.state || STATE_STYLES.some(([name, state]) => states & (state | STATE.disabled) && node.props[name]))) touch(node)
+  regroup(node)
+}
+/** `group` 变了，里面 `group-*` 的样式跟着变。 */
+function regroup(node: Node) {
   if (node.rules && node.rules.group !== null) for (const child of node.children) walk(child, (n) => void (n.rules && n.rules.deps & DEPS.group && touch(n)))
 }
 const PROJECTED = STATE.checked | STATE.indeterminate | STATE.disabled | STATE.selected | STATE.expanded | STATE.focused | STATE.pressed
 const ARIA: Record<string, number> = { selected: STATE.selected, checked: STATE.checked, busy: STATE.busy, expanded: STATE.expanded, pressed: STATE.ariaPressed, invalid: STATE.invalid }
 setStateRule((node, name) => {
-  if (name === 'disabled') setStates(node, STATE.disabled, !!node.props.disabled)
+  if (name === 'disabled') {
+    setStates(node, STATE.disabled, !!node.props.disabled)
+    // 外面的视图被禁用，里面的输入框也不能输入。
+    for (const child of node.children) walk(child, (n) => void (n.tag === 'input' && n.mounted && touch(n)))
+  }
   // 能不能选中由里面的文字写给微信。
   else if (name === 'selectable' && node.tag === 'view') for (const child of node.children) walk(child, (n) => void (isText(n) && n.mounted && touch(n)))
   // 组件的状态投到它的部件上。
@@ -251,7 +265,7 @@ setStateRule((node, name) => {
     for (const key of Object.keys(ARIA)) setStates(node, ARIA[key], state[key] === true)
     setStates(node, STATE.indeterminate, state.checked === 'mixed')
     if ('disabled' in state) setStates(node, STATE.disabled, !!state.disabled || !!node.props.disabled)
-  }
+  } else if (name.startsWith('data-') && node.mounted) regroup(node)
 })
 
 /** 值得跟踪按下状态的节点：样式会因此改变。 */

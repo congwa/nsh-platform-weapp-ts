@@ -38,7 +38,12 @@ export function gridOf(table: Node): Sheet {
 /** `pos` 是格子在表格内容里的位置。 */
 export function cellSheet(table: Node, pos: number, header: boolean): Sheet {
   const map = TableMap.get(table)
-  const at = map.map.includes(pos) ? map.findCell(pos) : { left: 0, right: 1, top: 0, bottom: 1 }
+  // 太大的表格没有排过，一格就是一格。
+  const plain = () => {
+    const $at = table.resolve(pos)
+    return { left: $at.index(1), right: $at.index(1) + 1, top: $at.index(0), bottom: $at.index(0) + 1 }
+  }
+  const at = map.map.includes(pos) ? map.findCell(pos) : plain()
   return {
     position: 'relative', minWidth: (table.type.spec.cellMinWidth ?? 25) * (at.right - at.left),
     gridColumnStart: at.left + 1, gridColumnEnd: at.right + 1, gridRowStart: at.top + 1, gridRowEnd: at.bottom + 1,
@@ -81,6 +86,7 @@ export function grips(core: Core, tree: Blocks, boxOf: (id: number) => Box | und
       {
         // 把手很小，按的范围大一圈。
         hitSlop: 10, __base: () => ({ position: 'absolute', left: box().x, top: box().y, width: box().width, height: box().height, alignItems: 'center', justifyContent: 'center', zIndex: 2 }),
+        focusable: false,
         onPress() {
           const { pos, row, col, way } = untracked(spot)
           const table = core.state.doc.nodeAt(pos)

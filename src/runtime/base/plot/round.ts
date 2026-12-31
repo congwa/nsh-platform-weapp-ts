@@ -103,11 +103,22 @@ export function Arc(props: Props) {
 interface Slice { row: number; start: number; end: number }
 interface PiePose { inner: Radius; outer: Radius; start: number; slices: Slice[] }
 
-function slicesOf(values: number[], start: number, end: number): Slice[] {
+export function slicesOf(values: number[], start: number, end: number): Slice[] {
   const kept = values.map((v, row) => ({ v, row })).filter(({ v }) => v > 0 && Number.isFinite(v))
-  const whole = kept.reduce((n, { v }) => n + v, 0)
-  let at = start
-  return kept.map(({ v, row }) => ({ row, start: at, end: (at += (v / whole) * (end - start)) }))
+  let unit = 1
+  let whole = kept.reduce((n, { v }) => n + v, 0)
+  if (whole === Infinity) {
+    unit = Math.max(...kept.map(({ v }) => v))
+    whole = kept.reduce((n, { v }) => n + v / unit, 0)
+  }
+  let [at, done] = [start, 0]
+  // 按累计的份额算，最后一块正好停在 `end`。
+  return kept.map(({ v, row }) => {
+    const from = at
+    done += v / unit
+    at = done === whole ? end : start + (done / whole) * (end - start)
+    return { row, start: from, end: at }
+  })
 }
 /** 原来没有的扇形从它前一块的末尾长出来。 */
 const sliceFrom = (from: Slice[], row: number, start: number): [number, number] => {

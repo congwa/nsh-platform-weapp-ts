@@ -2,8 +2,8 @@
 // 值在逻辑层算，绑定它的节点只重写样式；能用 CSS 过渡表示的（`timing` + 贝塞尔曲线，
 // 绑定的样式随值线性变化）发一次 `setData`，由视图层自己播放。
 
-import { formatColor, parseColor, type Rgba } from '../style/color.ts'
-import { bezierCss, cssEasing, ease, reversed, type EasingValue } from './easing.ts'
+import { formatColor, mix, parseColor, type Rgba } from '../style/color.ts'
+import { bezierCss, cssEasing, ease, easeSlope, reversed, type EasingValue } from './easing.ts'
 import { springAt } from '../style/spring.ts'
 import { motions } from './presets.ts'
 import { isLive, type Live } from '../style/css.ts'
@@ -127,11 +127,8 @@ class Interpolation extends AnimatedNode {
     const span = input[i + 1] - input[i]
     let t = span ? (x - input[i]) / span : 0
     if (this.easing !== undefined && t >= 0 && t <= 1) t = ease(this.easing, t)
-    if (this.kind === 'color') {
-      const [a, b] = [output[i] as Rgba, output[i + 1] as Rgba]
-      const k = Math.min(1, Math.max(0, t))
-      return this.format(a.map((v, j) => v + (b[j] - v) * k) as Rgba)
-    }
+    // 透明度不同的两个颜色按预乘混，和 CSS 过渡一样：渐隐时不会先变暗。
+    if (this.kind === 'color') return this.format(mix(output[i] as Rgba, output[i + 1] as Rgba, Math.min(1, Math.max(0, t))))
     const [a, b] = [output[i] as number, output[i + 1] as number]
     return this.format(a + (b - a) * t)
   }
@@ -156,8 +153,15 @@ class DiffClamp extends AnimatedNode {
     this.last = source.number()
     this.state = this.clamp(this.last)
   }
+  /** 不是数的一边不限制。 */
+  bounds(): [number, number] {
+    const [low, high] = [valueOf(this.min, shownOf), valueOf(this.max, shownOf)]
+    const min = Number.isNaN(low) ? -Infinity : low
+    return [min, Number.isNaN(high) ? Infinity : Math.max(min, high)]
+  }
   clamp(v: number) {
-    return Math.min(valueOf(this.max, shownOf), Math.max(valueOf(this.min, shownOf), v))
+    const [min, max] = this.bounds()
+    return Math.min(max, Math.max(min, v))
   }
   evaluate(read: Read) {
     const x = this.inputs[0].number(read)
@@ -173,10 +177,11 @@ class DiffClamp extends AnimatedNode {
   settle() {
     clearTimeout(this.timer)
     this.timer = setTimeout(() => {
-      const [min, max] = [valueOf(this.min, shownOf), valueOf(this.max, shownOf)]
+      const [min, max] = this.bounds()
       if (this.state <= min || this.state >= max) return
       const from = this.state
       const to = from - min < max - from ? min : max
+      if (!Number.isFinite(to)) return
       const began = now()
       const step = () => {
         const p = Math.min(1, (now() - began) / 200)
@@ -234,6 +239,7 @@ export class AnimatedValue extends AnimatedNode {
   }
   stop() {
     this.run?.end(false)
+    this.velocity = 0
     return Promise.resolve({ value: this.raw + this.offset })
   }
   getValue() {
@@ -375,7 +381,11 @@ const uses = (v: any, value: AnimatedValue, depth = 0): AnimatedNode[] => {
   if (typeof v !== 'object' || v === null || depth > 2) return []
   return (Array.isArray(v) ? v : Object.values(v)).flatMap((x) => uses(x, value, depth + 1))
 }
-const numbers = (v: number | string): number[] => (typeof v === 'number' ? [v] : parseColor(v)?.slice() || [parseFloat(v)])
+/** 颜色按预乘的通道比：CSS 过渡就是这样混的。 */
+const numbers = (v: number | string): number[] => {
+  const color = typeof v === 'string' && parseColor(v)
+  return color ? [...color.slice(0, 3).map((x) => x * color[3]), color[3]] : [typeof v === 'number' ? v : parseFloat(v)]
+}
 
 /** 样式随值线性变化，过渡才和逐帧算的一样。 */
 function linear(node: AnimatedNode, value: AnimatedValue, from: number, to: number): boolean {
@@ -405,6 +415,16 @@ class Run {
   }
   now() {
     return this.step(now() - this.began).value
+  }
+  /** 这一刻每秒走多少，接着播的动画从这个速度开始。 */
+  speed(): number {
+    if (this.mode === 'wait') return 0
+    if (this.spec.type !== 'timing') return this.value.velocity
+    const { to, duration = 300, delay = 0, easing = 'easeInOut' } = this.spec
+    const t = now() - this.began - Math.max(0, delay)
+    if (!Number.isFinite(to) || !(t >= 0 && t < duration)) return 0
+    const speed = ((to - this.from) * easeSlope(easing, t / duration) * 1000) / duration
+    return Number.isFinite(speed) ? speed : 0
   }
   /** `at` 是该开始的时刻（组合动画里上一步结束的时刻），没有就从现在算。 */
   start(at: number | null) {
@@ -519,7 +539,7 @@ class Run {
     }
     this.value.run = null
     frames.delete(this)
-    if (finished) this.value.velocity = 0
+    this.value.velocity = 0
     if (finished) handOver(this.spec.type === 'timing' ? this.began + this.total() : now(), this.finish)
     else this.finish(false)
   }
@@ -561,7 +581,12 @@ class Rest {
 export function animate(value: AnimatedValue, spec: Spec, finish: Finish) {
   const at = due
   due = null
-  value.run?.end(false)
+  // 打断正在播的：从它这一刻的速度接着走。
+  if (value.run) {
+    const speed = value.run instanceof Run ? value.run.speed() : 0
+    value.run.end(false)
+    value.velocity = speed
+  }
   const run = new Run(value, spec, finish)
   value.run = run
   run.start(at)
@@ -579,7 +604,10 @@ function composite(part: Part): Composite {
   const origin = new Map<AnimatedValue, number>()
   const out: Composite = {
     start(callback) {
+      // 重新开始自己：和被别的动画打断一样，速度留着。
+      const speeds = running ? part.values.map((v) => (v.run instanceof Run ? v.run.speed() : 0)) : []
       out.stop()
+      speeds.forEach((speed, i) => { part.values[i].velocity = speed })
       for (const v of part.values) if (!origin.has(v)) origin.set(v, v.raw)
       return new Promise((resolve) => {
         running = (finished) => {
@@ -591,6 +619,7 @@ function composite(part: Part): Composite {
         due = null
         part.play((finished) => running?.(finished))
         due = null
+        if (speeds.length) for (const v of part.values) if (!v.run) v.velocity = 0
       })
     },
     stop() {

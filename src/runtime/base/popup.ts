@@ -131,6 +131,18 @@ export function presence(open: () => boolean, looks: Looks): Presence {
   return self
 }
 
+/** 弹出内容的子节点：正在关的时候保持原样，关之前读的数据可以先清掉；又打开时，读过的变了才重读。 */
+export function whileOpen(open: () => boolean, read: () => any): () => any {
+  const options = { equals: (a: any, b: any) => !Array.isArray(a) && Object.is(a, b) }
+  const content = computed(read, options)
+  let made = false
+  return computed((last) => {
+    if (!open() && made) return last
+    made = true
+    return content()
+  }, options)
+}
+
 // 面板滑进滑出 --------------------------------------------------------------
 
 const SHEET_IN = 280
@@ -263,36 +275,35 @@ export function fading(value: AnimatedNode) {
 }
 
 export const backdrop = (props: Props, own: Props): Node =>
-  part({ tag: 'overlay', ...look(props, 'backdrop'), accessibilityElementsHidden: true, ...own, __base: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } })
+  part({ tag: 'overlay', ...look(props, 'backdrop'), accessibilityElementsHidden: true, focusable: false, ...own, __base: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } })
 
 /** 能往下拖着关上的底部面板，和它后面的遮罩。 */
-export function bottomPanel(props: Props, motion: Motion, own: { open: () => boolean; dismiss(reason: Reason): void; cancel?(): void; pan?: boolean; role?: string }, ...children: any[]): Node[] {
+export function bottomPanel(props: Props, motion: Motion, own: { keys?(panel: Node): void; open: () => boolean; dismiss(reason: Reason): void; cancel?(): void; pan?: boolean; role?: string }, ...children: any[]): Node[] {
   const { drag, fade, height } = motion
   const [y, dim] = own.pan ? [motion.y.add(positive(drag)), share(fade.sub(share(drag.div(height))))] : [motion.y, fade]
-  return [
-    backdrop(props, { __fade: fading(dim), onPress: () => own.dismiss('backdropPress') }),
-    part(
-      {
-        tag: 'overlay', role: own.role, ...look(props, 'popup'),
-        __base: () => ({ position: 'absolute', left: 0, right: 0, bottom: keyboardLift(), maxHeight: panelMaxHeight() }),
-        __live: { translate: [0, y] },
-        closing: () => !own.open(),
-        onLayout: ({ bounds }: any) => motion.laidOut(bounds.size),
-        onRequestClose: () => (own.cancel ? own.cancel() : own.dismiss('cancel')),
-        ...(own.pan
-          ? {
-              pan: () => (own.open() && motion.settled() ? { y: drag } : undefined),
-              onPanEnd: (e: any) => {
-                if (!untracked(own.open)) return
-                if (swipedAway(e, motion.panel.height)) own.dismiss('swipe')
-                afterAnswer(() => untracked(own.open) && motion.comeIn())
-              },
-            }
-          : {}),
-      },
-      ...children,
-    ),
-  ]
+  const panel = part(
+    {
+      tag: 'overlay', role: own.role, __modal: true, ...look(props, 'popup'),
+      __base: () => ({ position: 'absolute', left: 0, right: 0, bottom: keyboardLift(), maxHeight: panelMaxHeight() }),
+      __live: { translate: [0, y] },
+      closing: () => !own.open(),
+      onLayout: ({ bounds }: any) => motion.laidOut(bounds.size),
+      onRequestClose: () => (own.cancel ? own.cancel() : own.dismiss('cancel')),
+      ...(own.pan
+        ? {
+            pan: () => (own.open() && motion.settled() ? { y: drag } : undefined),
+            onPanEnd: (e: any) => {
+              if (!untracked(own.open)) return
+              if (swipedAway(e, motion.panel.height)) own.dismiss('swipe')
+              afterAnswer(() => untracked(own.open) && motion.comeIn())
+            },
+          }
+        : {}),
+    },
+    ...children,
+  )
+  own.keys?.(panel)
+  return [backdrop(props, { __fade: fading(dim), onPress: () => own.dismiss('backdropPress') }), panel]
 }
 
 // 下拉 ----------------------------------------------------------------------
@@ -308,6 +319,8 @@ export interface Dropdown {
   anchor: Accessor<Node | null>
   width: Accessor<number | null>
   content(sheet: boolean): any
+  /** 打开着的时候按键归它。 */
+  keys?(popup: Node): void
 }
 /** 打开着的时候不换样子。 */
 export function dropdown(d: Dropdown) {
@@ -329,7 +342,7 @@ export function dropdown(d: Dropdown) {
       if (is) {
         const motion = sheetMotion(d.open, () => 'bottom')
         lifecycle(motion.there, () => lived(true), () => lived(false))
-        return show(motion.shown, () => leaveBar(() => bottomPanel(d.props, motion, { open: d.open, dismiss }, d.content(true))))
+        return show(motion.shown, () => leaveBar(() => bottomPanel(d.props, motion, { open: d.open, dismiss, keys: d.keys }, d.content(true))))
       }
       const popup = presence(() => d.open() && d.width() !== null, looksOf(d.props))
       lifecycle(popup.mounted, () => lived(true), () => lived(false))
@@ -337,7 +350,7 @@ export function dropdown(d: Dropdown) {
         leaveBar(() => {
           const room = signal<Size | null>(null)
           const [w, hh] = [() => room()?.width ?? windowSize().width, () => room()?.height ?? windowSize().height]
-          return popup.part(
+          const node = popup.part(
             {
               ...floating(d.props, d.anchor, FROM_START),
               __base: (): Sheet => ({ minWidth: Math.min(d.width() || 0, w()), maxWidth: w(), maxHeight: hh() }),
@@ -350,6 +363,8 @@ export function dropdown(d: Dropdown) {
             },
             d.content(false),
           )
+          d.keys?.(node)
+          return node
         }),
       )
     })
@@ -364,7 +379,7 @@ export const FROM_START = { align: 'start' }
 
 /** 弹出内容后面看不见的一层：点它就关上，下面的不会被点到。 */
 export const shield = (on: () => boolean, press: () => void) =>
-  part({ tag: 'overlay', accessibilityElementsHidden: true, __base: () => ({ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, pointerEvents: on() ? 'auto' : 'none' }), onPress: press })
+  part({ tag: 'overlay', accessibilityElementsHidden: true, focusable: false, __base: () => ({ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, pointerEvents: on() ? 'auto' : 'none' }), onPress: press })
 
 /** 触发器：记下节点，听它的宽度。 */
 export function triggerRef(): { node: Signal<Node | null>; width: Signal<number | null>; own: Props } {

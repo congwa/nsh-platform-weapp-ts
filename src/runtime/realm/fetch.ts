@@ -79,6 +79,7 @@ class File extends Blob {
     super(parts, options)
     this.name = String(name)
     this.lastModified = options.lastModified === undefined ? Date.now() : options.lastModified
+    this.webkitRelativePath = ''
   }
   get [Symbol.toStringTag]() {
     return 'File'
@@ -432,19 +433,20 @@ const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS']
 const failed = (message) => new TypeError(`Network request failed: ${message}`)
 const bodyless = (method, status) => method === 'HEAD' || EMPTY.includes(status)
 
-/** 应用代码的 `fetch`。`readAsset(path)` 读 `asset:/` 文件的字节，没有时返回 null。 */
-function createFetch(wx, readAsset) {
+/** 应用代码的 `fetch`。`readAsset(path)` 读 `asset:/` 文件的字节，没有时返回 null；`typeOf(path)` 是它的类型。 */
+function createFetch(wx, readAsset, typeOf = (path: string) => 'application/octet-stream') {
   return async function fetch(input, init?: any): Promise<any> {
     const request = new Request(input, init)
     const { signal, method } = request
     // `#` 后面的部分不发给服务器。
-    const url = /^https?:/i.test(request.url) ? request.url.replace(/#.*$/, '') : request.url
+    const url = /^(https?|asset):/i.test(request.url) ? request.url.replace(/#.*$/, '').replace(/^asset:/i, 'asset:') : request.url
     if (signal.aborted) throw signal.reason
     const answer = (content, status, headers) => Response._make(content, { status, url, type: 'basic', headers: Headers._received(headers) })
-    if (url.startsWith('asset:/')) {
-      const bytes = readAsset(url.slice(7).replace(/^\/+/, ''))
+    if (/^asset:\//i.test(url)) {
+      const path = url.slice(7).replace(/^\/+|[?#].*$/g, '')
+      const bytes = readAsset(path)
       if (!bytes) throw failed(`没有文件 ${url}`)
-      return answer(bytes, 200, [])
+      return answer(bytes, 200, [['content-type', typeOf(path)], ['content-length', bytes.length]])
     }
     if (/^data:/i.test(url)) {
       const { type, bytes } = readDataUrl(url)

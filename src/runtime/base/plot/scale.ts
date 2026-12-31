@@ -134,6 +134,8 @@ export function align(a: Extent, b: Extent, most: number): [Aligned, Aligned] | 
         kb = widen(lb, hb, divisions)
       }
       if (!divisions || divisions > most) continue
+      // 往外取整后可能超过最大的数。
+      if (!Number.isFinite(ka[1] * sa - ka[0] * sa) || !Number.isFinite(kb[1] * sb - kb[0] * sb)) continue
       const fill = (a[1] - a[0]) / (divisions * sa) + (b[1] - b[0]) / (divisions * sb)
       const dense = divisions >= enough
       if (best && !((dense && !best.dense) || (dense === best.dense && (fill > best.fill + 1e-9 || (Math.abs(fill - best.fill) <= 1e-9 && divisions > best.divisions))))) continue
@@ -174,12 +176,24 @@ function linearTicks(lo: number, hi: number, count: number): number[] {
   if (!(count > 0) || !Number.isFinite(lo) || !Number.isFinite(hi)) return []
   if (lo === hi) return [lo]
   const [i1, i2, inc] = tickSpec(lo, hi, count)
+  // 范围小到、大到步长算不出来时没有刻度。
+  if (![i1, i2, inc].every(Number.isFinite)) return []
   return i2 >= i1 ? Array.from({ length: i2 - i1 + 1 }, (_, i) => (inc < 0 ? (i1 + i) / -inc : (i1 + i) * inc)) : []
 }
 /** 最少几位小数能写准。 */
 const digitsOf = (value: number, slack: number) => {
   for (let p = 0; p < 6; p++) if (Math.abs(Math.round(value * 10 ** p) / 10 ** p - value) < slack) return p
   return 6
+}
+
+/** 应用给的刻度：不同的值写出来一样时多写几位，最多六位；还是一样就不加。 */
+function distinct(values: number[], base: number) {
+  const sorted = [...values].sort((a, b) => a - b)
+  for (let digits = base; digits <= 6; digits++) {
+    const at = (v: number) => Math.round(v * 10 ** digits)
+    if (sorted.every((v, i) => !i || v === sorted[i - 1] || at(v) !== at(sorted[i - 1]))) return digits
+  }
+  return base
 }
 
 /** 一条轴的刻度，和写它们要几位小数。 */
@@ -190,8 +204,9 @@ export function ticksOf(map: AxisMap, rows: number, count: number | null | undef
     const want = count ?? 10
     const slack = (hi - lo) * 1e-9
     const values = given ? given.filter((v) => v >= lo - slack && v <= hi + slack) : linearTicks(lo, hi, want)
-    const inc = lo === hi || !(want > 0) ? null : tickSpec(lo, hi, want)[2]
-    return { values, digits: inc === null ? digitsOf(lo, 1e-9) : inc < 0 ? Math.max(0, Math.ceil(Math.log10(-inc))) : 0 }
+    const inc: number | null = lo === hi || !(want > 0) ? null : tickSpec(lo, hi, want)[2]
+    const digits = inc === null ? digitsOf(lo, 1e-9) : inc < 0 && Number.isFinite(inc) ? Math.max(0, Math.ceil(Math.log10(-inc))) : 0
+    return { values, digits: given ? distinct(values, digits) : digits }
   }
   const places = map.band ? map.band.count : rows
   if (given) return { values: given.filter((v) => v >= 0 && v <= places - 1), digits: 0 }
@@ -205,7 +220,7 @@ export function ticksOf(map: AxisMap, rows: number, count: number | null | undef
 /** `−1,234.5`。 */
 export function tickText(value: number, digits: number): string {
   if (!Number.isFinite(value)) return ''
-  const [whole, fraction] = Math.abs(value).toFixed(digits).split('.')
+  const [whole, fraction] = Math.abs(value).toFixed(Math.min(100, digits)).split('.')
   const zero = !/[1-9]/.test(whole + (fraction || ''))
   return (value < 0 && !zero ? '\u2212' : '') + whole.replace(/\B(?=(\d{3})+$)/g, ',') + (fraction ? '.' + fraction : '')
 }
@@ -244,7 +259,7 @@ export function ordinal() {
 export function shades(scale: any, values: number[], found: Extent | null): (Rgba | null)[] | null {
   if (!scale || scale.type === 'ordinal') return null
   const pivot = scale.type === 'diverging' ? (scale.pivot ?? 0) : null
-  let domain: Extent | null = scale.domain ? [Math.min(...(scale.domain as Extent)), Math.max(...(scale.domain as Extent))] : found
+  let domain: Extent | null = scale.domain ? [...(scale.domain as Extent)] : found
   if (!domain) return null
   if (pivot !== null && !scale.domain) {
     const reach = Math.max(Math.abs(domain[0] - pivot), Math.abs(domain[1] - pivot))
@@ -259,7 +274,7 @@ export function shades(scale: any, values: number[], found: Extent | null): (Rgb
     let t: number
     if (pivot !== null) {
       const side = (from: number, to: number) => (to === from ? 0 : (v - from) / (to - from))
-      t = v < pivot ? (1 - side(pivot, lo)) / 2 : 0.5 + side(pivot, hi) / 2
+      t = (lo > hi ? v > pivot : v < pivot) ? (1 - side(pivot, lo)) / 2 : 0.5 + side(pivot, hi) / 2
     } else t = hi === lo ? 0.5 : (v - lo) / (hi - lo)
     const at = Math.min(1, Math.max(0, t)) * (colors.length - 1)
     const i = Math.min(Math.floor(at), Math.max(0, colors.length - 2))

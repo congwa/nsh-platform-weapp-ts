@@ -7,7 +7,7 @@ import { clusters, type Fold, type Model } from './model.ts'
 export interface Font { fontFamily?: string | null; fontSize?: number | null; fontWeight?: any }
 /** 应用给的标记落在一行里的一段；`from`、`to` 是列。 */
 export interface Piece { from: number; to: number; index: number; font: Font | null; label: string | null }
-export interface Row { line: number; from: number; to: number; top: number; height: number; first: boolean; last: boolean; folded: boolean }
+export interface Row { line: number; from: number; to: number; top: number; height: number; first: boolean; last: boolean; folded: boolean; cut?: number }
 export interface Room { index: number; top: number; height: number }
 export interface Input {
   model: Model
@@ -27,6 +27,11 @@ export interface Input {
 }
 
 const PLAIN = /^[\x20-\x7e]*$/
+/** 不换行时一行最多画这么多字，后面画一个 `⋯`。选中、复制、查找、编辑还是整行。 */
+export const DRAWN = 10000
+/** 画到第几列为止。 */
+const shownTo = (row: Row) => row.cut ?? row.to
+
 export class Layout {
   rows: Row[] = []
   rooms: Room[] = []
@@ -61,8 +66,9 @@ export class Layout {
       const height = Math.max(o.lineHeight, (o.lineHeight * most) / o.font.fontSize)
       const starts = o.width ? this.wrap(line, most / o.font.fontSize) : [0]
       const length = m.end(line) - m.starts[line]
+      const cut = !o.width && length > DRAWN ? DRAWN - (/[\ud800-\udbff]/.test(m.line(line)[DRAWN - 1]) ? 1 : 0) : undefined
       starts.forEach((from, i) => {
-        this.rows.push({ line, from, to: starts[i + 1] ?? length, top: y, height, first: !i, last: i === starts.length - 1, folded: folded && i === starts.length - 1 })
+        this.rows.push({ line, from, to: starts[i + 1] ?? length, top: y, height, first: !i, last: i === starts.length - 1, folded: folded && i === starts.length - 1, ...(cut && { cut }) })
         y += height
       })
       if (own && !folded) for (const b of own) if (!b.above) room(b)
@@ -107,11 +113,12 @@ export class Layout {
   /** 一行里从 `row.from` 到 `column` 多宽。 */
   xOf(row: Row, column: number): number {
     const line = this.o.model.line(row.line)
-    const to = Math.min(Math.max(column, row.from), row.to)
+    const end = shownTo(row)
+    const to = Math.min(Math.max(column, row.from), end)
     const pieces = this.o.pieces.get(row.line)
     if (!pieces?.some((p) => p.font || p.label)) return this.width(this.expand(line, row.from, to), {})
     let x = 0
-    for (const c of this.segments(row.line, row.from, row.to)) {
+    for (const c of this.segments(row.line, row.from, end)) {
       if (c.label) {
         if (column > c.from || (c.from === c.to && column === c.from)) x += this.labelWidth(c.label)
       } else if (to > c.from) x += this.width(this.expand(line, c.from, Math.min(to, c.to)), this.fontAt(pieces, c.from))
@@ -171,7 +178,7 @@ export class Layout {
   /** 离 `x` 最近的字的边界。 */
   columnAt(row: Row, x: number): number {
     const line = this.o.model.line(row.line)
-    let [lo, hi] = [row.from, row.to]
+    let [lo, hi] = [row.from, shownTo(row)]
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1
       if (this.xOf(row, mid) <= x) lo = mid
