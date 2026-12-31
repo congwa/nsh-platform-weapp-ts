@@ -1,8 +1,16 @@
 # nsh-platform-weapp-ts
 
+简体中文 | [English](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.11.1/README.en.md)
+
+> A WeChat Mini Program platform for [Native Shell](https://github.com/longbridge/nsh) (nsh), without WebAssembly. Existing TSX apps keep their UI code. Install with `npm install -g nsh-platform-weapp-ts`, then run `nsh package --target weapp-ts`. Version 0.11.x follows nsh 0.11.0. Not yet run in WeChat DevTools or on real devices. [Read the English documentation](https://github.com/congwa/nsh-platform-weapp-ts/blob/v0.11.1/README.en.md).
+
 [Native Shell](https://github.com/longbridge/nsh)（nsh）的微信小程序平台，不使用 WebAssembly：现有的 TSX 应用不改界面代码，用 `nsh package --target weapp-ts` 生成小程序工程。
 
 界面由微信排版（WXSS）。官方的 `nsh/base` 组件只有 Rust 版本，本项目用 TypeScript 按同样的接口和外观实现了一套；应用里的 `import { Button } from "nsh/base"` 不用改。
+
+这是社区项目，不是 Native Shell 官方的包。**还没有在微信开发者工具和真机上运行过**，见[测试](#测试)。
+
+## 对比
 
 另有一个用官方 wasm 引擎的版本：[nsh-platform-weapp](https://github.com/congwa/nsh-platform-weapp)（`--target weapp`）。两个可以同时安装。
 
@@ -19,8 +27,7 @@
 需要 Node 22.18 以上、nsh 0.11.0 以上、基础库 2.21.1 以上，以及[微信开发者工具](https://developers.weixin.qq.com/miniprogram/dev/devtools/download.html)。
 
 ```sh
-git clone https://github.com/congwa/nsh-platform-weapp-ts.git
-cd nsh-platform-weapp-ts && npm install && npm link   # 把 nsh-platform-weapp-ts 放进 PATH
+npm install -g nsh-platform-weapp-ts
 
 cd my-app
 nsh package --target weapp-ts --out dist   # 生成小程序工程，用微信开发者工具打开 dist
@@ -33,11 +40,14 @@ nsh test --target weapp-ts                 # 用 nsh 的无界面引擎运行应
 
 ## 版本
 
-版本号的前两位和对应的官方 nsh 相同，第三位由本项目自己递增，不一定等于官方的第三位。每个版本对照的官方提交写在 [Release](https://github.com/congwa/nsh-platform-weapp-ts/releases) 里。
+版本号的前两位和对应的官方 nsh 相同，第三位由本项目自己递增，不一定等于官方的第三位：这里的 0.11.1 不是官方的 nsh 0.11.1。
 
-| 本项目 | 对应的官方版本 |
-| --- | --- |
-| 0.11.x | nsh 0.11.0（[`02c8f4f`](https://github.com/longbridge/nsh/tree/v0.11.0)） |
+| 本项目 | 对照的官方版本 | 说明 |
+| --- | --- | --- |
+| 0.11.1 | 0.11.0（[`02c8f4f`](https://github.com/longbridge/nsh/tree/v0.11.0)） | npm 上的第一个版本；增加英文说明，运行时代码和 0.11.0 相同 |
+| 0.11.0 | 0.11.0（[`02c8f4f`](https://github.com/longbridge/nsh/tree/v0.11.0)） | 只在 GitHub 上 |
+
+0.11.1 用 nsh 0.11.0、0.11.1、0.12.0 的命令行各跑过一遍应用测试，都通过。官方 0.12.0 新增的组件和改变的行为不在这些版本里。
 
 ## 配置
 

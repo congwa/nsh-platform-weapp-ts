@@ -1,7 +1,17 @@
 {
   "name": "nsh-platform-weapp-ts",
-  "version": "0.11.0",
-  "description": "Native Shell (NSH) 的微信小程序平台，不使用 WebAssembly",
+  "version": "0.11.1",
+  "description": "WeChat Mini Program platform for Native Shell (NSH), without WebAssembly | Native Shell (NSH) 的微信小程序平台，不使用 WebAssembly",
+  "keywords": [
+    "nsh",
+    "native-shell",
+    "nsh-platform",
+    "weapp",
+    "wechat",
+    "miniprogram",
+    "mini-program",
+    "微信小程序"
+  ],
   "type": "module",
   "bin": {
     "nsh-platform-weapp-ts": "bin/nsh-platform-weapp-ts.mjs"
@@ -29,6 +39,8 @@
     "type": "git",
     "url": "git+https://github.com/congwa/nsh-platform-weapp-ts.git"
   },
+  "homepage": "https://github.com/congwa/nsh-platform-weapp-ts#readme",
+  "bugs": "https://github.com/congwa/nsh-platform-weapp-ts/issues",
   "dependencies": {
     "esbuild": "^0.28.2",
     "highlight.js": "^11.13.0",
