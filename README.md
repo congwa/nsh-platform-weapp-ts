@@ -31,6 +31,14 @@ nsh test --target weapp-ts                 # 用 nsh 的无界面引擎运行应
 
 开发者工具要在“设置 → 安全”里打开服务端口。命令行工具不在默认位置时，用 `WECHAT_DEVTOOLS_CLI` 指定。
 
+## 版本
+
+版本号的前两位和对应的官方 nsh 相同，第三位由本项目自己递增，不一定等于官方的第三位。每个版本对照的官方提交写在 [Release](https://github.com/congwa/nsh-platform-weapp-ts/releases) 里。
+
+| 本项目 | 对应的官方版本 |
+| --- | --- |
+| 0.11.x | nsh 0.11.0（[`02c8f4f`](https://github.com/longbridge/nsh/tree/v0.11.0)） |
+
 ## 配置
 
 应用根目录的 `weapp.json`，全部可省略：
