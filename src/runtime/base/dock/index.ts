@@ -7,6 +7,7 @@ import { windowSize } from '../../core/env.ts'
 import { warnOnce } from '../../core/tree.ts'
 import { each } from '../../core/rt.ts'
 import { measureAll } from '../../services/measure.ts'
+import { mainOffset, scrollTo } from '../../input/scroll.ts'
 import { grab } from '../grab.ts'
 import { fading, keyboardLift, panelMaxHeight, sheetMotion } from '../popup.ts'
 import { ResizablePanel, ResizablePanelGroup } from '../resizable.ts'
@@ -23,8 +24,18 @@ const GROW = { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, minHeight:
 
 interface Tab { panel: string; group: number; index: number; active: boolean; closable: boolean; zoomed: boolean }
 interface Box { left: number; top: number; width: number; height: number }
-interface Strip { group: number | null; bar: Node | null; content: Node | null; tabs: Map<string, Node> }
+interface Strip { group: number | null; bar: Node | null; scroll: Node | null; content: Node | null; tabs: Map<string, Node> }
 interface Drop { group: number; side: Edge | null; index: number; box: Box; line: boolean }
+
+/** 滚动一次隔这么久：每次是一次 `setData`。 */
+const ROLL_MS = 48
+/** 离两边 16 以内开始滚，越靠外越快。数值取自官方的 `autoscroll.rs`。 */
+function edgeSpeed(at: number, length: number) {
+  if (length <= 0) return 0
+  const zone = Math.min(16, length / 4)
+  const ramp = (past: number) => 12 + Math.min(1, past / (zone + 80)) * 52
+  return at > length - zone ? ramp(at - length + zone) : at < zone ? -ramp(zone - at) : 0
+}
 
 const same = (a: any, b: any) => a === b || JSON.stringify(a) === JSON.stringify(b)
 
@@ -146,7 +157,8 @@ export function DockArea(props: Props): Node {
   const drag = signal<{ panel: string; from: number | null; at: { x: number; y: number }; drop: Drop | null } | null>(null)
   // 拖动途中被锁定或放大：取消。
   effect(() => void ((props.locked || zoomed() !== null) && untracked(drag) && drag.set(null)))
-  let zones: { strip: Strip; bar: Box | null; content: Box | null; tabs: [string, Box][] }[] = []
+  /** `from` 是量的时候标签栏滚到哪里。 */
+  let zones: { strip: Strip; bar: Box | null; view: Box | null; from: number; content: Box | null; tabs: [string, Box][] }[] = []
   const tabOf = (panel: string): Tab | null => {
     const g = groups().find((x) => x.panels.includes(panel))
     return g ? { panel, group: g.id, index: Math.max(0, g.panels.filter(visible).indexOf(panel)), active: shownIn(g) === panel, closable: closable(panel), zoomed: zoomed() === g.id } : null
@@ -156,9 +168,9 @@ export function DockArea(props: Props): Node {
     drag.set({ panel, from, at, drop: null })
     zones = []
     const list = [...strips].filter((s) => (s.group === null) === untracked(compact))
-    void measureAll([node, ...list.flatMap((s) => [s.bar, s.content, ...s.tabs.values()].filter(Boolean))]).then(() => {
+    void measureAll([node, ...list.flatMap((s) => [s.bar, s.scroll, s.content, ...s.tabs.values()].filter(Boolean))]).then(() => {
       if (node.rect) area.set({ left: node.rect.left, top: node.rect.top })
-      zones = list.map((strip) => ({ strip, bar: strip.bar?.rect || null, content: strip.content?.rect || null, tabs: [...strip.tabs].filter(([, n]) => n.rect).map(([p, n]) => [p, n.rect] as [string, Box]) }))
+      zones = list.map((strip) => ({ strip, bar: strip.bar?.rect || null, view: strip.scroll?.rect || null, from: strip.scroll ? mainOffset(strip.scroll) : 0, content: strip.content?.rect || null, tabs: [...strip.tabs].filter(([, n]) => n.rect).map(([p, n]) => [p, n.rect] as [string, Box]) }))
       const d = untracked(drag)
       if (d) dragTo(d.at)
     })
@@ -171,13 +183,14 @@ export function DockArea(props: Props): Node {
     return g?.id === to.group && g.panels.indexOf(panel) === to.index ? null : to
   }
   const resolve = (panel: string, from: number | null, { x, y }: { x: number; y: number }): Drop | null => {
-    for (const { strip, bar, content, tabs } of zones) {
+    for (const { strip, bar, view, from: seen, content, tabs } of zones) {
       if (inside(bar, x, y)) {
-        const others = tabs.filter(([p]) => p !== panel).sort((a, b) => a[1].left - b[1].left)
+        const shift = strip.scroll ? seen - mainOffset(strip.scroll) : 0
+        const others = tabs.filter(([p]) => p !== panel).map(([p, b]): [string, Box] => [p, { ...b, left: b.left + shift }]).sort((a, b) => a[1].left - b[1].left)
         const index = others.filter(([, b]) => b.left + b.width / 2 < x).length
         const [prev, next] = [others[index - 1], others[index]]
         const at = prev && next ? (prev[1].left + prev[1].width + next[1].left) / 2 : prev ? prev[1].left + prev[1].width : next ? next[1].left : bar.left
-        const box = { left: clamp(at - 1, bar.left, bar.left + bar.width - 2), top: bar.top, width: 2, height: bar.height }
+        const box = { left: clamp(at - 1, (view || bar).left, (view || bar).left + (view || bar).width - 2), top: bar.top, width: 2, height: bar.height }
         if (strip.group !== null) return moved(panel, { group: strip.group, side: null, index, box, line: true })
         // 紧凑时标签来自几组，放进旁边那个标签的组里。
         const beside = prev || next
@@ -200,9 +213,30 @@ export function DockArea(props: Props): Node {
   }
   const dragTo = (at: { x: number; y: number }) => {
     const d = untracked(drag)
-    if (d) drag.set({ ...d, at, drop: resolve(d.panel, d.from, at) })
+    if (!d) return
+    drag.set({ ...d, at, drop: resolve(d.panel, d.from, at) })
+    roll()
   }
+  /** 拖到标签栏左右边上时，标签栏自己滚。 */
+  let rolling: any = null
+  const roll = () => {
+    clearTimeout(rolling)
+    rolling = null
+    const d = untracked(drag)
+    const zone = d && zones.find((z) => z.view && inside(z.bar, d.at.x, d.at.y))
+    if (!zone) return
+    const { view, strip: { scroll }, from, tabs } = zone
+    const most = Math.max(0, Math.max(0, ...tabs.map(([, b]) => b.left + b.width)) + from - view.left - view.width)
+    const now = mainOffset(scroll)
+    const to = clamp(now + edgeSpeed(d.at.x - view.left, view.width) * 0.25 * (ROLL_MS / 16), 0, most)
+    if (Math.abs(to - now) < 0.5) return
+    scrollTo(scroll, to, 0, false)
+    rolling = setTimeout(() => dragTo(untracked(drag)?.at ?? d.at), ROLL_MS)
+  }
+  cleanup(() => clearTimeout(rolling))
   const dropIt = () => {
+    clearTimeout(rolling)
+    rolling = null
     const d = untracked(drag)
     drag.set(null)
     // 拖出窗口才有 `onPanelDropOutside`，手机上没有窗口外面。
@@ -213,7 +247,7 @@ export function DockArea(props: Props): Node {
   }
 
   const strip = (group: number | null, panels: Accessor<string[]>, value: (panel: string) => Tab | null, shown: Accessor<string | null>) => {
-    const mine: Strip = { group, bar: null, content: null, tabs: new Map() }
+    const mine: Strip = { group, bar: null, scroll: null, content: null, tabs: new Map() }
     strips.add(mine)
     cleanup(() => strips.delete(mine))
     const holder = computed(() => (shown() === null ? null : value(shown())))
@@ -255,7 +289,7 @@ export function DockArea(props: Props): Node {
     const bar = part(
       { role: 'tablist', ...look(props, 'tabBar'), __base: { display: 'flex', flexDirection: 'row', flexShrink: 0 }, ref: (n: Node) => void (mine.bar = n) },
       slotOf('renderTabBarPrefix', false),
-      part({ tag: 'scroll', horizontal: true, scrollbar: false, __base: { flexShrink: 1, minWidth: 0 } }, part({ __base: { display: 'flex', flexDirection: 'row' } }, each(panels, tab, (p: string) => p))),
+      part({ tag: 'scroll', horizontal: true, scrollbar: false, __base: { flexShrink: 1, minWidth: 0 }, ref: (n: Node) => void (mine.scroll = n) }, part({ __base: { display: 'flex', flexDirection: 'row' } }, each(panels, tab, (p: string) => p))),
       slotOf('renderToolbar', true),
     )
     return { bar, mine }

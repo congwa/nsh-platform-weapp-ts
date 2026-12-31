@@ -140,10 +140,10 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 
 | 应用 | 代码 | 主包 | 分包 |
 | --- | --- | --- | --- |
-| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.22 MB | 0.29 MB | — |
-| [`test/apps/kit`](test/apps/kit) | 0.30 MB | 0.37 MB | 2 KB |
-| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.80 MB | 1.88 MB | — |
-| 官方 gallery（几乎用到全部组件） | 3.54 MB | 1.75 MB | 1.62 MB、0.62 MB、33 KB |
+| [`test/apps/tasks`](test/apps/tasks)（官方例子） | 0.22 MB | 0.30 MB | — |
+| [`test/apps/kit`](test/apps/kit) | 0.31 MB | 0.39 MB | 2 KB |
+| [`test/apps/editors`](test/apps/editors)（代码编辑器、富文本、终端、公式） | 1.82 MB | 1.90 MB | — |
+| 官方 gallery（几乎用到全部组件） | 3.57 MB | 1.77 MB | 1.66 MB、0.59 MB、33 KB |
 
 占得多的是：公式的字形 0.74 MB，富文本 0.32 MB，代码高亮。用到这些时把页面写成 `lazy`。
 
@@ -174,7 +174,7 @@ nsh 0.11.0，压缩代码后（微信限制单个包 2 MB、总计 30 MB）：
 | 输入框的 `onCaretMove`、`onPaste`、`onCompositionChange` | 不触发 | WebView 渲染下微信的输入框没有这些事件（组字事件只有 Skyline 有） |
 | 输入框的 `onSelectionChange` | 输入时报告光标位置；只移动光标、只改选区时不报告 | 微信的选区事件只有 Skyline 有 |
 | 硬件键盘、`keymap`、`ShortcutInput` | 按键不触发，不能录快捷键 | 手机上的微信不报告按键；PC 端有 `wx.onKeyDown`，还没有接入，见[计划](docs/plan.md) |
-| `contextMenu` | 没有右键菜单 | 小程序收不到右键 |
+| `contextMenu`（0.11.0 叫 `selectionMenu`，两个名字都收） | 没有右键菜单 | 小程序收不到右键 |
 | `Scrollbar.setTheme`、`scrollbar={外观}` | 不改变滚动条；要自己的样子，另放一个 `<Scrollbar>` | 滚动区自带的滚动条由微信画 |
 | `tooltip` | `<Tooltip open>` 才显示，别的内容不显示 | 触摸屏没有悬停，官方在手机上也不显示 |
 | 鼠标悬停才有的：代码编辑器的 `onHover`、`onHoverEnd`，日历的 `data-range-preview-*` | 不触发 | 触摸屏没有悬停 |
@@ -198,9 +198,15 @@ npm run test:app    # 打包 test/apps，在无界面的 Chrome 里操作（需�
 
 `test:app` 用微信开源的组件框架 [glass-easel](https://github.com/wechat-miniprogram/glass-easel) 运行生成的工程，`wx` 是假的。
 
-在这个环境里和官方 0.11.0 的网页版核对过：
+组件和接口按官方主干的 [`4e741f256`](https://github.com/longbridge/nsh/commit/4e741f256716fbb9c966176b28bff2fa3acf8247) 核对，每个相关提交的结论在 [`docs/upstream.md`](docs/upstream.md)。应用用 nsh 0.11.0 就能打包，有两处要注意：
 
-- 官方 gallery：手机宽度 77 页、1024 宽 76 页、48 组交互，逐张比较截图。版式和内容相同；不同的地方是上表里的能力、随机数据、几像素的行高差、惯性滚动停下的位置，以及文字折行：折行后的气泡按最大宽度占位，很窄的栏里长词断开的位置不同。
+- 富文本里的图片默认自成一段，和主干相同；0.11.0 是排在文字里。要排在文字里，写 `StarterKit.configure({ image: { inline: true } })`。
+- 从 `nsh/base` 导入 `RichDecorationViewProps`，要用比 0.11.0 新的 nsh，0.11.0 的命令行不认识这个名字。
+
+在这个环境里和官方核对过：
+
+- 官方兼容用例（`4e741f256`）：8 组 6273 步，5749 步一致，524 步不同。不同的是上表里的能力、行内文字和折行的位置、收不到的按键，以及时间只精确到毫秒（`performance.now()`）。`roving-direction` 要方向键，没有运行。
+- 官方 0.11.0 的 gallery：手机宽度 77 页、1024 宽 76 页、48 组交互，逐张比较截图。版式和内容相同；不同的地方是上表里的能力、随机数据、几像素的行高差、惯性滚动停下的位置，以及文字折行：折行后的气泡按最大宽度占位，很窄的栏里长词断开的位置不同。
 - 正则：在不认识 `\p{…}` 的模拟环境里，带编辑器和文档的应用能打开、能操作。
 - 富文本：70 组按键（打字、回车、退格、Markdown 快捷输入）的结果逐字相同，已收进 [`test/app/typing.json`](test/app/typing.json)。
 

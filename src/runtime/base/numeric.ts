@@ -4,7 +4,9 @@ const digitsOf = (x: number) => {
   if (!Number.isFinite(x)) return 0
   let v = Math.abs(x)
   let d = 0
-  while (d < 10 && Math.abs(v - Math.round(v)) > 1e-9 * Math.max(v, 1)) {
+  // 两端相减会带一点误差。相对误差有上限，时间戳上的一毫秒才算数。
+  const slack = () => Math.max(Math.min(Math.max(1e-9 * v, 1e-9), 1e-6), 4 * Number.EPSILON * v)
+  while (d < 10 && Math.abs(v - Math.round(v)) > slack()) {
     v *= 10
     d++
   }

@@ -1,6 +1,6 @@
 // `nsh:rt`：编译后的 TSX 调用的函数。
 
-import { batch, cleanup, computed, memos, renderEffect, root as rootOwner, signal, signals, untracked } from './reactive.ts'
+import { batch, cleanup, computed, getOwner, memos, renderEffect, root as rootOwner, runWithOwner, signal, signals, untracked } from './reactive.ts'
 import { elementOf, elements, isNode, Node, setStatesFor } from './node.ts'
 import { URL } from '../realm/url.ts'
 import { loadFont } from '../services/assets.ts'
@@ -95,7 +95,8 @@ export function hear(node: Node, name: string, fn: (...args: any[]) => any) {
   if (node.mounted && !had) touch(node)
 }
 
-export const bindProp = (node: Node, name: string, read: () => any) => renderEffect(() => prop(node, name, read()))
+/** 提示是一个元素：单独放，跟着自己读的东西换，不随别的属性重建。 */
+export const bindProp = (node: Node, name: string, read: () => any) => (name === 'tooltip' ? insertInto(node, () => tips(read())) : renderEffect(() => prop(node, name, read())))
 
 // 子节点 --------------------------------------------------------------------
 
@@ -200,7 +201,9 @@ export function cond(when: () => any, then?: any, otherwise?: any) {
 
 interface Row { item: any; index: any; dispose(): void; output: any }
 
-export function each(source: () => any, render: (item: any, index: any) => any, key?: (item: any, index: number) => any) {
+export function each(source: () => any, render: (item: any, index: any) => any, by?: 'index' | ((item: any, index: number) => any)) {
+  /** `key="index"`：按位置留住每一行。 */
+  const key = by === 'index' ? (_: any, i: number) => i : by
   let rows = new Map<any, Row[]>()
   cleanup(() => {
     for (const list of rows.values()) for (const row of list) row.dispose()
@@ -287,11 +290,17 @@ export function merge(...sources: any[]): any {
 /** @param only 只要这些属性 */
 export function spread(node: Node, source: any, skip: Record<string, any> = {}, only?: Set<string>) {
   let keys: string[] = []
+  let hint = false
+  const outside = getOwner()
   renderEffect(() => {
     const props = given(source) ?? {}
     const next = Object.keys(props).filter((key) => !Object.prototype.hasOwnProperty.call(skip, key) && (!only || only.has(key) || key.startsWith('data-')))
     for (const key of keys) if (!next.includes(key)) prop(node, key, undefined)
-    for (const key of next) if (key !== 'children') prop(node, key, props[key])
+    for (const key of next) if (key !== 'children' && key !== 'tooltip') prop(node, key, props[key])
+    if (!hint && next.includes('tooltip')) {
+      hint = true
+      runWithOwner(outside, () => bindProp(node, 'tooltip', () => given(source)?.tooltip))
+    }
     keys = next
   })
 }

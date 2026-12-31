@@ -738,7 +738,9 @@ export function DiffView(props: Props) {
     afterAnswer(() => untracked(() => {
       const row = rows().findIndex((r) => lineAt(r, side) === at)
       if (row < 0) return
-      const [top, height, y, room] = [topOf(row), geometry().heights[row], scrollY() - inset().top, view().height]
+      // 留白跟着行一起滚，盖在上面的按钮不动：要露在留白之间。
+      const [top, height, y, room] = [topOf(row), geometry().heights[row], scrollY(), Math.max(0, view().height - inset().top - inset().bottom)]
+      if (view().height && !room) return
       const vertical = options?.vertical ?? 'nearest'
       const bottom = top + height
       let to = top
@@ -748,7 +750,7 @@ export function DiffView(props: Props) {
         if (room && ((top >= y && bottom <= y + room) || (top <= y && bottom >= y + room))) return
         to = !room || top < y === height <= room ? top : bottom - room
       }
-      goTo({ side, line: at, above: top - to }, options?.animated ?? true)
+      goTo({ side, line: at, above: top - to + inset().top }, options?.animated ?? true)
     }))
   }
   const read = <T>(fn: () => T) => async () => untracked(fn)

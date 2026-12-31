@@ -220,6 +220,7 @@ const notifications = {
   requestPermission: () => Promise.resolve('unavailable'),
   async show(options: any) {
     if (!options?.id || !options.title) throw range('Notifications.show：`id` 和 `title` 不能是空的')
+    if (options.actions?.some((x: any) => !x?.id || !x.label)) throw range('Notifications.show：按钮的 `id` 和 `label` 不能是空的')
     warnOnce('notify', '小程序没有本地通知：用订阅消息，通过 host.call("wx.requestSubscribeMessage") 申请')
     return false
   },

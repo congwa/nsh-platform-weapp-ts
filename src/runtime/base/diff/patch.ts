@@ -146,6 +146,9 @@ export function textsOf(file: FilePatch) {
   const firsts: [number, number][] = []
   const starts: [number, number][] = []
   const blocks: Hunk[] = []
+  /** 挨着的改动连同上下文，中间没有跳过的行。 */
+  const runs: Hunk[] = []
+  let run: Hunk | null = null
   let block: Hunk | null = null
   let end: [number, number] | null = null
   const close = () => {
@@ -154,7 +157,10 @@ export function textsOf(file: FilePatch) {
   }
   for (const hunk of file.hunks) {
     const first: [number, number] = [fileLine(hunk.oldStart, hunk.oldCount), fileLine(hunk.newStart, hunk.newCount)]
-    if (end && (first[0] > end[0] || first[1] > end[1])) close()
+    if (end && (first[0] > end[0] || first[1] > end[1])) {
+      close()
+      run = null
+    }
     end = [first[0] + hunk.oldCount, first[1] + hunk.newCount]
     firsts.push(first)
     starts.push([o, n])
@@ -170,7 +176,12 @@ export function textsOf(file: FilePatch) {
       if (kind !== '+') old += line, o++
       if (kind !== '-') fresh += line, n++
     })
+    const [from, to] = starts[starts.length - 1]
+    if (o > from || n > to) {
+      if (!run) runs.push((run = { old: [from, o], new: [to, n] }))
+      else [run.old[1], run.new[1]] = [o, n]
+    }
   }
   close()
-  return { old, new: fresh, firsts, starts, blocks }
+  return { old, new: fresh, firsts, starts, blocks, runs }
 }

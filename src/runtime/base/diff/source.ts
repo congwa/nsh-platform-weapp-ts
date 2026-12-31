@@ -52,7 +52,7 @@ export function fromPatch(text: string, language: string | null | undefined, ign
   let headerAt = 0
   for (const file of files) {
     const parts = textsOf(file)
-    const model = ignoreWhitespace ? DiffModel.of(parts.old, parts.new, true) : DiffModel.within(parts.old, parts.new, parts.blocks)
+    const model = DiffModel.within(parts.old, parts.new, ignoreWhitespace ? parts.runs : parts.blocks, ignoreWhitespace)
     const path = file.newPath ?? file.oldPath
     const id = languageOf(language || path)
     SIDES.forEach((side, k) => {

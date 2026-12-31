@@ -5,7 +5,7 @@ import { List } from '../elements/list.ts'
 import { measureAll } from '../services/measure.ts'
 import { mainOffset, scrollTo } from '../input/scroll.ts'
 import { dropdown, openState, triggerRef, type Reason } from './popup.ts'
-import { afterAnswer, api, bits, computed, drawn, effect, h, host, look, NO_REF, kept, part, show, signal, untracked, valueOf, ownState, wire, type Accessor, type Node, type Props, named, UNNAMED } from './parts.ts'
+import { afterAnswer, api, bits, computed, drawn, effect, fitted, h, host, look, NO_REF, kept, part, show, signal, untracked, valueOf, ownState, wire, type Accessor, type Node, type Props, named, UNNAMED } from './parts.ts'
 import { each } from '../core/rt.ts'
 
 /** 不分大小写比较用。 */
@@ -103,7 +103,7 @@ function listbox(box: Box) {
       show(() => rows().length > MANY, () => List({ get each() { return rows() }, keyExtractor: (r: Row) => r.key, viewport: 'parent', children: (r: () => Row) => row(typeof r === 'function' ? r : () => r) }), () => each(rows, (r: () => Row) => row(r), (r: Row) => r.key)),
     ))
   const nothing = kept(() => props.empty)
-  const empty = show(() => !rows().length && !box.loading(), () => nothing)
+  const empty = (sheet = true) => show(() => !rows().length && !box.loading(), () => fitted(nothing, sheet))
   return { rows, lit, list, empty, highlight, first, accept, enabled }
 }
 /** 应用画的内容占满这一行。 */
@@ -114,7 +114,7 @@ const entryOf = (item: Item, index: number) => ({ value: item.key, title: item.l
 const nothing = (v: any) => (v === undefined ? undefined : v)
 
 export function Select(props: Props) {
-  const clearing = kept(() => props.clearButton)
+  const [clearing, header] = [kept(() => props.clearButton), kept(() => props.header)]
   const enabled = () => !props.disabled
   const open = openState(props, (next, reason) => props.onOpenChange?.({ open: next, reason }), enabled)
   const shown = () => open() && enabled()
@@ -174,6 +174,7 @@ export function Select(props: Props) {
       shown: (there) => (there ? props.onOpen?.() : props.onClose?.()),
       position: (e) => props.onPosition?.(e),
       content: (sheet) => [
+        fitted(header, sheet),
         show(() => props.searchable, () =>
           part({
             tag: 'input', ...look(props, 'search'), value: query, placeholder: () => props.searchPlaceholder ?? '', accessibilityLabel: () => props.searchAccessibilityLabel, testID: () => props.searchTestID, autoFocus: !sheet,
@@ -183,14 +184,14 @@ export function Select(props: Props) {
               box.first()
             },
           })),
-        box.list(), box.empty,
+        box.list(), box.empty(sheet),
       ],
     }),
   )
 }
 
 export function Combobox(props: Props) {
-  const [clearing, footer] = [kept(() => props.clearButton), kept(() => props.footer)]
+  const [clearing, header, footer] = [kept(() => props.clearButton), kept(() => props.header), kept(() => props.footer)]
   const enabled = () => !props.disabled
   const open = openState(props, (next, reason) => props.onOpenChange?.({ open: next, reason }), enabled)
   const shown = () => open() && enabled()
@@ -305,7 +306,7 @@ export function Combobox(props: Props) {
         ;(there ? props.onOpen : props.onClose)?.()
       },
       position: (e) => props.onPosition?.(e),
-      content: () => [box.list(), box.empty, show(() => footer() != null, () => part(look(props, 'footer'), footer))],
+      content: (sheet) => [fitted(header, sheet), box.list(), box.empty(sheet), show(() => footer() != null, () => part({ ...look(props, 'footer'), __base: sheet ? {} : { width: 0, minWidth: '100%' } }, fitted(footer, true)))],
     }),
   )
   ref.node.set(node)
@@ -361,7 +362,7 @@ export function Command(props: Props) {
         tag: 'input', ...look(props, 'search'), value: query, placeholder: () => props.placeholder ?? '', autoFocus: () => !!props.autoFocus, submitBehavior: 'submit',
         accessibilityLabel: () => props.searchAccessibilityLabel ?? props.accessibilityLabel, onChange: ({ value }: any) => edited(value), onSubmit: () => box.accept(),
       })), () => props.searchSuffix)),
-    box.list({ accessibilityLabel: () => props.accessibilityLabel }), box.empty,
+    box.list({ accessibilityLabel: () => props.accessibilityLabel }), box.empty(),
     () => props.footer,
   )
   api(props, node, {

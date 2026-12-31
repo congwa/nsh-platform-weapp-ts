@@ -83,14 +83,23 @@ export function calendarParts(props: Props, value: () => Picked, changed: (next:
     const year = split(now).y
     return given && given[0] < given[1] ? given : [year - 50, year + 50]
   }
+  /** 用户刚选的值和点的那一天：值传回来时，那一天看得见就不翻页。 */
+  let chosen: { value: Picked; day: number } | null = null
   const turnTo = (p: Picked) => void (p.start !== null && page.set(pageOf(p.start)))
+  const reveal = (day: number) => {
+    const at = pageOf(day) - untracked(page)
+    if (at < 0 || at >= untracked(months)) page.set(pageOf(day))
+  }
   let first = true
   effect(() => {
     const p = value()
     if (first) return void (first = false)
     untracked(() => {
       draft.set(null)
-      turnTo(p)
+      const mine = chosen
+      chosen = null
+      if (mine && samePick(mine.value, p)) reveal(mine.day)
+      else turnTo(p)
     })
   })
   const alignedYears = (year: number) => {
@@ -105,13 +114,14 @@ export function calendarParts(props: Props, value: () => Picked, changed: (next:
   const choose = (day: number) => {
     if (untracked(() => matches(props.disabledMatcher, day))) return
     const next = pick(untracked(shown), day)
+    chosen = { value: next, day }
     if (!complete(next)) {
       draft.set(next)
-      turnTo(next)
+      reveal(day)
       changed(next)
       return
     }
-    if (samePick(untracked(value), next)) turnTo(next)
+    if (samePick(untracked(value), next)) reveal(day)
     draft.set(null)
     changed(next)
   }

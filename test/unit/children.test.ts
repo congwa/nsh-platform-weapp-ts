@@ -4,11 +4,16 @@ import { beforeEach, test } from 'node:test'
 import './setup.ts'
 import { part } from '../../src/runtime/base/parts.ts'
 import { Node } from '../../src/runtime/core/node.ts'
-import { root as ownerRoot, signal, untracked, type Signal } from '../../src/runtime/core/reactive.ts'
-import { each, insert } from '../../src/runtime/core/rt.ts'
-import { adopt, commit, grip, islands, LEVELS, mount, onWake, resetTree, setRoot, type Host } from '../../src/runtime/core/tree.ts'
+import { cleanup, context, ErrorBoundary, Loading, root as ownerRoot, signal, untracked, type Signal } from '../../src/runtime/core/reactive.ts'
+import { bindProp, each, insert, spread } from '../../src/runtime/core/rt.ts'
+import { Menu } from '../../src/runtime/base/menu.ts'
+import { Popover, Sheet, Tooltip } from '../../src/runtime/base/overlays.ts'
+import { adopt, append, commit, detach, grip, islands, LEVELS, mount, onWake, resetTree, setRoot, type Host } from '../../src/runtime/core/tree.ts'
 import '../../src/runtime/elements/view.ts'
 
+// 弹出内容要量触发器：这里没有画面，量不到。
+const query: any = { in: () => query, select: () => query, boundingClientRect: () => query, exec: (done: any) => setTimeout(done) }
+;(globalThis as any).wx = Object.assign(Object.create((globalThis as any).wx), { createSelectorQuery: () => query })
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
 let sent = 0
 /**
@@ -209,4 +214,110 @@ test('zIndex 只在同一个上级里排先后', async () => {
   await settle()
   check()
   assert.equal(isolated(late), true)
+})
+
+test('节点搬进、搬出容器：按容器宽度写的样式重新算', async () => {
+  const [inside, moving] = ownerRoot(() => [part({ class: '@container' }), part({ class: 'p-1 @md:p-4' })])
+  ownerRoot(() => insert(page, [inside, moving]))
+  inside.rect = { left: 0, top: 0, width: 600, height: 10 }
+  await settle()
+  const padding = () => moving.sheet.paddingTop
+  assert.equal(padding(), 4)
+  append(inside, moving)
+  await settle()
+  assert.equal(padding(), 16)
+  append(page, moving)
+  await settle()
+  assert.equal(padding(), 4)
+  detach(moving)
+  append(inside, moving)
+  await settle()
+  assert.equal(padding(), 16)
+})
+
+test('Each 的 key 为 index：按位置留住每一行，内容跟着换', async () => {
+  const list = signal(['a', 'b'])
+  let made = 0
+  ownerRoot(() => insert(page, each(list, (item: any) => (made++, part({ tag: 'text' }, item)), 'index')))
+  await settle()
+  list.set(['c', 'b', 'd'])
+  await settle()
+  check()
+  assert.deepEqual([words(page), made], ['c|b|d', 3])
+})
+
+const words = (node: Node): string => (node.tag === 'raw' ? node.props.text : node.children.map(words).join('|'))
+const label = (value: string) => part({ tag: 'text' }, value)
+
+test('只有一个子节点时，表达式里读的变了会跟着变；组件只建一次', async () => {
+  const n = signal(0)
+  const Name = context('无')
+  let made = 0
+  const Once = () => (made++, label(`一次${n()}`))
+  const lone = (get: () => any) => ({ get children() { return get() } })
+  const each1 = lone(() => [n()].map((v) => label(`值${v}`)))
+  const once = lone(() => untracked(Once))
+  ownerRoot(() => insert(page, [
+    ErrorBoundary({ fallback: null, get children() { return each1.children } }),
+    Loading({ get children() { return each1.children } }),
+    Name.Provider({ value: 'x', get children() { return [n()].map((v) => untracked(() => label(`${Name()}${v}`))) } }),
+    ErrorBoundary({ fallback: null, get children() { return once.children } }),
+    Popover({ open: true, get children() { return each1.children } }),
+  ]))
+  await settle()
+  assert.match(words(page), /值0.*值0.*x0.*一次0.*值0/)
+  n.set(1)
+  await settle()
+  assert.match(words(page), /值1.*值1.*x1.*一次0.*值1/)
+  assert.equal(made, 1)
+})
+
+test('弹出内容正在关时保持原样，又打开时读新的', async () => {
+  const user = signal<{ name: string } | null>({ name: '甲' })
+  let gone = ''
+  const card = (u: any) => (cleanup(() => void (gone += u.name)), label(u.name))
+  const fade = { popupClass: 'transition-opacity duration-150', popupEndingClass: 'opacity-0' }
+  const own = (make: (props: any) => any) => make({ ...fade, get open() { return user() !== null }, get children() { return card(user()!) }, trigger: undefined })
+  for (const make of [Popover, Sheet, Menu]) {
+    gone = ''
+    user.set({ name: '甲' })
+    const stop = ownerRoot((stop) => (insert(page, own(make)), stop))
+    await settle()
+    assert.match(words(page), /甲/, make.name)
+    user.set(null)
+    await settle()
+    assert.match(words(page), /甲/, make.name)
+    assert.equal(gone, '')
+    user.set({ name: '乙' })
+    await settle()
+    assert.match(words(page), /乙/, make.name)
+    assert.doesNotMatch(words(page), /甲/)
+    assert.equal(gone, '甲')
+    stop()
+  }
+})
+
+test('提示不随别的属性重建，跟着自己读的东西换', async () => {
+  const [busy, on] = [signal(false), signal(true)]
+  let made = 0
+  const tip = () => (made++, Tooltip({ open: true, children: 'x' }))
+  const [a, b] = ownerRoot(() => {
+    const list = [part({}), part({})]
+    insert(page, list)
+    spread(list[0], { get disabled() { return busy() }, get tooltip() { return on() ? untracked(tip) : undefined } })
+    bindProp(list[1], 'tooltip', () => (on() ? untracked(tip) : undefined))
+    return list
+  })
+  const hints = () => [a, b].map((n) => n.children.filter((c) => c.tag === 'hint').length)
+  await settle()
+  assert.deepEqual([hints(), made], [[1, 1], 2])
+  busy.set(true)
+  await settle()
+  assert.equal(made, 2)
+  on.set(false)
+  await settle()
+  assert.deepEqual(hints(), [0, 0])
+  on.set(true)
+  await settle()
+  assert.deepEqual([hints(), made], [[1, 1], 4])
 })

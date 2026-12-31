@@ -13,7 +13,15 @@ const KEYBOARDS: Record<string, string> = { 'number-pad': 'number', numeric: 'di
 const RETURN_KEYS: Record<string, string> = { done: 'done', go: 'go', next: 'next', search: 'search', send: 'send' }
 const FONT = ['color', 'fontSize', 'fontWeight', 'fontFamily', 'fontStyle', 'lineHeight', 'letterSpacing', 'textAlign', 'textTransform', 'fontFeatureSettings', 'fontVariant', 'direction']
 
-interface Field { typed: string; shown: string; focus: boolean; selection: [number, number] | null; caret: [number, number] | null; turning?: boolean }
+interface Field { typed: string; shown: string; focus: boolean; selection: [number, number] | null; caret: [number, number] | null; turning?: boolean; /** 报过 `onFocus`，还没报 `onBlur`。 */ on?: boolean }
+/** 自己或外面的视图被禁用。弹窗里的输入框不受下面的页面影响。 */
+function disabled(node: Node) {
+  for (let n: Node | null = node; n; n = n.parent) {
+    if (n.states & STATE.disabled || n.props.disabled) return true
+    if (n.tag === 'overlay' || n.tag === 'modal') return false
+  }
+  return false
+}
 const valueOf = (node: Node) => (node.props.value === undefined ? undefined : String(node.props.value))
 const paintOf = (v: any) => paint(isLive(v) ? v.live() : v, env)
 
@@ -40,7 +48,7 @@ function fieldData(node: Node, sheet: Sheet): any {
     ...(p.accessibilityState?.invalid && { iv: true }),
     pc: sheet.placeholderColor ? `color:${paintOf(sheet.placeholderColor)}` : 'color:#8e8e93',
     mx: p.maxLength ?? -1,
-    ro: !!p.readonly || !!p.disabled,
+    ro: !!p.readonly || disabled(node),
     z: css,
     cf: submits ? RETURN_KEYS[p.returnKeyType] || 'done' : 'return',
     kh: p.submitBehavior === 'submit',
@@ -64,7 +72,16 @@ defineElement('input', {
   kind: 'f',
   base: { flexDirection: 'column', justifyContent: 'center' },
   describe(node, out, sheet) {
-    node.own ||= create(node)
+    const s: Field = (node.own ||= create(node))
+    // 禁用的输入框不能有焦点：正在输入时被禁用，收起键盘并报一次 `onBlur`。
+    if (s.focus && disabled(node)) {
+      s.focus = false
+      if (s.on) whenPainted(() => {
+        if (s.focus) return
+        if (wx.hideKeyboard) wx.hideKeyboard({ fail() {} })
+        fields.blurred(node)
+      })
+    }
     common(node, out)
     out.f = fieldData(node, sheet)
     // 别的内容变了，`value` 会跟着重新设一遍：带上现在的字，不把正在输入的盖掉。
@@ -80,7 +97,7 @@ defineElement('input', {
   tapped(node) {
     // 原生输入框只占内容区，点在边距上也要聚焦。
     const s: Field = node.own
-    if (!s || s.focus || node.props.readonly || node.props.disabled) return
+    if (!s || s.focus || node.props.readonly || disabled(node)) return
     s.focus = true
     touch(node)
   },
@@ -165,7 +182,7 @@ export const fields = {
   focused(node: Node) {
     const s: Field = node.own
     if (!s) return
-    s.focus = true
+    s.focus = s.on = true
     focusedNode = node
     if (node.props.selectTextOnFocus && s.typed) s.selection = [0, s.typed.length]
     batch(() => {
@@ -176,7 +193,9 @@ export const fields = {
   },
   blurred(node: Node) {
     const s: Field = node.own
-    if (!s) return
+    // 禁用时已经报过一次，微信自己的失焦不再报。
+    if (!s || s.on === false) return
+    s.on = false
     s.focus = false
     s.selection = null
     if (focusedNode === node) focusedNode = null

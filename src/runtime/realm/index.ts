@@ -4,7 +4,7 @@
 // 每个文件都会先导入这里，所以这里和它导入的文件不能反过来依赖 `core/`、`style/`：
 // 那样会成环，响应式系统还没有准备好就被用到（`test/unit/modules.test.ts` 检查）。
 
-import { assets } from '../services/assets.ts'
+import { assets, typeOf } from '../services/assets.ts'
 import * as encoding from './encoding.ts'
 import * as events from './events.ts'
 import * as net from './fetch.ts'
@@ -30,6 +30,11 @@ export const Response = net.Response
 export const ReadableStream = streams.ReadableStream
 export const ReadableStreamDefaultReader = streams.ReadableStreamDefaultReader
 export const ReadableStreamBYOBReader = streams.ReadableStreamBYOBReader
+export const ReadableStreamDefaultController = streams.ReadableStreamDefaultController
+export const ReadableByteStreamController = streams.ReadableByteStreamController
+export const ReadableStreamBYOBRequest = streams.ReadableStreamBYOBRequest
+export const WritableStreamDefaultController = streams.WritableStreamDefaultController
+export const TransformStreamDefaultController = streams.TransformStreamDefaultController
 export const WritableStream = streams.WritableStream
 export const WritableStreamDefaultWriter = streams.WritableStreamDefaultWriter
 export const TransformStream = streams.TransformStream
@@ -37,7 +42,7 @@ export const TextDecoderStream = streams.TextDecoderStream
 export const TextEncoderStream = streams.TextEncoderStream
 export const CountQueuingStrategy = streams.CountQueuingStrategy
 export const ByteLengthQueuingStrategy = streams.ByteLengthQueuingStrategy
-export const fetch = /* @__PURE__ */ net.createFetch(wx, (path: string) => assets.read(path))
+export const fetch = /* @__PURE__ */ net.createFetch(wx, (path: string) => assets.read(path), typeOf)
 export const WebSocket = /* @__PURE__ */ net.createWebSocket(wx, events)
 
 const started = /* @__PURE__ */ Date.now()

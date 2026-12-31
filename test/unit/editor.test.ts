@@ -192,6 +192,27 @@ test('查找：空匹配不会停在原地，也算结果', () => {
   assert.deepEqual(found('foo foobar', 'foo', { wholeWord: true }), [[0, 3]])
 })
 
+test('查找：只在给的范围里找，伸到外面的截短，重叠的范围不重复', () => {
+  const found = (text: string, query: string, ranges: [number, number][], regex = true) => findAll(text, { query, regex }, ranges).matches.map((r) => [r.from, r.to])
+  assert.deepEqual(found('aaaa', 'a+', [[1, 3]]), [[1, 3]])
+  assert.deepEqual(found('foo foo foo', 'foo', [[4, 7]], false), [[4, 7]])
+  assert.deepEqual(found('foo foo', 'foo', [[0, 5], [2, 7]], false), [[0, 3], [4, 7]])
+  // 挨着的两段不并在一起，匹配不能跨过去。
+  assert.deepEqual(found('abcd', 'bc', [[0, 2], [2, 4]], false), [])
+})
+
+test('块注释：前后各有一处注释时不当成一处', () => {
+  const toggled = (text: string) => {
+    const m = new Model(text, rulesOf('ts'))
+    m.select([{ a: 0, h: text.length }])
+    m.run('toggleBlockComment')
+    return m.text
+  }
+  assert.equal(toggled('/* a */'), 'a')
+  assert.notEqual(toggled('/* a */ x /* b */'), 'a */ x /* b')
+  assert.equal(toggled('/* "*/" */'), '"*/"')
+})
+
 test('输入法：拼音换成汉字以后，一次撤销就回到打字之前', () => {
   const m = model('ab', [2, 2])
   for (const c of 'ni') m.type(c)

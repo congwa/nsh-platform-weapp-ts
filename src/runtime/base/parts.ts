@@ -122,6 +122,9 @@ export const show = (when: () => any, render: () => any, otherwise?: () => any) 
   return computed(() => (on() ? untracked(render) : otherwise ? untracked(otherwise) : null))
 }
 
+/** 弹窗里应用给的一块，外面包一层：和弹窗里面一样宽，但不撑宽弹窗，弹窗的宽度由各项决定。`off` 时照常。 */
+export const fitted = (slot: () => any, off = false) => show(() => slot() != null, () => part({ __base: off ? {} : { width: 0, minWidth: '100%' } }, slot))
+
 /**
  * 应用给的一块内容（`footer`、`empty` 这样的属性）：第一次用到时建，留到组件销毁，
  * 藏起来再显示还是同一份。有没有给也从这里读：直接读 `props` 会多建一份。

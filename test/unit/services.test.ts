@@ -284,6 +284,68 @@ test('声音的地址：file:、data:、blob:、包里的相对路径', async ()
   assert.deepEqual((await sourceOf('a.mp3'))[0], '/assets/a.mp3')
 })
 
+test('播放器：blob: 地址作废以后还能播放', async () => {
+  const url = realm.URL.createObjectURL(new realm.Blob([Uint8Array.of(1)], { type: 'audio/mpeg' }))
+  const player = new AudioPlayer(url)
+  realm.URL.revokeObjectURL(url)
+  await player.play()
+  assert.equal(player.state, 'playing')
+  player.dispose()
+})
+
+// 视频 ------------------------------------------------------------------------
+
+test('视频：blob: 和 data: 写成临时文件，换地址、去掉时删', async () => {
+  const { Node, elements } = await import('../../src/runtime/core/node.ts')
+  await import('../../src/runtime/elements/media.ts')
+  const kind: any = elements.video
+  const node = new Node('video')
+  node.mounted = true
+  const errors: string[] = []
+  node.handlers.set('onError', (e: any) => void errors.push(e.message))
+  const shown = (src: string) => {
+    node.props.src = src
+    const out: any = {}
+    kind.describe(node, out, {})
+    return out.d.u
+  }
+  const url = realm.URL.createObjectURL(new realm.Blob([Uint8Array.of(1, 2)], { type: 'video/webm' }))
+  const first = shown(url)
+  assert.match(first, /nsh-tmp\/\d+\.webm$/)
+  realm.URL.revokeObjectURL(url)
+  assert.equal(shown(url), first)
+  const second = shown('data:video/mp4;base64,AQI=')
+  assert.match(second, /\.mp4$/)
+  assert.ok(!files.has(first) && files.has(second))
+  assert.equal(shown('https://a.b/c.mp4'), 'https://a.b/c.mp4')
+  assert.ok(!files.has(second))
+  assert.deepEqual([shown(url), shown(url)], ['', ''])
+  await wait(5)
+  assert.equal(errors.length, 1)
+})
+
+// 菜单 ------------------------------------------------------------------------
+
+test('菜单：closeOnSelect 为 false 的项选了以后，用新的内容再打开', async () => {
+  const { chooseItem } = await import('../../src/runtime/base/dialogs.ts')
+  const lists: string[][] = []
+  const answers = [0, 1]
+  real.showActionSheet = (o: any) => {
+    lists.push(o.itemList)
+    const tapIndex = answers.shift()
+    setTimeout(() => (tapIndex === undefined ? o.fail({ errMsg: 'showActionSheet:fail cancel' }) : o.success({ tapIndex })))
+  }
+  let checked = false
+  const picked: string[] = []
+  const chosen = await chooseItem(() => [{ id: 'grid', label: '网格', checked, closeOnSelect: false }, { id: 'done', label: '完成' }], (id) => {
+    picked.push(id)
+    if (id === 'grid') checked = !checked
+  })
+  assert.deepEqual([chosen, picked, lists], [true, ['grid', 'done'], [['网格', '完成'], ['✓ 网格', '完成']]])
+  assert.equal(await chooseItem(() => [{ id: 'a', label: 'a' }], () => {}), false)
+  delete real.showActionSheet
+})
+
 // 图片 ------------------------------------------------------------------------
 
 test('Blob 的地址能给图片用：写成临时文件，作废时删掉；SVG 用 data 地址', () => {

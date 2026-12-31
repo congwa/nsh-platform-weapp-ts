@@ -92,7 +92,7 @@ export class Columns {
   }
   setWidth(def: number, width: number) {
     if (Number.isNaN(width)) return false
-    this.settled[def] = true
+    this.settled[def] = this.fitted[def] = true
     this.bases[def] = fit(this.specs[def], width)
     return this.relayout()
   }

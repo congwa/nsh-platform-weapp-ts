@@ -1,7 +1,7 @@
 // 自己画的滚动条：跟着某个滚动区，能拖。
 
 import { reduceMotion } from '../core/env.ts'
-import { scrollTo } from '../input/scroll.ts'
+import { leftOf, scrollTo } from '../input/scroll.ts'
 import { AnimatedValue } from '../motion/animated.ts'
 import { measureAll } from '../services/measure.ts'
 import { cleanup, clamp, computed, effect, hear, host, isNode, look, part, signal, untracked, type Node, type Props } from './parts.ts'
@@ -30,7 +30,7 @@ function Bar(props: Props) {
     if (!node?.rect || !node.own?.content) return
     const { offset, content } = node.own
     const old = untracked(metrics)
-    const at = untracked(drag) ? old.at : horizontal ? offset.x : offset.y
+    const at = untracked(drag) ? old.at : horizontal ? leftOf(node) : offset.y
     metrics.set({ view: horizontal ? node.rect.width : node.rect.height, content: horizontal ? content.width : content.height, at })
     if (moved && at !== old.at) awake()
   }
@@ -82,7 +82,7 @@ function Bar(props: Props) {
     if (!node || far <= 0) return
     const to = clamp(position / far, 0, 1) * untracked(range)
     metrics.set({ ...untracked(metrics), at: to })
-    scrollTo(node, horizontal ? to : 0, horizontal ? 0 : to, false)
+    scrollTo(node, horizontal ? leftOf(node, to) : 0, horizontal ? 0 : to, false)
   }
   let from = 0
   const along = (e: any) => (horizontal ? e.pageX : e.pageY)

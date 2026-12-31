@@ -571,7 +571,7 @@ export class Model {
           if (from === to) [from, to] = [this.starts[this.lineAt(from)] + this.lead(this.lineAt(from)).length, this.end(this.lineAt(to))]
           const inner = this.text.slice(from, to)
           const m = inner.trim()
-          if (m.startsWith(open) && m.endsWith(close) && m.length >= open.length + close.length) return { from, to, text: inner.replace(m, () => m.slice(open.length, -close.length).replace(/^ | $/g, '')), a: 0 }
+          if (m.startsWith(open) && m.endsWith(close) && m.length >= open.length + close.length && !endsSecond(m.slice(open.length, -close.length), open, close)) return { from, to, text: inner.replace(m, () => m.slice(open.length, -close.length).replace(/^ | $/g, '')), a: 0 }
           return { from, to, text: `${open} ${inner} ${close}`, a: open.length + 1, h: open.length + 1 + inner.length }
         })
       }
@@ -691,7 +691,29 @@ export function insideCluster(text: string, at: number): boolean {
   return isLow(c) || EXTEND.test(c) || text[at - 1] === '\u200d' || (REGIONAL.test(c) && REGIONAL.test(clusters(text.slice(Math.max(0, at - 32), at)).pop() || ''))
 }
 
+/** `inner` 后面的 `close` 结束的是不是里面另一处注释，像 ` a *\/ x /* b `。从后往前数，字符串里单独的 `*\/` 不算。 */
+function endsSecond(inner: string, open: string, close: string) {
+  let depth = 1
+  const parts = inner.split(close).reverse()
+  for (let i = 0; i < parts.length; i++) {
+    const opens = parts[i].split(open).length - 1
+    if (opens >= depth) return i + 1 < parts.length
+    depth += 1 - opens
+  }
+  return false
+}
+
 // 查找 ----------------------------------------------------------------------
+/** 排好序，重叠的并在一起；挨着的分开，匹配不能跨过去。 */
+function merged(ranges: [number, number][]) {
+  const out: [number, number][] = []
+  for (const [a, b] of ranges.map(([a, b]): [number, number] => [Math.min(a, b), Math.max(a, b)]).sort((x, y) => x[0] - y[0] || x[1] - y[1])) {
+    const last = out[out.length - 1]
+    if (last && (a < last[1] || a === last[0] || (a === b && a === last[1]))) last[1] = Math.max(last[1], b)
+    else out.push([a, b])
+  }
+  return out
+}
 export interface Search { query: string; caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; inSelection?: boolean }
 export interface Match { from: number; to: number; groups: RegExpExecArray }
 export function findAll(text: string, s: Search | null | undefined, ranges: [number, number][] | null): { matches: Match[]; error: string | null; pattern: RegExp | null } {
@@ -703,21 +725,36 @@ export function findAll(text: string, s: Search | null | undefined, ranges: [num
     return { matches: [], error: String((e as Error).message || e), pattern: null }
   }
   const matches: Match[] = []
+  const scopes = ranges ? merged(ranges) : [[0, text.length]]
   const word = (c: string | undefined) => !!c && WORD.test(c)
   /** 按码点前进：带 `u` 的正则停在代理对中间会退回开头，永远走不完。 */
   const after = (at: number) => at + (text.codePointAt(at) > 0xffff ? 2 : 1)
   let end = -1
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    const [from, to] = [m.index, m.index + m[0].length]
-    // 紧跟着上一处的空匹配是它的一部分；不是整词的，里面可能还有。
-    if ((from === to && from === end) || (s.wholeWord && from < to && ((word(text[from]) && word(text[from - 1])) || (word(text[to - 1]) && word(text[to]))))) {
-      re.lastIndex = after(from)
-      continue
+  let sticky: RegExp | null = null
+  for (const [start, stop] of scopes) {
+    re.lastIndex = start
+    for (let m = re.exec(text); m && m.index <= stop; m = re.exec(text)) {
+      const from = m.index
+      if (from + m[0].length > stop) {
+        // 伸到范围外面：看在范围里能不能也匹配上。
+        sticky ||= new RegExp(re.source, `${re.flags}y`)
+        sticky.lastIndex = from
+        m = sticky.exec(text.slice(0, stop))
+        if (!m) {
+          re.lastIndex = after(from)
+          continue
+        }
+      }
+      const to = from + m[0].length
+      // 紧跟着上一处的空匹配是它的一部分；不是整词的，里面可能还有。
+      if ((from === to && from === end) || (s.wholeWord && from < to && ((word(text[from]) && word(text[from - 1])) || (word(text[to - 1]) && word(text[to]))))) {
+        re.lastIndex = after(from)
+        continue
+      }
+      end = to
+      re.lastIndex = from === to ? after(to) : to
+      matches.push({ from, to, groups: m })
     }
-    end = to
-    if (from === to) re.lastIndex = after(to)
-    if (ranges && !ranges.some(([a, b]) => from >= a && to <= b)) continue
-    matches.push({ from, to, groups: m })
   }
   return { matches, error: null, pattern: re }
 }

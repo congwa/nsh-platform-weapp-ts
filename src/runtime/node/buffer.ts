@@ -4,9 +4,31 @@ import { atob as decode, base64Decode, base64Encode, btoa as encode, bytesOf, ut
 
 export type Encoding = 'utf8' | 'utf-8' | 'hex' | 'base64' | 'base64url' | 'latin1' | 'binary' | 'ascii' | 'utf16le' | 'ucs2'
 
+const words = (text: string) => text.split(' ')
+/** 官方认的写法，都换成下面 `switch` 里的名字。 */
+const NAMES = new Map(([
+  ['utf8', words('utf8 utf-8 unicode-1-1-utf8')], ['hex', ['hex']], ['base64', ['base64']], ['base64url', ['base64url']],
+  ['latin1', words('latin1 binary cp819 csisolatin1 ibm819 iso-8859-1 iso-ir-100 iso8859-1 iso88591 iso_8859-1 iso_8859-1:1987 l1')],
+  ['ascii', words('ascii us-ascii ansi_x3.4-1968')], ['windows-1252', words('windows-1252 cp1252 x-cp1252')],
+  ['utf16le', words('utf16le utf-16le utf16 utf-16 ucs2 ucs-2')], ['utf16be', words('utf16be utf-16be')],
+] as [string, string[]][]).flatMap(([name, list]) => list.map((x): [string, string] => [x, name])))
+const named = (encoding: any): string => {
+  const name = NAMES.get(String(encoding).toLowerCase())
+  if (!name) throw new TypeError(`Unknown encoding: ${encoding}`)
+  return name
+}
+/** Windows-1252 里 0x80–0x9f 对应的字；没有对应的五个照原样。 */
+const CP1252 = Array.from('€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ')
+const units = (text: string, byte: (unit: number, i: number) => number) => {
+  const out = new Uint8Array(text.length)
+  for (let i = 0; i < text.length; i++) out[i] = byte(text.charCodeAt(i), i)
+  return out
+}
+
 function encodeText(text: string, encoding: string = 'utf8'): Uint8Array {
-  switch (encoding.toLowerCase()) {
-    case 'utf8': case 'utf-8': return utf8Encode(text)
+  const name = named(encoding)
+  switch (name) {
+    case 'utf8': return utf8Encode(text)
     case 'hex': {
       const out = new Uint8Array(text.length >> 1)
       for (let i = 0; i < out.length; i++) {
@@ -16,30 +38,38 @@ function encodeText(text: string, encoding: string = 'utf8'): Uint8Array {
       }
       return out
     }
-    case 'base64': case 'base64url': return base64Decode(text.replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/]/g, ''))
-    case 'latin1': case 'binary': case 'ascii': return Uint8Array.from(text, (c) => c.charCodeAt(0) & 255)
-    case 'utf16le': case 'ucs2': case 'utf-16le': {
+    case 'base64': case 'base64url': {
+      const clean = text.replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/]/g, '')
+      // 末尾多出的一个字凑不成一个字节，和 Node 一样不要。
+      return base64Decode(clean.length % 4 === 1 ? clean.slice(0, -1) : clean)
+    }
+    // 一个 UTF-16 单元一个字节。
+    case 'latin1': case 'ascii': return units(text, (unit) => unit & 255)
+    case 'windows-1252': return units(text, (unit, i) => (CP1252.includes(text[i]) ? 128 + CP1252.indexOf(text[i]) : unit & 255))
+    default: {
       const out = new Uint8Array(text.length * 2)
-      for (let i = 0; i < text.length; i++) out.set([text.charCodeAt(i) & 255, text.charCodeAt(i) >> 8], i * 2)
+      const view = new DataView(out.buffer)
+      for (let i = 0; i < text.length; i++) view.setUint16(i * 2, text.charCodeAt(i), name === 'utf16le')
       return out
     }
-    default: throw new TypeError(`Unknown encoding: ${encoding}`)
   }
 }
 export function decodeText(bytes: Uint8Array, encoding: string = 'utf8'): string {
-  switch (encoding.toLowerCase()) {
-    case 'utf8': case 'utf-8': return utf8Decode(bytes)
+  const name = named(encoding)
+  switch (name) {
+    case 'utf8': return utf8Decode(bytes)
     case 'hex': return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
     case 'base64': return base64Encode(bytes)
     case 'base64url': return base64Encode(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-    case 'latin1': case 'binary': return Array.from(bytes, (b) => String.fromCharCode(b)).join('')
+    case 'windows-1252': return Array.from(bytes, (b) => CP1252[b - 128] ?? String.fromCharCode(b)).join('')
+    case 'latin1': return Array.from(bytes, (b) => String.fromCharCode(b)).join('')
     case 'ascii': return Array.from(bytes, (b) => String.fromCharCode(b & 127)).join('')
-    case 'utf16le': case 'ucs2': case 'utf-16le': {
+    default: {
+      const high = name === 'utf16le' ? 1 : 0
       let out = ''
-      for (let i = 0; i + 1 < bytes.length; i += 2) out += String.fromCharCode(bytes[i] | (bytes[i + 1] << 8))
+      for (let i = 0; i + 1 < bytes.length; i += 2) out += String.fromCharCode(bytes[i + 1 - high] | (bytes[i + high] << 8))
       return out
     }
-    default: throw new TypeError(`Unknown encoding: ${encoding}`)
   }
 }
 
@@ -61,7 +91,7 @@ export class Buffer extends Uint8Array {
   static allocUnsafe = (size: number) => new Buffer(size)
   static allocUnsafeSlow = (size: number) => new Buffer(size)
   static isBuffer = (value: any): value is Buffer => value instanceof Buffer
-  static isEncoding = (name: any) => /^(utf-?8|hex|base64(url)?|latin1|binary|ascii|utf-?16le|ucs2)$/i.test(String(name))
+  static isEncoding = (name: any) => NAMES.has(String(name).toLowerCase())
   static byteLength = (value: any, encoding?: string) => (typeof value === 'string' ? encodeText(value, encoding).length : value.byteLength)
   static concat(list: Uint8Array[], total = list.reduce((n, b) => n + b.length, 0)) {
     const out = new Buffer(total)

@@ -22,6 +22,78 @@ function limitOf(strategy: any, fallback: number) {
   return limit
 }
 
+/** 一次还没有等到数据的读取。 */
+interface Read extends Wait { into?: Uint8Array; request?: ReadableStreamBYOBRequest }
+
+class Controller {
+  _stream: ReadableStream
+  constructor(stream: ReadableStream) { this._stream = stream }
+  get desiredSize() { return this._stream._desired() }
+  enqueue(chunk: any) {
+    const stream = this._stream
+    if (stream._closing || stream._state !== 'readable') throw new TypeError('流已经关闭，不能再放入')
+    if (stream._reads.length) stream._answer(chunk)
+    else {
+      try {
+        stream._queue.push({ chunk, size: stream._size(chunk) })
+      } catch (error) {
+        stream._fail(error)
+        throw error
+      }
+    }
+    stream._pull()
+  }
+  close() {
+    const stream = this._stream
+    if (stream._closing || stream._state !== 'readable') throw new TypeError('流已经关闭')
+    stream._closing = true
+    if (!stream._queue.length) stream._finish()
+  }
+  error(error?: any) { this._stream._fail(error) }
+}
+export class ReadableStreamDefaultController extends Controller {}
+export class ReadableByteStreamController extends Controller {
+  enqueue(chunk: any) {
+    if (!ArrayBuffer.isView(chunk) || !chunk.byteLength) throw new TypeError('字节流只能放入不为空的字节')
+    super.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice())
+  }
+  /** 正在等的那次读取给的缓冲区；设了 `autoAllocateChunkSize` 时，普通的读取也有。 */
+  get byobRequest(): ReadableStreamBYOBRequest | null {
+    const read = this._stream._reads[0]
+    if (!read) return null
+    const size = this._stream._source.autoAllocateChunkSize
+    if (!read.into && size) read.into = new Uint8Array(size)
+    return read.into ? (read.request ||= new ReadableStreamBYOBRequest(this._stream, read.into)) : null
+  }
+}
+export class ReadableStreamBYOBRequest {
+  /** 回答过以后是 null。 */
+  view: Uint8Array | null
+  _stream: ReadableStream
+  constructor(stream: ReadableStream, into: Uint8Array) {
+    this._stream = stream
+    this.view = new Uint8Array(into.buffer, into.byteOffset, into.byteLength)
+  }
+  respond(written: number) {
+    const { view, _stream: stream } = this
+    const size = Number(written)
+    if (!view) {
+      // 关掉以后要用 0 收尾。
+      if (size === 0 && stream._state === 'closed') return
+      throw new TypeError('这次读取已经回答过了')
+    }
+    if (!(size > 0 && size <= view.byteLength)) throw size === 0 ? new TypeError('没有写入内容') : new RangeError('写入的字节数超出了缓冲区')
+    stream._answer(view.subarray(0, size))
+    stream._pull()
+  }
+  respondWithNewView(view: ArrayBufferView) {
+    if (!ArrayBuffer.isView(view)) throw new TypeError('要给一个缓冲区视图')
+    if (this.view && (view.byteOffset !== this.view.byteOffset || view.buffer.byteLength !== this.view.buffer.byteLength)) throw new RangeError('要给同一个缓冲区、同一个位置的视图')
+    if (this.view && view.buffer !== this.view.buffer) this.view.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength))
+    this.respond(view.byteLength)
+  }
+}
+
 export class ReadableStream {
   _state: 'readable' | 'closed' | 'errored' = 'readable'
   _error: any = undefined
@@ -29,7 +101,7 @@ export class ReadableStream {
   /** 读过或取消过：`Response.bodyUsed`。 */
   _disturbed = false
   _queue: { chunk: any; size: number }[] = []
-  _reads: Wait[] = []
+  _reads: Read[] = []
   _source: any
   _limit: number
   _size: (chunk: any) => number
@@ -45,34 +117,7 @@ export class ReadableStream {
     this._source = source || {}
     this._limit = limitOf(strategy, bytes ? 0 : 1)
     this._size = bytes ? (chunk) => chunk.byteLength : sizeOf(strategy)
-    const stream = this
-    this._controller = {
-      byobRequest: null,
-      get desiredSize() { return stream._desired() },
-      enqueue(chunk: any) {
-        if (stream._closing || stream._state !== 'readable') throw new TypeError('流已经关闭，不能再放入')
-        if (bytes) {
-          if (!ArrayBuffer.isView(chunk) || !chunk.byteLength) throw new TypeError('字节流只能放入不为空的字节')
-          chunk = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength).slice()
-        }
-        if (stream._reads.length) stream._reads.shift().resolve({ value: chunk, done: false })
-        else {
-          try {
-            stream._queue.push({ chunk, size: stream._size(chunk) })
-          } catch (error) {
-            stream._fail(error)
-            throw error
-          }
-        }
-        stream._pull()
-      },
-      close() {
-        if (stream._closing || stream._state !== 'readable') throw new TypeError('流已经关闭')
-        stream._closing = true
-        if (!stream._queue.length) stream._finish()
-      },
-      error: (error: any) => stream._fail(error),
-    }
+    this._controller = bytes ? new ReadableByteStreamController(this) : new ReadableStreamDefaultController(this)
     const begun = this._source.start?.(this._controller)
     Promise.resolve(begun).then(() => {
       this._started = true
@@ -96,9 +141,18 @@ export class ReadableStream {
       this._pull()
     }, (error) => this._fail(error))
   }
+  /** 把数据交给等得最久的那次读取。 */
+  _answer(chunk: any) {
+    const read = this._reads.shift()
+    if (read.request) read.request.view = null
+    read.resolve({ value: chunk, done: false })
+  }
   _finish() {
     this._state = 'closed'
-    for (const read of this._reads.splice(0)) read.resolve({ value: undefined, done: true })
+    for (const read of this._reads.splice(0)) {
+      if (read.request) read.request.view = null
+      read.resolve({ value: undefined, done: true })
+    }
     this._reader?._closed.resolve()
   }
   _fail(error: any) {
@@ -109,7 +163,8 @@ export class ReadableStream {
     for (const read of this._reads.splice(0)) read.reject(error)
     this._reader?._closed.reject(error)
   }
-  _read(): Promise<any> {
+  /** `into` 是应用给的缓冲区：数据源可以直接往里写。 */
+  _read(into?: Uint8Array): Promise<any> {
     this._disturbed = true
     if (this._queue.length) {
       const { chunk } = this._queue.shift()
@@ -119,7 +174,7 @@ export class ReadableStream {
     }
     if (this._state === 'errored') return Promise.reject(this._error)
     if (this._state === 'closed') return Promise.resolve({ value: undefined, done: true })
-    const read = wait()
+    const read: Read = Object.assign(wait(), { into })
     this._reads.push(read)
     this._pull()
     return read.promise
@@ -296,7 +351,8 @@ export class ReadableStreamBYOBReader extends ReadableStreamDefaultReader {
     let done = false
     while (!done && (n < min * unit || n % unit)) {
       const stream = this._stream
-      const next = await super.read()
+      if (!stream) throw new TypeError('已经放开了这个流')
+      const next = await stream._read(into.subarray(n))
       done = next.done
       if (done) break
       const part = next.value.subarray(0, into.length - n)
@@ -308,6 +364,13 @@ export class ReadableStreamBYOBReader extends ReadableStreamDefaultReader {
     }
     return { value: new (view.constructor as any)(view.buffer, view.byteOffset, view instanceof DataView ? n : Math.floor(n / unit)), done: done && !n }
   }
+}
+
+export class WritableStreamDefaultController {
+  _stream: WritableStream
+  constructor(stream: WritableStream) { this._stream = stream }
+  get signal() { return this._stream._control.signal }
+  error(error?: any) { this._stream._fail(error) }
 }
 
 export class WritableStream {
@@ -323,7 +386,7 @@ export class WritableStream {
   /** 前面的写入都做完。 */
   _tail: Promise<any>
   _control = new AbortController()
-  _controller = { signal: this._control.signal, error: (error: any) => this._fail(error) }
+  _controller = new WritableStreamDefaultController(this)
   constructor(sink: any = {}, strategy: any = {}) {
     this._sink = sink || {}
     this._limit = limitOf(strategy, 1)
@@ -422,6 +485,15 @@ export class WritableStreamDefaultWriter {
   }
 }
 
+export class TransformStreamDefaultController {
+  _on: { size(): number | null; put(chunk: any): void; fail(error: any): void; end(): void }
+  constructor(on: TransformStreamDefaultController['_on']) { this._on = on }
+  get desiredSize() { return this._on.size() }
+  enqueue(chunk?: any) { this._on.put(chunk) }
+  error(error?: any) { this._on.fail(error) }
+  terminate() { this._on.end() }
+}
+
 export class TransformStream {
   readable: ReadableStream
   writable: WritableStream
@@ -434,18 +506,18 @@ export class TransformStream {
       this.writable._fail(error)
       demand.resolve()
     }
-    const controller = {
-      get desiredSize() { return out.desiredSize },
-      enqueue(chunk: any) {
+    const controller = new TransformStreamDefaultController({
+      size: () => out.desiredSize,
+      put(chunk: any) {
         out.enqueue(chunk)
         if (!(out.desiredSize > 0)) demand = wait()
       },
-      error: fail,
-      terminate: () => {
+      fail,
+      end: () => {
         out.close()
         this.writable._fail(new TypeError('转换已经结束'))
       },
-    }
+    })
     const attempt = async (run: () => any) => {
       try {
         return await run()

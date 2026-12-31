@@ -25,13 +25,14 @@ export function springAt(x0: number, v0: number, k: number, c: number, m: number
   return [c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2]
 }
 
-/** 从静止松开，多少毫秒后离目标不到路程的千分之一。停不下来的是 0，最长 10 秒。 */
+/** 从静止松开，多少毫秒后离目标不到路程的千分之一（过冲时千分之二）。停不下来的是 0，最长 10 秒。 */
 export function settleMs(k: number, c: number, m = 1): number {
   if (!(k > 0 && c > 0 && m > 0)) return 0
   const w = Math.sqrt(k / m)
   const zeta = c / (2 * Math.sqrt(k * m))
   const s = Math.sqrt(Math.max(0, zeta * zeta - 1))
-  const seconds = Math.abs(zeta - 1) < 1e-3 ? 9.233 / w : zeta < 1 ? Math.log(1000) / (zeta * w) : (Math.log(1000) + Math.log((zeta + s) / (2 * s))) / (w * (zeta - s))
+  // 阻尼比略小于 1 时摆幅很长，按真正停下来的时间算。
+  const seconds = Math.abs(zeta - 1) < 1e-3 ? 9.233 / w : zeta < 1 ? Math.max(Math.log(1000) / zeta, 9.233 - 30 * (1 - zeta)) / w : (Math.log(1000) + Math.log((zeta + s) / (2 * s))) / (w * (zeta - s))
   return Math.round(Math.min(10000, Number.isFinite(seconds) ? seconds * 1000 : 1000))
 }
 

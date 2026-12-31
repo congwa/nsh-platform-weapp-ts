@@ -1,7 +1,7 @@
 // 一段文字拆成画法相同的小段，并算出每一小段的字体。
 
 import type { Mark, Node } from 'prosemirror-model'
-import { env } from '../../core/tree.ts'
+import { env, warnOnce } from '../../core/tree.ts'
 import { applyStyle, familyOf, type Sheet } from '../../style/css.ts'
 import { applyRules, parseClasses, type Scope } from '../../style/tailwind.ts'
 import { tokenStyle, type Token } from '../code/index.ts'
@@ -13,9 +13,9 @@ import { renderText } from './schema.ts'
 export type Looks = { classes?: any; styles?: any }
 
 export type Piece =
-  | { kind: 'text'; doc: number; text: string; marks: readonly Mark[]; classes: string[]; token: Token | null }
+  | { kind: 'text'; doc: number; text: string; marks: readonly Mark[]; classes: string[]; styles: any[]; token: Token | null }
   | { kind: 'leaf'; doc: number; node: Node; text: string | null }
-  | { kind: 'widget'; doc: number; name: string; side: number }
+  | { kind: 'widget'; doc: number; name: string; side: number; view: Decoration | null }
   | { kind: 'fill'; doc: number }
 export type Colored = [from: number, to: number, token: Token][]
 
@@ -35,7 +35,7 @@ export const markLook = (o: Looks, marks: readonly Mark[]) => ({
 export function piecesOf(node: Node, start: number, decorations: readonly Decoration[], colors: Colored, viewed: (n: Node) => boolean): Piece[] {
   const size = node.content.size
   const inline = decorations.filter((d) => d.kind === 'inline' && d.from < start + size && d.to > start && d.from < d.to)
-  const widgets = decorations.filter((d) => d.kind === 'widget' && d.from >= start && d.from <= start + size).sort((a, b) => a.from - b.from || a.side - b.side)
+  const widgets = decorations.filter((d) => (d.kind === 'widget' || d.kind === 'view') && d.from >= start && d.from <= start + size).sort((a, b) => a.from - b.from || a.side - b.side)
   const cuts = new Set<number>()
   for (const d of inline) cuts.add(d.from - start).add(d.to - start)
   for (const d of widgets) cuts.add(d.from - start)
@@ -45,7 +45,7 @@ export function piecesOf(node: Node, start: number, decorations: readonly Decora
   const widgetsUpTo = (at: number) => {
     while (widgets.length && widgets[0].from - start <= at) {
       const d = widgets.shift()
-      out.push({ kind: 'widget', doc: d.from - start, name: d.spec.class || d.attrs.class || '', side: d.side })
+      out.push({ kind: 'widget', doc: d.from - start, name: d.spec.class || d.attrs.class || '', side: d.side, view: d.view ? d : null })
     }
   }
   let color = 0
@@ -64,9 +64,10 @@ export function piecesOf(node: Node, start: number, decorations: readonly Decora
       widgetsUpTo(from)
       while (color < colors.length && colors[color][1] <= from) color++
       const c = colors[color]
+      const over = inline.filter((d) => d.from - start <= from && d.to - start >= to)
       out.push({
         kind: 'text', doc: from, text: child.text.slice(from - offset, to - offset), marks: child.marks, token: c && c[0] <= from && c[1] >= to ? c[2] : null,
-        classes: inline.filter((d) => d.from - start <= from && d.to - start >= to).map((d) => d.attrs.class).filter(Boolean),
+        classes: over.map((d) => d.attrs.class).filter(Boolean), styles: over.map((d) => cssStyle(d.attrs.style)).filter(Boolean),
       })
       from = to
     }
@@ -79,9 +80,43 @@ export function piecesOf(node: Node, start: number, decorations: readonly Decora
 }
 export const samePieces = (a: Piece[] | undefined, b: Piece[]) => a?.length === b.length && a.every((p, i) => samePiece(p, b[i]))
 function samePiece(a: any, b: any) {
-  if (a.kind !== b.kind || a.doc !== b.doc || a.text !== b.text || a.node !== b.node || a.token !== b.token || a.name !== b.name) return false
+  if (a.kind !== b.kind || a.doc !== b.doc || a.text !== b.text || a.node !== b.node || a.token !== b.token || a.name !== b.name || a.view?.id !== b.view?.id) return false
   if (a.kind !== 'text') return true
-  return a.marks.length === b.marks.length && a.marks.every((m: Mark, i: number) => m.eq(b.marks[i])) && a.classes.join(' ') === b.classes.join(' ')
+  return a.marks.length === b.marks.length && a.marks.every((m: Mark, i: number) => m.eq(b.marks[i])) && a.classes.join(' ') === b.classes.join(' ') && a.styles.length === b.styles.length && a.styles.every((s: any, i: number) => s === b.styles[i])
+}
+
+const sheets = new Map<string, Record<string, string> | null>()
+/** 装饰的 `style`：一串 CSS 声明，盖在类名上面。同样的写法只解析一次。 */
+export function cssStyle(css: any): Record<string, string> | null {
+  if (css == null || css === '') return null
+  if (typeof css !== 'string') {
+    warnOnce('decoration.style', '装饰的 `style` 是一串 CSS 声明，例如 "color: #f00"')
+    return null
+  }
+  const known = sheets.get(css)
+  if (known !== undefined) return known
+  const out: Record<string, string> = {}
+  for (const one of css.split(';')) {
+    const at = one.indexOf(':')
+    const name = one.slice(0, Math.max(0, at)).trim().toLowerCase()
+    const value = one.slice(at + 1).replace(/!important\s*$/, '').trim()
+    if (!name || !value) continue
+    if (name === 'background') out.backgroundColor = value
+    else if (name === 'text-decoration') {
+      const [lines, color]: string[][] = [[], []]
+      for (const word of value.split(/\s+/)) {
+        if (/^(none|underline|line-through)$/.test(word)) lines.push(word)
+        else if (/^(solid|double|dotted|dashed|wavy)$/.test(word)) out.textDecorationStyle = word
+        else color.push(word)
+      }
+      if (lines.length) out.textDecorationLine = lines.join(' ')
+      if (color.length) out.textDecorationColor = color.join(' ')
+    } else out[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value
+  }
+  const made = Object.keys(out).length ? out : null
+  if (sheets.size > 500) sheets.clear()
+  sheets.set(css, made)
+  return made
 }
 
 // 字体 ----------------------------------------------------------------------
@@ -142,7 +177,7 @@ export function runsOf(pieces: Piece[], font: Font, looks: Looks, boxOf: (i: num
     if (p.kind === 'fill') return { doc: p.doc, docSize: 0, text: '\u200b', face: base, before: 0, after: 0, width: 0, height: 0 }
     if (p.kind === 'text') {
       const look = markLook(looks, p.marks)
-      return { doc: p.doc, docSize: p.text.length, text: p.text, ...styled([...look.cls, ...p.classes].join(' '), look.style, p.token), width: 0, height: 0 }
+      return { doc: p.doc, docSize: p.text.length, text: p.text, ...styled([...look.cls, ...p.classes].join(' '), [...look.style, ...p.styles], p.token), width: 0, height: 0 }
     }
     const box = boxOf(i) || { width: 0, height: 0 }
     if (p.kind === 'widget') return { doc: p.doc, docSize: 0, text: null, face: base, before: 0, after: 0, ...box }

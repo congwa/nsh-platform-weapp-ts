@@ -91,7 +91,7 @@ const cut = (pieces: Piece[], axis: Axis, line: number, from: number, to: number
 
 /** 粘贴进表格：从光标所在的格子起放进去，放不下就加行加列；选中了几格时重复着填满。`prosemirror-tables` 的那个遇到合并的格子会放错位置或者出错。 */
 function pasteCells(state: EditorState, dispatch: (tr: Transaction) => void, slice: Slice): boolean {
-  if (!isInTable(state)) return false
+  if (!slice.content.size || !isInTable(state)) return false
   const { schema, selection } = state
   const types = tableNodeTypes(schema)
   const filled = selection instanceof CellSelection

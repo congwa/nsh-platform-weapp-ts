@@ -5,6 +5,7 @@ import { Fragment, Mark, Node, Slice, type ResolvedPos, type Schema } from 'pros
 import { EditorState, NodeSelection, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
 import { Step } from 'prosemirror-transform'
 import { signal } from '../../core/reactive.ts'
+import { splitFragment, splitInside } from './block-image.ts'
 import { attributesOf, builtin, chain, edit, first, insertHere, isActive, make, markRange, markType, parentOf, type Registry } from './commands.ts'
 import { characterLimit, characters, words } from './count.ts'
 import { toggleMark } from 'prosemirror-commands'
@@ -20,6 +21,7 @@ export interface Box extends Point { width: number; height: number }
 
 // 内容 ----------------------------------------------------------------------
 
+export const nodeOf = (schema: Schema, json: any): Node => splitInside(Node.fromJSON(schema, json))
 /** 应用给的内容变成一篇文档。 */
 export function docOf(schema: Schema, content: any, format?: Format | null): Node {
   if (typeof content === 'string') {
@@ -36,9 +38,9 @@ export function docOf(schema: Schema, content: any, format?: Format | null): Nod
   return doc
 }
 function jsonFragment(schema: Schema, content: any): Fragment {
-  if (Array.isArray(content)) return Fragment.fromJSON(schema, content)
+  if (Array.isArray(content)) return splitFragment(Fragment.fromJSON(schema, content))
   const node = Node.fromJSON(schema, content)
-  return node.type === schema.topNodeType ? node.content : Fragment.from(node)
+  return splitFragment(node.type === schema.topNodeType ? node.content : Fragment.from(node))
 }
 const fragmentOf = (schema: Schema, content: any, format?: Format | null) => {
   if (typeof content !== 'string') return jsonFragment(schema, content)
@@ -191,6 +193,7 @@ export class Core {
   editable = true
   geometry: Geometry[] = []
   handler: ((tr: any) => void) | null = null
+  private applying = false
   private pending = new Map<number, Transaction>()
   private listeners = new Set<{ event: string; run: (payload: any) => void }>()
   /** 给 ProseMirror 的插件看的样子。 */
@@ -218,12 +221,14 @@ export class Core {
     }
   }
 
-  dispatch(tr: Transaction) {
+  /** @returns 有没有放进去；交给应用自己提交的算放进去了。 */
+  dispatch(tr: Transaction): boolean {
     if (!this.handler) return this.commit(tr)
     const id = ++transactions
     this.pending.set(id, tr)
     if (this.pending.size > 32) this.pending.delete(this.pending.keys().next().value!)
     this.handler(transactionJson(tr, id))
+    return true
   }
   /** 应用交回来的事务；还留着原来那个时用原来那个。 */
   take(json: any): Transaction {
@@ -231,15 +236,28 @@ export class Core {
     this.pending.delete(json?.id)
     return kept || transactionFrom(this.state, json)
   }
-  commit(tr: Transaction) {
+  /** 插件的钩子正在看这次改动，这时不能再改。 */
+  settled() {
+    if (this.applying) throw new Error("a plugin's transaction hook cannot change its editor (appendTransaction returns the change to make)")
+  }
+  commit(tr: Transaction): boolean {
+    this.settled()
     const old = this.state
-    const { state, transactions } = old.applyTransaction(tr)
-    if (!transactions.length) return
+    this.applying = true
+    let made: ReturnType<EditorState['applyTransaction']>
+    try {
+      made = old.applyTransaction(tr)
+    } finally {
+      this.applying = false
+    }
+    const { state, transactions } = made
+    if (!transactions.length) return false
     this.state = state
     this.revision += transactions.length
     this.changed()
     for (const [event, payload] of changes(old, state, transactions as Transaction[], this.revision)) this.emit(event, payload)
     if (transactions.some((t) => t.getMeta('focus') === true)) this.view.focus()
+    return true
   }
   changed() {
     this.shown.update((n) => n + 1)
@@ -248,8 +266,11 @@ export class Core {
   run(command: Command): boolean {
     const made: Transaction[] = []
     const done = attempt(() => command(this.state, (tr) => void made.push(tr)))
-    for (const tr of made) this.dispatch(tr)
-    return done
+    if (made.length && this.applying) {
+      console.warn("a plugin's transaction hook cannot change its editor")
+      return false
+    }
+    return made.map((tr) => this.dispatch(tr)).every(Boolean) && done
   }
   prop<T>(name: string, run: (f: any) => T): T | undefined {
     for (const plugin of this.state.plugins) {
@@ -282,10 +303,13 @@ export class Core {
   // 粘贴 --------------------------------------------------------------------
   /** `copied` 是在编辑器里复制的那一段，粘贴回来时原样放进去。 */
   paste(text: string, html: string, plain: boolean, copied?: Slice): boolean {
-    let slice = copied || this.parse(text, html, plain)
-    if (!slice) return false
-    for (const plugin of this.state.plugins) slice = plugin.props.transformPasted?.call(plugin, slice, this.view, plain) ?? slice
+    if (this.applying) return false
+    const parsed = copied || this.parse(text, html, plain)
+    let slice = parsed || Slice.empty
+    if (parsed) for (const plugin of this.state.plugins) slice = plugin.props.transformPasted?.call(plugin, slice, this.view, plain) ?? slice
+    // 没有能放进来的内容（只有图片的剪贴板）时，也问一遍插件。
     if (this.prop('handlePaste', (f) => f(this.view, { clipboardData: { getData: (type: string) => (type === 'text/html' ? html : text) } }, slice))) return true
+    if (!parsed) return false
     this.dispatch(this.state.tr.replaceSelection(slice).setMeta('paste', true).setMeta('origin', 'paste').scrollIntoView())
     return true
   }
@@ -457,7 +481,8 @@ export class RichEditorSession {
     const core = coreOf(this)
     const doc = docOf(core.schema, content, format)
     const tr = core.state.tr.replaceWith(0, core.state.doc.content.size, doc.content)
-    core.dispatch(tr.setSelection(Selection.atStart(tr.doc)).setMeta('origin', 'api'))
+    // 应用给的内容原样放着，空的标题、代码块也是。
+    core.dispatch(tr.setSelection(Selection.atStart(tr.doc)).setMeta('origin', 'api').setMeta('preventClearDocument', true))
   }
   insertContent(content: any, format?: Format | null): boolean {
     fragmentOf(coreOf(this).schema, content, format)
@@ -477,6 +502,7 @@ export class RichEditorSession {
   setDecorations(key: string, decorations: any[]) {
     const core = coreOf(this)
     if (!core.state.plugins.some((p) => p.spec.hooks === key)) throw new TypeError(`setDecorations: the editor has no plugin with the key \`${key}\``)
+    for (const d of decorations || []) if (d.kind === 'view' && typeof d.view !== 'function') throw new TypeError('a `view` decoration needs a `view`')
     core.dispatch(core.state.tr.setMeta(key, { decorations }).setMeta('addToHistory', false).setMeta('origin', `plugin:${key}`))
   }
 

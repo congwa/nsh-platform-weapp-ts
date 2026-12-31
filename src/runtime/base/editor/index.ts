@@ -21,6 +21,10 @@ import { Layout, type Font, type Piece } from './layout.ts'
 import { findAll, foldsOf, high, low, mapped, Model, replacement, type Edit, type Fold, type Match, type Position, type Sel } from './model.ts'
 import { rulesOf } from './rules.ts'
 
+/** 比它长的行不着色。 */
+const LONG_LINE = 20000
+/** 记这么多份没有传回来的文本。 */
+const UNECHOED = 200
 const MATCH = ['#fbbf24', '#d97706']
 const WARNING = ['#d97706', '#fbbf24']
 const INFO = ['#2563eb', '#60a5fa']
@@ -59,9 +63,28 @@ export function Editor(props: Props): Node {
     untracked(() => bump(textRev))
   })
   let known: string | null | undefined
+  /** 报告过、应用还没有传回来的文本。传回来的是较早的一份时，后面的还在路上，不能盖掉。 */
+  let unechoed: string[] = []
+  let echoes = false
+  const echoed = (value: string) => {
+    if (value === m.text) {
+      if (unechoed.length) echoes = true
+      unechoed = []
+      return true
+    }
+    // 应用还没有传回来过时，只认最早的一份：不传回来的应用照样能换文本。
+    const at = echoes ? unechoed.indexOf(value) : unechoed[0] === value ? 0 : -1
+    if (at >= 0) {
+      echoes = true
+      unechoed.splice(0, at + 1)
+      return true
+    }
+    unechoed = []
+    return false
+  }
   const take = (value: string | null | undefined) => {
     known = value
-    if (value != null && lf(value) !== m.text) act(() => m.replaceAll(lf(value)), { quiet: true })
+    if (value != null && !echoed(lf(value))) act(() => m.replaceAll(lf(value)), { quiet: true })
   }
   effect(() => {
     const value = props.value
@@ -122,7 +145,10 @@ export function Editor(props: Props): Node {
     if (moved || changed) openFolds()
     if (changed) bump(textRev)
     if (moved || changed) bump(selRev)
-    if (changed && !o.quiet) props.onChange?.({ value: m.text })
+    if (changed && !o.quiet) {
+      if (known != null) unechoed = [...unechoed.slice(1 - UNECHOED), m.text]
+      props.onChange?.({ value: m.text })
+    }
     if (moved) props.onSelectionChange?.({ selections: selections() })
     if (foldKey() !== folds) props.onFoldChange?.({ folds: foldList() })
     if (moved || changed) {
@@ -147,7 +173,8 @@ export function Editor(props: Props): Node {
     else {
       const loading = loadLanguage(id)
       if (loading) return void loading.then(() => (painting = setTimeout(paint)))
-      marks = highlight(id, m.text) || []
+      const long = m.text.length > LONG_LINE && m.text.split('\n').some((line) => line.length > LONG_LINE)
+      marks = highlight(id, long ? m.text.split('\n').map((line) => (line.length > LONG_LINE ? '' : line)).join('\n') : m.text) || []
     }
     bump(colorRev)
   }
@@ -557,9 +584,28 @@ export function Editor(props: Props): Node {
     markRev()
     return decorations.some((d) => d.item.gutter) ? props.gutterDecorationsWidth ?? 3 : 0
   })
+  /** 应用给的行号文字：只问看得见的行、第一行和最后一行。 */
+  const numbers = computed<Map<number, string> | null>(() => {
+    const read = props.lineNumbers
+    if (typeof read !== 'function') return null
+    textRev()
+    const rows = layout().rows
+    const lines = new Set([0, m.lines - 1])
+    for (let i = range()[0]; i < range()[1]; i++) if (rows[i]?.first) lines.add(rows[i].line)
+    return untracked(() => new Map([...lines].map((line) => [line, String(read(line) ?? '')])))
+  }, { equals: (a, b) => a === b || (!!a && !!b && a.size === b.size && [...a].every(([line, text]) => b.get(line) === text)) })
+  let widestNumber: { fn: any; lines: number; texts: Map<number, string>; width: number } | null = null
   const numberWidth = computed(() => {
     textRev()
-    return (props.lineNumbers ?? true) ? Math.ceil(layout().cell * Math.max(2, String(m.lines).length)) : 0
+    if (!(props.lineNumbers ?? true)) return 0
+    const l = layout()
+    const texts = numbers()
+    if (!texts) return Math.ceil(l.cell * Math.max(2, String(m.lines).length))
+    // 只在文字、函数或行数变了时变窄：跟着滚动变宽变窄，折行也会跟着变。
+    const now = Math.max(...[...texts].map(([, text]) => l.width(text, {})))
+    const kept = widestNumber && widestNumber.fn === props.lineNumbers && widestNumber.lines === m.lines && [...texts].every(([line, text]) => (widestNumber.texts.get(line) ?? text) === text)
+    widestNumber = { fn: props.lineNumbers, lines: m.lines, texts, width: kept ? Math.max(widestNumber.width, now) : now }
+    return Math.ceil(Math.max(l.cell * 2, widestNumber.width))
   })
   const foldWidth = () => ((props.folding ?? true) ? lh() : 0)
   const gutterMarks = (index: Accessor<number>) => each(
@@ -594,7 +640,7 @@ export function Editor(props: Props): Node {
       const row = rowOf(index())
       if (!row?.first) return { number: '', active: false, line: -1, fold: null as boolean | null }
       const can = foldable().some((f) => f.startLine === row.line) || isFolded(row.line)
-      return { number: String(row.line + 1), active: activeLines().includes(row.line), line: row.line, fold: can ? isFolded(row.line) : null }
+      return { number: numbers() ? numbers().get(row.line) ?? '' : String(row.line + 1), active: activeLines().includes(row.line), line: row.line, fold: can ? isFolded(row.line) : null }
     }, { equals: same })
     return part(
       { __base: () => ({ ...place(index), flexDirection: 'row', alignItems: 'center', paddingLeft: strip() }) },
@@ -638,7 +684,7 @@ export function Editor(props: Props): Node {
     if (tokens.length > MOST_TOKENS) tokens = []
     let next = 0
     const out: Span[] = []
-    for (const s of l.segments(row.line, row.from, row.to)) {
+    for (const s of l.segments(row.line, row.from, row.cut ?? row.to)) {
       if (s.label) {
         out.push({ text: text.slice(s.from, s.to), token: null, tags: null, looks: [], font: own.find((p) => p.font && p.from <= s.from && p.to >= s.to)?.font || null, label: s.label.index })
         continue
@@ -715,7 +761,7 @@ export function Editor(props: Props): Node {
         style: () => [...looks('line').style(), ...over().map((i) => item(i)?.lineStyle)].filter(Boolean),
         __base: () => ({ ...place(index), lineHeight: (rowOf(index())?.height ?? lh()) / fontScale() }),
       },
-      part({ tag: 'text', pointerEvents: 'box-none', __base: { position: 'absolute', top: 0, left: 0, noWrap: true, numberOfLines: 1, overflow: 'visible' } }, () => spans().map(spanView), show(() => rowOf(index())?.folded, () =>
+      part({ tag: 'text', pointerEvents: 'box-none', __base: { position: 'absolute', top: 0, left: 0, noWrap: true, numberOfLines: 1, overflow: 'visible' } }, () => spans().map(spanView), show(() => rowOf(index())?.cut, () => part({ tag: 'text', __base: () => ({ color: token('muted-foreground') }) }, '⋯')), show(() => rowOf(index())?.folded, () =>
         part({ tag: 'text', ...looks('foldPlaceholder'), __base: () => ({ color: token('muted-foreground') }), onPress: () => fold(untracked(() => rowOf(index()).line), 'unfold') }, ' ⋯ '))),
     )
   }

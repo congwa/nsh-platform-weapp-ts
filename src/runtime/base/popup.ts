@@ -131,6 +131,18 @@ export function presence(open: () => boolean, looks: Looks): Presence {
   return self
 }
 
+/** 弹出内容的子节点：正在关的时候保持原样，关之前读的数据可以先清掉；又打开时，读过的变了才重读。 */
+export function whileOpen(open: () => boolean, read: () => any): () => any {
+  const options = { equals: (a: any, b: any) => !Array.isArray(a) && Object.is(a, b) }
+  const content = computed(read, options)
+  let made = false
+  return computed((last) => {
+    if (!open() && made) return last
+    made = true
+    return content()
+  }, options)
+}
+
 // 面板滑进滑出 --------------------------------------------------------------
 
 const SHEET_IN = 280

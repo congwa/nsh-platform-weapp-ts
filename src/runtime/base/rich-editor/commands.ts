@@ -6,6 +6,7 @@ import { Fragment, type Attrs, type ContentMatch, type Mark, type MarkType, type
 import { liftListItem, sinkListItem, splitListItem as splitEmptyItem, wrapInList } from 'prosemirror-schema-list'
 import { NodeSelection, Selection, TextSelection, type Command, type EditorState, type Transaction } from 'prosemirror-state'
 import { Mapping, ReplaceAroundStep, ReplaceStep, canJoin, canSplit, insertPoint, joinPoint, liftTarget } from 'prosemirror-transform'
+import { splitFragment } from './block-image.ts'
 import { insertFragment } from './html.ts'
 import { splitAttrs, splitMarks } from './schema.ts'
 
@@ -382,9 +383,9 @@ const resetAttributes = (type: NodeType | MarkType, names: string[]) => mapAttrs
 /** `content` 写成的几个节点：HTML、JSON、JSON 的数组。 */
 export function contentFragment(schema: Schema, content: any): Fragment {
   if (typeof content === 'string') return insertFragment(schema, content)
-  if (Array.isArray(content)) return Fragment.fromJSON(schema, content)
+  if (Array.isArray(content)) return splitFragment(Fragment.fromJSON(schema, content))
   const node = schema.nodeFromJSON(content)
-  return node.type === schema.topNodeType ? node.content : Fragment.from(node)
+  return splitFragment(node.type === schema.topNodeType ? node.content : Fragment.from(node))
 }
 /** 从隔离的块里出来以后能放的位置；不在里面是 null。 */
 function escapePoint(doc: Node, pos: number, type: NodeType): number | null {

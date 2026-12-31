@@ -2,23 +2,28 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import './setup.ts'
+import { Carousel, CarouselContent, CarouselItem } from '../../src/runtime/base/carousel.ts'
+import { Calendar } from '../../src/runtime/base/calendar.ts'
 import { ColorPicker, ColorSlider } from '../../src/runtime/base/color.ts'
 import { DockArea } from '../../src/runtime/base/dock/index.ts'
 import { Pagination } from '../../src/runtime/base/controls.ts'
-import { OtpInput } from '../../src/runtime/base/fields.ts'
+import { OtpInput, Slider } from '../../src/runtime/base/fields.ts'
 import { AvatarGroup, Collapsible } from '../../src/runtime/base/disclosure.ts'
 import { Command } from '../../src/runtime/base/listbox.ts'
 import { Tooltip } from '../../src/runtime/base/overlays.ts'
 import { part } from '../../src/runtime/base/parts.ts'
 import { DataTable } from '../../src/runtime/base/table.ts'
-import { emit, Node, walk } from '../../src/runtime/core/node.ts'
+import { ToastStack } from '../../src/runtime/base/toast.ts'
+import { elementOf, emit, Node, walk } from '../../src/runtime/core/node.ts'
 import { cleanup, root as ownerRoot, signal, untracked } from '../../src/runtime/core/reactive.ts'
 import { bindProp, element, h, insert } from '../../src/runtime/core/rt.ts'
 import { commit, islands, live, mount, onWake, resetTree, setRoot, whenPainted } from '../../src/runtime/core/tree.ts'
 import { List } from '../../src/runtime/elements/list.ts'
 import { fields } from '../../src/runtime/elements/input.ts'
 import '../../src/runtime/elements/scroll.ts'
-import '../../src/runtime/elements/surfaces.ts'
+import { scrolls } from '../../src/runtime/input/scroll.ts'
+import { measureAll, remeasure } from '../../src/runtime/services/measure.ts'
+import { placeBox } from '../../src/runtime/elements/surfaces.ts'
 import '../../src/runtime/elements/view.ts'
 import { Animated, createAnimatedValue, createMotion } from '../../src/runtime/motion/animated.ts'
 
@@ -33,15 +38,15 @@ const box = (left: number, top: number, width: number, height: number) => ({ lef
 let page: Node
 const host: any = { setData: (_: any, done: () => void) => void setTimeout(done, 0) }
 /** 查询节点的位置时，视图层的回答。 */
-let rectOf: (node: Node) => any = () => null
+let rectOf: (node: Node, part?: string) => any = () => null
 const query = {
   createSelectorQuery() {
-    const ids: number[] = []
+    const ids: string[] = []
     const q: any = {
       in: () => q,
-      select: (selector: string) => (ids.push(Number(/\d+/.exec(selector))), q),
+      select: (selector: string) => (ids.push(selector), q),
       boundingClientRect: () => q,
-      exec: (done: (list: any[]) => void) => setTimeout(() => done(ids.map((id) => live.get(id) && rectOf(live.get(id)!))), 0),
+      exec: (done: (list: any[]) => void) => setTimeout(() => done(ids.map((id) => live.get(+id.slice(2)) && rectOf(live.get(+id.slice(2))!, id[1]))), 0),
     }
     return q
   },
@@ -64,6 +69,11 @@ const painted = async () => {
 /** 等测量、上报这一串零延时的回调跑完。按轮次算，进程停顿多久都一样。 */
 const settled = async () => {
   for (let i = 0; i < 30; i++) await sleep()
+}
+/** 窗口、键盘让页面重新量了一遍。 */
+const resized = async () => {
+  remeasure()
+  await settled()
 }
 const show = <T>(make: () => T) => ownerRoot(() => insert(page, untracked(make) as any))
 
@@ -100,6 +110,103 @@ test('列表：只改内容不再报加载更多、预取和可见的行；换�
   items.set([{ id: 100, liked: false }, ...items().slice(1)])
   await settled()
   assert.deepEqual([calls.more, calls.ahead.length], [2, 3])
+})
+
+test('停在末尾的列表：视口变矮（键盘弹出）后仍停在末尾，离开了末尾的不动', async () => {
+  let high = 400
+  let list!: Node
+  rectOf = (node, part) => {
+    const top = list?.own.offset.y || 0
+    if (node.tag === 'listcell') return box(0, node.own.cell.line * 50 - top, 300, 50)
+    return part === 'w' || node.tag === 'listwindow' ? box(0, -top, 300, 5000) : box(0, 0, 300, high)
+  }
+  show(() => (list = List({ each: Array.from({ length: 100 }, (_, i) => i), estimatedItemSize: 50, alignment: 'bottom', children: (i: number) => h('text', null, i) }) as Node))
+  await settled()
+  assert.equal(list.own.offset.y, 4600)
+  high = 200
+  await resized()
+  assert.equal(list.own.offset.y, 4800)
+  scrolls.dragStart(list)
+  scrolls.scrolled(list, { scrollLeft: 0, scrollTop: 1000, scrollWidth: 300, scrollHeight: 5000 })
+  scrolls.dragEnd(list)
+  high = 150
+  await resized()
+  assert.equal(list.own.offset.y, 1000)
+})
+
+test('从右到左的横向滚动：位置从左边数，内容变窄时离右边一样远', async () => {
+  let wide = 1000
+  rectOf = (node, part) => (part === 'w' ? { ...box(300 - wide, 0, wide, 50), right: 300 } : box(0, 0, 300, 50))
+  const seen: number[] = []
+  const make = (props: any) => {
+    let node!: Node
+    show(() => (node = part({ tag: 'scroll', horizontal: true, style: { direction: 'rtl' }, onScroll: (e: any) => void seen.push(e.offset.x), ...props })))
+    return node
+  }
+  const [plain, given] = [make({}), make({ contentOffset: { x: 100, y: 0 } })]
+  await settled()
+  await sleep(80)
+  // `scroll-view` 右端是 0，往左是负数。
+  assert.deepEqual([plain.own.offset.x, plain.own.aim[0], given.own.offset.x, given.own.aim[0]], [700, 0, 100, -600])
+  scrolls.scrolled(plain, { scrollLeft: -50, scrollTop: 0, scrollWidth: 1000, scrollHeight: 50 })
+  assert.equal(seen.at(-1), 650)
+  wide = 800
+  await measureAll([plain])
+  elementOf(plain).placed!(plain)
+  assert.equal(plain.own.offset.x, 450)
+})
+
+test('从右到左的横向列表：从右边开始排，留白和位置都从右边算', async () => {
+  let at = 0
+  rectOf = (node, part) => {
+    if (node.tag === 'listcell') return box(300 - 100 * (node.own.cell.line + 1) + at, 0, 100, 50)
+    return part === 'w' || node.tag === 'listwindow' ? { ...box(at - 9700, 0, 10000, 50), right: 300 + at } : box(0, 0, 300, 50)
+  }
+  let list!: Node
+  show(() => (list = List({ each: Array.from({ length: 100 }, (_, i) => i), horizontal: true, estimatedItemSize: 100, style: { direction: 'rtl' }, children: (i: number) => h('text', null, i) }) as Node))
+  await settled()
+  const lines = () => list.own.list.order.filter((c: any) => !c.idle).map((c: any) => c.line)
+  assert.equal(lines()[0], 0)
+  at = 5000
+  scrolls.scrolled(list, { scrollLeft: -5000, scrollTop: 0, scrollWidth: 10000, scrollHeight: 50 })
+  await settled()
+  assert.ok(lines().includes(50) && lines().includes(52))
+  const { win, order, bottom } = list.own.list
+  assert.ok(bottom > 0 && win.sheet.paddingLeft === bottom && order.some((c: any) => c.node.sheet.marginRight > 0))
+  list.own.list.scrollToIndex({ index: 10, animated: false })
+  assert.deepEqual([list.own.offset.x, list.own.aim[0]], [1000, -1000])
+})
+
+test('从右到左：滑块的最小值在右边，走马灯从右边第一张开始', async () => {
+  const rtl = (make: () => any) => part({ style: { direction: 'rtl' } }, make)
+  show(() => rtl(() => Slider({ value: 20 })))
+  await settled()
+  const [thumb] = find(page, (n) => n.props.role === 'adjustable')
+  assert.equal(thumb.sheet.left, '80%')
+
+  // 四张 240 宽，视口 390：离开头 0、240、480、570，从左边数反过来。
+  let scroller!: Node
+  let first!: Node
+  rectOf = (node, name) => {
+    const at = scroller?.own?.aim[0] || 0
+    if (name === 'w') return { ...box(390 - 960 - at, 0, 960, 50), right: 390 - at }
+    if (node.props.role === 'group') return box(390 - 240 * (node.parent!.children.indexOf(node) + 1) - at, 0, 240, 50)
+    return box(0, 0, 390, 50)
+  }
+  const changes: number[] = []
+  show(() => rtl(() => Carousel({
+    onChange: (e: any) => void changes.push(e.index),
+    get children() { return (scroller = CarouselContent({ children: [0, 1, 2, 3].map((i) => { const item = CarouselItem({ children: String(i) }) as Node; first ||= item; return item }) }) as Node) },
+  })))
+  await settled()
+  await sleep(80)
+  assert.deepEqual(untracked(() => scroller.props.snapToOffsets), [0, 90, 330, 570])
+  assert.ok(first.mounted && scroller.own.offset.x === 570 && !changes.length)
+  scrolls.dragStart(scroller)
+  scrolls.scrolled(scroller, { scrollLeft: -240, scrollTop: 0, scrollWidth: 960, scrollHeight: 50 })
+  scrolls.dragEnd(scroller)
+  await sleep(200)
+  assert.deepEqual(changes, [1])
 })
 
 const dock = (props: any = {}) => {
@@ -195,6 +302,63 @@ test('数据表：选中的列、格子、区域和菜单标记跟着列的 key 
   assert.deepEqual(await after({ row: 1, column: 2 }, 'a', 'b'), [null, null])
   shown.set(columns('a', 'b', 'c'))
   assert.equal(await api.selection(), null)
+})
+
+test('数据表：只改列、不改数据，格子换成新的列的值', async () => {
+  rectOf = () => box(0, 0, 400, 300)
+  const shown = signal([{ key: 'a' }, { key: 'b' }, { key: 'c' }])
+  show(() => DataTable({ get columns() { return shown() }, data: [{ a: 'A', b: 'B', c: 'C' }] }))
+  await settled()
+  const values = () => find(page, (n) => n.tag === 'raw' && /^[ABC]$/.test(n.props.text)).map((n) => n.props.text)
+  assert.deepEqual(values(), ['A', 'B', 'C'])
+  shown.set([{ key: 'c' }, { key: 'b' }])
+  await settled()
+  assert.deepEqual(values().sort(), ['B', 'C'])
+})
+
+test('数据表：选择从有变成 null 时清空，一直是 null 的不管用户选的', async () => {
+  const given = signal<any>(undefined)
+  let api: any
+  show(() => DataTable({ columns: [{ key: 'a' }], data: [{ a: 1 }, { a: 2 }], get selection() { return given() }, ref: (r: any) => void (api = r) }))
+  await sleep(5)
+  api.select({ row: 1 })
+  given.set(null)
+  assert.equal((await api.selection())?.row, 1)
+  given.set({ row: 0 })
+  given.set(null)
+  assert.equal(await api.selection(), null)
+})
+
+test('日历：点看得见的日子不翻页，点别的月份的才翻', async () => {
+  const value = signal<any>(null)
+  show(() => Calendar({ defaultMonth: '2026-03-01', numberOfMonths: 2, get value() { return value() }, onChange: (e: any) => value.set(e.value ?? e.date) } as any))
+  await sleep(5)
+  const heads = () => find(page, (n) => n.props.role === 'header').map((n) => n.props.accessibilityLabel)
+  const before = heads()
+  assert.equal(before.length, 2)
+  const day = (label: string) => find(page, (n) => n.props.role === 'button' && n.props.accessibilityLabel === label).at(-1)!
+  emit(day('2026-04-15'), 'onPress', {})
+  await sleep(5)
+  assert.deepEqual(heads(), before)
+})
+
+test('一叠提示：空的时候按下去不展开，按着时最后一条没了要收起', async () => {
+  const shown = signal(true)
+  const said: boolean[] = []
+  const stack = show(() => ToastStack({ get children() { return shown() ? h('view', null) : null }, onExpandedChange: (e: any) => said.push(e.expanded) } as any))
+  await sleep(5)
+  const node = page.children[0]
+  emit(node, 'onTouchStart', {})
+  shown.set(false)
+  emit(node, 'onTouchStart', {})
+  assert.deepEqual(said, [true, false])
+  void stack
+})
+
+test('弹层：正在关的不换边', () => {
+  const [anchor, size, area] = [box(0, 500, 10, 10), { width: 10, height: 200 }, box(0, 0, 100, 600)]
+  assert.equal(placeBox(anchor, size, area, 'bottom', 'start', 0, false).side, 'top')
+  assert.equal(placeBox(anchor, size, area, 'bottom', 'start', 0, false, false).side, 'bottom')
 })
 
 test('验证码：应用清空后再填同一个码、开头相同的码都收得到', async () => {

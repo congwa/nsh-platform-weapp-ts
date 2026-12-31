@@ -1,7 +1,7 @@
 // 滑块、数字框、验证码、时间。
 
 import { reduceMotion } from '../core/env.ts'
-import { whenPainted } from '../core/tree.ts'
+import { rtlAbove, whenPainted } from '../core/tree.ts'
 import { grab } from './grab.ts'
 import { clampTo, isNumber, likewise, normalize, numberText, parse, Range, stepped } from './numeric.ts'
 import { afterAnswer, api, bits, cleanup, computed, drawn, effect, FILL, h, host, look, NO_REF, part, show, signal, untracked, type Node, type Props, named, UNNAMED } from './parts.ts'
@@ -31,6 +31,8 @@ export function Slider(props: Props) {
 
   let rail: Node = null
   let length = 0
+  /** 从右到左：最小值在右边。 */
+  let mirrored = false
   let drag: { thumb: Thumb; from: number; value: number | Pair; moved: boolean; undecided: boolean } | null = null
   const cancel = () => {
     drag = null
@@ -61,12 +63,13 @@ export function Slider(props: Props) {
       start(at, box) {
         const upright = untracked(vertical)
         length = upright ? box.height : box.width
-        const picked = pick(upright ? box.height - at.y : at.x)
+        mirrored = !upright && rtlAbove(rail)
+        const picked = pick(upright ? box.height - at.y : mirrored ? length - at.x : at.x)
         drag = { ...picked, value: untracked(value), moved: false }
         dragging.set(picked.thumb)
         if (picked.jump) dragTo(0)
       },
-      move: (d) => dragTo(untracked(vertical) ? -d.y : d.x),
+      move: (d) => dragTo(untracked(vertical) ? -d.y : mirrored ? -d.x : d.x),
       end() {
         if (untracked(disabled)) return cancel()
         const done = drag
@@ -79,13 +82,17 @@ export function Slider(props: Props) {
   effect(() => {
     if (disabled()) untracked(cancel)
   })
+  // 从一段变成一个值：起点的滑块没有了，正在拖它就取消。
+  effect(() => {
+    if (!isRange()) untracked(() => drag && Array.isArray(drag.value) && cancel())
+  })
 
   const pct = (f: number) => `${+(f * 100).toFixed(3)}%`
   const thumb = (which: Thumb) =>
     part(
       {
         class: () => `group ${props.thumbClass || ''}`, style: () => props.thumbStyle,
-        __base: () => ({ position: 'absolute', translate: ['-50%', '-50%'], ...(vertical() ? { left: '50%', top: pct(1 - fraction(which)) } : { top: '50%', left: pct(fraction(which)) }) }),
+        __base: () => ({ position: 'absolute', translate: ['-50%', '-50%'], ...(vertical() ? { left: '50%', top: pct(1 - fraction(which)) } : { top: '50%', left: pct(fraction(which)), __rtl: { left: pct(1 - fraction(which)) } }) }),
         disabled, role: 'adjustable', 'data-dragging': () => dragging() === which || undefined,
         ...named(props), accessibilityLabel: () => (which === 'start' ? props.startAccessibilityLabel ?? props.accessibilityLabel : props.accessibilityLabel),
         accessibilityValue: () => {
@@ -105,7 +112,7 @@ export function Slider(props: Props) {
     ...look(props, 'range'), __states: state,
     __base: () => {
       const [from, to] = [isRange() ? fraction('start') : 0, 1 - fraction('end')]
-      return { position: 'absolute', pointerEvents: 'none', ...(vertical() ? { left: 0, right: 0, bottom: pct(from), top: pct(to) } : { top: 0, bottom: 0, left: pct(from), right: pct(to) }) }
+      return { position: 'absolute', pointerEvents: 'none', ...(vertical() ? { left: 0, right: 0, bottom: pct(from), top: pct(to) } : { top: 0, bottom: 0, left: pct(from), right: pct(to), __rtl: { left: pct(to), right: pct(from) } }) }
     },
   })
   rail = part({ ...look(props, 'indicator'), __states: state, __base: { width: '100%', height: '100%', pointerEvents: 'box-none' } }, bar, show(isRange, () => thumb('start')), thumb('end'))

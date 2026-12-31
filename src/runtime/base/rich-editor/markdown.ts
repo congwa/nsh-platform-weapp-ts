@@ -3,6 +3,7 @@
 import { decodeNamedCharacterReference } from 'decode-named-character-reference'
 import { Fragment, type Mark, type Node, type Schema } from 'prosemirror-model'
 import { gfmTree, plainText, walk } from '../document/markdown.ts'
+import { runs } from './block-image.ts'
 import { docFromHtml, nodeToHtml } from './html.ts'
 import { roleOf } from './starter.ts'
 
@@ -31,6 +32,8 @@ export function docFromMarkdown(schema: Schema, source: string): Node {
   }
   const text = (value: string, set: readonly Mark[] = []) => (value ? [schema.text(value, set)] : [])
   const paragraph = (inline: Node[], attrs: any = null) => make('paragraph', attrs, inline)
+  /** 成块的图片把文字拆开。 */
+  const texts = (inline: Node[], one: (inline: Node[]) => Node = paragraph): Node[] => (inline.length ? runs(inline).flatMap((run) => (run[0].isInline ? [one(run)] : run)) : [one(inline)])
   const withMark = (set: readonly Mark[], name: string, attrs: any = null) => (marks[name] ? marks[name].create(attrs).addToSet(set) : set)
 
   const inlines = (list: any[], set: readonly Mark[] = []): Node[] => {
@@ -40,7 +43,7 @@ export function docFromMarkdown(schema: Schema, source: string): Node {
     depth--
     return out
   }
-  const image = (node: any, url: string, title: any, set: readonly Mark[]) => (nodes.image ? [nodes.image.create({ src: url, alt: node.alt ?? '', title: title ?? null }, null, set)] : text(node.alt || '', set))
+  const image = (node: any, url: string, title: any, set: readonly Mark[]) => (nodes.image ? [nodes.image.create({ src: url, alt: node.alt ?? '', title: title ?? null }, null, nodes.image.isInline ? set : [])] : text(node.alt || '', set))
   const inline = (node: any, set: readonly Mark[]): Node[] => {
     const definition = definitions.get(node.identifier)
     switch (node.type) {
@@ -68,8 +71,8 @@ export function docFromMarkdown(schema: Schema, source: string): Node {
   }
   const block = (node: any): Node[] => {
     switch (node.type) {
-      case 'paragraph': return [paragraph(inlines(node.children))]
-      case 'heading': return [nodes.heading ? make('heading', { level: node.depth }, inlines(node.children)) : paragraph(inlines(node.children))]
+      case 'paragraph': return texts(inlines(node.children))
+      case 'heading': return texts(inlines(node.children), nodes.heading ? (run) => make('heading', { level: node.depth }, run) : undefined)
       case 'blockquote': {
         const inner = blocks(node.children)
         return nodes.blockquote ? [filled('blockquote', null, inner)] : inner
@@ -82,7 +85,7 @@ export function docFromMarkdown(schema: Schema, source: string): Node {
       default: {
         if (node.children?.some(isBlock)) return blocks(node.children)
         const inner = inlines([node])
-        return inner.length ? [paragraph(inner)] : []
+        return inner.length ? texts(inner) : []
       }
     }
   }
@@ -107,7 +110,7 @@ export function docFromMarkdown(schema: Schema, source: string): Node {
     const rows = node.children.map((row: any, i: number) => {
       const cells = Array.from({ length: width }, (_, j) => {
         const align = aligns && node.align[j]
-        return make(i ? 'tableCell' : 'tableHeader', null, [paragraph(inlines(row.children[j]?.children || []), align ? { textAlign: align } : null)])
+        return make(i ? 'tableCell' : 'tableHeader', null, texts(inlines(row.children[j]?.children || []), (run) => paragraph(run, align ? { textAlign: align } : null)))
       })
       return make('tableRow', null, cells)
     })
@@ -156,6 +159,7 @@ function blockOut(node: Node, alternate: boolean): string {
       return `${fence}${/[`\s]/.test(lang) ? lang.replace(/[`\\&\s]/g, (c) => `&#${c.charCodeAt(0)};`) : lang}\n${text}\n${fence}`
     }
     case 'horizontalRule': return '---'
+    case 'image': return imageOut(node)
     case 'bulletList': case 'orderedList': case 'taskList': return listOut(node, alternate)
   }
   if (roleOf(node) === 'table') return pipeTable(node) ?? nodeToHtml(node).replace(/\n/g, ' ')
@@ -186,6 +190,8 @@ function pipeTable(table: Node): string | null {
   return width > 0 ? lines.join('\n') : null
 }
 
+const imageOut = ({ attrs }: Node) => `![${escapeText(String(attrs.alt || ''), false, true)}](${destination(String(attrs.src || ''), String(attrs.title || ''))})`
+
 function listOut(node: Node, alternate: boolean): string {
   const ordered = node.type.name === 'orderedList'
   const items = node.content.content.map((child, i) => {
@@ -193,10 +199,13 @@ function listOut(node: Node, alternate: boolean): string {
     const indent = ' '.repeat(marker.length)
     if (child.type.name === 'taskItem') marker += `[${child.attrs.checked === true ? 'x' : ' '}] `
     const [first, next] = child.content.content
-    const skip = child.type.name === 'listItem' && next && first.type.name === 'paragraph' && !first.childCount && next.type.name !== 'paragraph'
+    const plain = child.type.name === 'listItem'
+    // 任务的勾选框后面要有字：图片跟在它后面。
+    const skip = next && (plain || next.type.name === 'image') && first.type.name === 'paragraph' && !first.childCount && next.type.name !== 'paragraph'
     const lines = (skip ? blocksOut(child.content.content.slice(1)) : fragmentToMarkdown(child.content)).split('\n')
-    const rest = (skip ? lines : lines.slice(1)).map((line) => line && indent + line)
-    return [skip ? marker.trimEnd() : marker + lines[0], ...rest].join('\n')
+    const below = skip && plain
+    const rest = (below ? lines : lines.slice(1)).map((line) => line && indent + line)
+    return [below ? marker.trimEnd() : marker + lines[0], ...rest].join('\n')
   })
   return items.join(node.content.content.every((c) => c.childCount <= 1) ? '\n' : '\n\n')
 }
@@ -242,7 +251,7 @@ function inline(block: Fragment, level: number | null): string {
         content = escapeText(text, start, marks.some((m) => m.type.name === 'link') || single)
       }
     } else if (child.type.name === 'hardBreak') content = level !== null && (level > 2 || i === children.length - 1) ? '&#10;' : '\\\n'
-    else if (child.type.name === 'image') content = `![${escapeText(String(child.attrs.alt || ''), false, true)}](${destination(String(child.attrs.src || ''), String(child.attrs.title || ''))})`
+    else if (child.type.name === 'image') content = imageOut(child)
     if (i && level === null && /^[\r\n]/.test(content)) out = keepEnd(out)
     if (keep < marks.length) {
       if (reopen) content = content.replace(/^[ \t]/, (c) => REFERENCE[c])

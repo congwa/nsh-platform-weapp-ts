@@ -1,10 +1,10 @@
 // `scroll`：`<scroll-view enhanced>` 加一层装内容的视图。
 
 import { defineElement, emit, type Data, type Node } from '../core/node.ts'
-import { env, sheetOf, touch } from '../core/tree.ts'
+import { env, rtlAbove, sheetOf, touch } from '../core/tree.ts'
 import { applyStyle, toCss, type Sheet } from '../style/css.ts'
 import { applyRules, parseClasses } from '../style/tailwind.ts'
-import { newScroll, scrollTo, type Scroll } from '../input/scroll.ts'
+import { leftOf, newScroll, resized, scrollTo, type Scroll } from '../input/scroll.ts'
 import { AnimatedValue } from '../motion/animated.ts'
 import { common } from './view.ts'
 
@@ -55,7 +55,7 @@ function fadeOf(node: Node): string {
   const s: Scroll = node.own
   if (!fade || !s.content || !node.rect) return ''
   const [start, end] = typeof fade === 'number' ? [fade, fade] : [fade.start || 0, fade.end || 0]
-  const [length, total, at] = horizontal ? [node.rect.width, s.content.width, s.offset.x] : [node.rect.height, s.content.height, s.offset.y]
+  const [length, total, at] = horizontal ? [node.rect.width, s.content.width, leftOf(node)] : [node.rect.height, s.content.height, s.offset.y]
   const [a, b] = [at > 1 ? start : 0, at < total - length - 1 ? end : 0]
   if (!a && !b) return ''
   const mask = `linear-gradient(${horizontal ? 'to right' : 'to bottom'},transparent,#000 ${a}px,#000 calc(100% - ${b}px),transparent)`
@@ -91,6 +91,7 @@ defineElement('scroll', {
   base: { flexShrink: 1, overflow: 'hidden' },
   describe(node, out, sheet) {
     node.own ||= newScroll()
+    node.own.rtl = !!node.props.horizontal && (sheet.direction ? sheet.direction === 'rtl' : rtlAbove(node))
     common(node, out)
     const inner: Sheet = (node.own.inner = contentSheet(node, sheet))
     if (node.own.list?.props.alignment === 'bottom') Object.assign(inner, { minHeight: '100%', justifyContent: 'flex-end' })
@@ -103,7 +104,9 @@ defineElement('scroll', {
       inner.width = '100%'
       delete inner.minWidth
       out.w = toCss(inner, env)
-      out.z = `width:${Number(inner.paddingRight) || 0}px;margin-left:${-gap}px;margin-right:${-(Number(inner.paddingRight) || 0)}px`
+      const [start, end] = node.own.rtl ? ['right', 'left'] : ['left', 'right']
+      const pad = Number(node.own.rtl ? inner.paddingLeft : inner.paddingRight) || 0
+      out.z = `width:${pad}px;margin-${start}:${-gap}px;margin-${end}:${-pad}px`
     }
     node.own.percent = percent
     if (out.h && node.own.fills && node.rect?.height > 0 && inner.height === undefined) {
@@ -128,18 +131,20 @@ defineElement('scroll', {
   attach(node) {
     const { contentOffset: at, zoomScale, scrollValue } = node.props
     if (typeof zoomScale === 'number') node.own.zoom = zoomScale
-    if (at && (at.x || at.y)) scrollTo(node, at.x || 0, at.y || 0, false)
+    if (at && (at.x || at.y || (node.own.rtl && !node.own.list && at.x === 0))) scrollTo(node, at.x || 0, at.y || 0, false)
     else if (scrollValue instanceof AnimatedValue) scrollValue.set(0)
     node.own.list?.attached()
   },
   // 视口比横向的内容高时，内容撑到一样高：微信的 `scroll-view` 里面还有几层，百分比高度传不进去。
   measured(node) {
-    const { tall }: Scroll = node.own
+    const { tall, list }: Scroll = node.own
+    list?.measured()
     if (!node.props.horizontal) return
     if (tall && node.rect && node.sheet && tall < node.rect.height - bordersOf(node.sheet) - 0.5) node.own.fills = true
     if (node.own.fills) touch(node)
   },
   placed(node) {
+    resized(node)
     const { content: size, tall, list }: any = node.own
     // 微信把不满一屏的内容也报成一屏高，列表要的是行加起来的高度。
     const content = size && list && !node.props.horizontal && tall ? { width: size.width, height: tall } : size

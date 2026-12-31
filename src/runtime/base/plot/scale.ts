@@ -182,6 +182,16 @@ const digitsOf = (value: number, slack: number) => {
   return 6
 }
 
+/** 应用给的刻度：不同的值写出来一样时多写几位，最多六位；还是一样就不加。 */
+function distinct(values: number[], base: number) {
+  const sorted = [...values].sort((a, b) => a - b)
+  for (let digits = base; digits <= 6; digits++) {
+    const at = (v: number) => Math.round(v * 10 ** digits)
+    if (sorted.every((v, i) => !i || v === sorted[i - 1] || at(v) !== at(sorted[i - 1]))) return digits
+  }
+  return base
+}
+
 /** 一条轴的刻度，和写它们要几位小数。 */
 export function ticksOf(map: AxisMap, rows: number, count: number | null | undefined, given?: number[] | null): { values: number[]; digits: number } {
   if (map.linear) {
@@ -190,8 +200,9 @@ export function ticksOf(map: AxisMap, rows: number, count: number | null | undef
     const want = count ?? 10
     const slack = (hi - lo) * 1e-9
     const values = given ? given.filter((v) => v >= lo - slack && v <= hi + slack) : linearTicks(lo, hi, want)
-    const inc = lo === hi || !(want > 0) ? null : tickSpec(lo, hi, want)[2]
-    return { values, digits: inc === null ? digitsOf(lo, 1e-9) : inc < 0 ? Math.max(0, Math.ceil(Math.log10(-inc))) : 0 }
+    const inc: number | null = lo === hi || !(want > 0) ? null : tickSpec(lo, hi, want)[2]
+    const digits = inc === null ? digitsOf(lo, 1e-9) : inc < 0 ? Math.max(0, Math.ceil(Math.log10(-inc))) : 0
+    return { values, digits: given ? distinct(values, digits) : digits }
   }
   const places = map.band ? map.band.count : rows
   if (given) return { values: given.filter((v) => v >= 0 && v <= places - 1), digits: 0 }
@@ -244,7 +255,7 @@ export function ordinal() {
 export function shades(scale: any, values: number[], found: Extent | null): (Rgba | null)[] | null {
   if (!scale || scale.type === 'ordinal') return null
   const pivot = scale.type === 'diverging' ? (scale.pivot ?? 0) : null
-  let domain: Extent | null = scale.domain ? [Math.min(...(scale.domain as Extent)), Math.max(...(scale.domain as Extent))] : found
+  let domain: Extent | null = scale.domain ? [...(scale.domain as Extent)] : found
   if (!domain) return null
   if (pivot !== null && !scale.domain) {
     const reach = Math.max(Math.abs(domain[0] - pivot), Math.abs(domain[1] - pivot))
@@ -259,7 +270,7 @@ export function shades(scale: any, values: number[], found: Extent | null): (Rgb
     let t: number
     if (pivot !== null) {
       const side = (from: number, to: number) => (to === from ? 0 : (v - from) / (to - from))
-      t = v < pivot ? (1 - side(pivot, lo)) / 2 : 0.5 + side(pivot, hi) / 2
+      t = (lo > hi ? v > pivot : v < pivot) ? (1 - side(pivot, lo)) / 2 : 0.5 + side(pivot, hi) / 2
     } else t = hi === lo ? 0.5 : (v - lo) / (hi - lo)
     const at = Math.min(1, Math.max(0, t)) * (colors.length - 1)
     const i = Math.min(Math.floor(at), Math.max(0, colors.length - 2))

@@ -329,3 +329,67 @@ test('fetch：服务器的响应头里有没编码的中文、状态码少见时
   assert.deepEqual([sent, answer.status, answer.headers.get('x-name'), await answer.text()], ['https://a.com/x', 999, '文件', 'a'])
   assert.equal(answer.url, 'https://a.com/x')
 })
+
+test('Buffer：各种编码和 Node 一致，官方认的别名都认', async () => {
+  const { Buffer: Own } = (await import('../../src/runtime/node/buffer.ts')) as any
+  const all = Uint8Array.from({ length: 256 }, (_, i) => i)
+  for (const name of ['utf8', 'utf16le', 'ucs-2', 'latin1', 'ascii', 'base64', 'base64url'] as any[]) {
+    for (const text of ['hello', '你好', 'é\u0080ÿ€', '😀']) {
+      const bytes = Buffer.from(text, name)
+      assert.deepEqual([...Own.from(text, name)], [...bytes], `${name} ${text}`)
+      if (!name.startsWith('base64')) assert.equal(Own.byteLength(text, name), bytes.length, `${name} ${text}`)
+    }
+    assert.equal(Own.from(all).toString(name), Buffer.from(all).toString(name), name)
+  }
+  assert.deepEqual([...Own.from('a€', 'cp1252')], [97, 0x80])
+  assert.equal(Own.from(all).toString('windows-1252'), new TextDecoder('windows-1252').decode(all))
+  assert.deepEqual([...Own.from('你', 'utf16be')], [0x4f, 0x60])
+  assert.equal(Own.from('你', 'utf16be').toString('utf-16be'), '你')
+  assert.deepEqual([Own.isEncoding('ISO-8859-1'), Own.isEncoding('gbk')], [true, false])
+  assert.throws(() => Own.from('a', 'gbk'), /Unknown encoding/)
+})
+
+test('流：控制器的类、直接写进应用给的缓冲区', async () => {
+  const S = await import('../../src/runtime/realm/streams.ts')
+  let kind: boolean[] = []
+  let kept: any
+  const bytes = new S.ReadableStream({
+    type: 'bytes',
+    pull(c: any) {
+      kept = c.byobRequest
+      kind = [c instanceof S.ReadableByteStreamController, kept instanceof S.ReadableStreamBYOBRequest]
+      kept.view[0] = 7
+      kept.respond(1)
+    },
+  })
+  const reader = bytes.getReader({ mode: 'byob' })
+  assert.deepEqual([...(await reader.read(new Uint8Array(4))).value], [7])
+  assert.deepEqual([kind, kept.view], [[true, true], null])
+  assert.throws(() => kept.respond(1), TypeError)
+  // 一次写不满要求的长度时接着要。
+  assert.deepEqual([...(await reader.read(new Uint8Array(4), { min: 3 })).value], [7, 7, 7])
+  const given = new S.ReadableStream({
+    type: 'bytes', autoAllocateChunkSize: 8,
+    pull(c: any) {
+      const { view } = c.byobRequest
+      view[0] = 1
+      c.byobRequest.respondWithNewView(new Uint8Array(view.buffer, 0, 1))
+      c.close()
+    },
+  })
+  const plain = given.getReader()
+  assert.deepEqual([...(await plain.read()).value], [1])
+  assert.equal((await plain.read()).done, true)
+  let made: any[] = []
+  new S.ReadableStream({ start: (c: any) => void made.push(c instanceof S.ReadableStreamDefaultController) })
+  new S.WritableStream({ start: (c: any) => void made.push(c instanceof S.WritableStreamDefaultController) })
+  new S.TransformStream({ start: (c: any) => void made.push(c instanceof S.TransformStreamDefaultController) })
+  assert.deepEqual(made, [true, true, true])
+})
+
+test('fetch：包里的文件带类型和长度，地址里的大小写、参数、片段不影响', async () => {
+  const fetch = createFetch({}, (path: string) => (path === 'images/a.png' ? Uint8Array.of(1, 2) : null), () => 'image/png')
+  const answer = await fetch('ASSET:/images/a.png?v=2#top')
+  assert.deepEqual([answer.url, answer.headers.get('content-type'), answer.headers.get('content-length')], ['asset:/images/a.png?v=2', 'image/png', '2'])
+  await assert.rejects(fetch('asset:/images/b.png'), TypeError)
+})

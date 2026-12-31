@@ -4,7 +4,9 @@ import { batch } from '../core/reactive.ts'
 import { defineCommands, defineElement, emit, type Node } from '../core/node.ts'
 import { locateHost, touch, warnOnce } from '../core/tree.ts'
 import { mediaDenied } from '../services/access.ts'
-import { imageSource } from '../services/assets.ts'
+import { readDataUrl } from '../realm/encoding.ts'
+import { imageSource, temp } from '../services/assets.ts'
+import { blobs } from '../services/blobs.ts'
 import { config } from '../services/config.ts'
 import { emitSoon } from './image.ts'
 import { common } from './view.ts'
@@ -20,6 +22,29 @@ function source(node: Node, key: 'src' | 'poster', what: string): string {
   return refused ? '' : imageSource(uri)
 }
 
+/** 微信的 `<video>` 只认网址和文件：`blob:`、`data:` 的内容写成临时文件，换地址或去掉时删。 */
+function videoSource(node: Node): string {
+  const uri = node.props.src || ''
+  const { own } = node
+  if (!/^(blob|data):/i.test(uri)) return dropFile(node), source(node, 'src', 'the video')
+  if (own.given === uri) return own.file
+  dropFile(node)
+  own.given = uri
+  try {
+    const kept = blobs.get(uri)?.blob
+    if (!kept && uri.startsWith('blob:')) throw new Error(`视频的地址已经作废：${uri}`)
+    const { bytes, type } = kept ? { bytes: kept._bytes, type: kept.type } : readDataUrl(uri)
+    return (own.file = temp.write(bytes, `.${/^video\/(webm|ogg|quicktime)/.exec(type)?.[1].replace('quicktime', 'mov') || 'mp4'}`))
+  } catch (error) {
+    emitSoon(node, 'onError', { message: (error as Error)?.message || '视频的地址读不出来' })
+    return (own.file = '')
+  }
+}
+const dropFile = ({ own }: Node) => {
+  if (own?.file) temp.remove(own.file)
+  if (own) own.file = own.given = null
+}
+
 const context = (node: Node, use: (player: any) => void) => {
   const host = node.mounted && locateHost(node)
   if (host) use(wx.createVideoContext(`d${node.id}`, host))
@@ -33,8 +58,9 @@ defineElement('video', {
     node.own ||= { currentTime: 0, duration: 0, at: 0, buffering: false, paused: !!p.paused }
     common(node, out)
     if (sheet.height === undefined && sheet.aspectRatio === undefined && !(Number(sheet.flexGrow) > 0)) sheet.aspectRatio = 16 / 9
-    out.d = { u: source(node, 'src', 'the video'), p: source(node, 'poster', 'the poster'), m: !!p.muted || p.volume === 0, l: !!p.repeat, a: !p.paused, c: !!p.controls, o: ({ cover: 'cover', fill: 'fill' } as any)[sheet.objectFit] || 'contain' }
+    out.d = { u: videoSource(node), p: source(node, 'poster', 'the poster'), m: !!p.muted || p.volume === 0, l: !!p.repeat, a: !p.paused, c: !!p.controls, o: ({ cover: 'cover', fill: 'fill' } as any)[sheet.objectFit] || 'contain' }
   },
+  detach: dropFile,
   prop(node, name, value) {
     if (!node.mounted) return
     if (name === 'paused') context(node, (player) => (value ? player.pause() : player.play()))

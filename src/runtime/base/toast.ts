@@ -126,13 +126,15 @@ export function ToastStack(props: Props) {
   effect(() => {
     const here = new Set(nodes())
     for (const node of [...heights.keys()]) if (!here.has(node)) heights.delete(node)
+    // 按着的时候最后一条没了，收不到抬手。
+    if (!here.size) untracked(() => expanded.set(false))
   })
   return host(
     props,
     {
       __base: () => ({ position: 'relative', height: height() }),
       __states: () => bits({ expanded: expanded() }),
-      onTouchStart: () => expanded.set(true),
+      onTouchStart: () => void (untracked(nodes).length && expanded.set(true)),
       onTouchEnd: () => expanded.set(false),
       onTouchCancel: () => expanded.set(false),
     },

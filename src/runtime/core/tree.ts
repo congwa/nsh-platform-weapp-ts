@@ -73,7 +73,11 @@ export function place(parent: Node, list: Node[], previous: Node[], before: Node
   const at = before ? rest.indexOf(before) : -1
   rest.splice(at < 0 ? rest.length : at, 0, ...list)
   parent.children = rest
-  for (const node of list) node.parent = parent
+  for (const node of list) {
+    // 画着的节点换了上级：容器查询、`group-*`、继承来的颜色要重新算。
+    if (node.mounted && node.parent !== parent) walk(node, (n) => void (((n.rules && n.rules.deps & (DEPS.container | DEPS.group)) || n.own?.inherits || n.tag === 'input') && touch(n)))
+    node.parent = parent
+  }
   touchKids(parent)
 }
 
@@ -178,7 +182,7 @@ export function warnOnce(key: string, message: string) {
 }
 
 /** 上级定下的方向：最近一个写了 `direction` 的，都没写时看系统语言。 */
-function rtlAbove(node: Node): boolean {
+export function rtlAbove(node: Node): boolean {
   for (let n = node.parent; n; n = n.parent) {
     const own = n.sheet?.direction
     if (own === 'rtl' || own === 'ltr') return own === 'rtl'
@@ -238,7 +242,11 @@ export function setStates(node: Node, states: number, on: boolean) {
 const PROJECTED = STATE.checked | STATE.indeterminate | STATE.disabled | STATE.selected | STATE.expanded | STATE.focused | STATE.pressed
 const ARIA: Record<string, number> = { selected: STATE.selected, checked: STATE.checked, busy: STATE.busy, expanded: STATE.expanded, pressed: STATE.ariaPressed, invalid: STATE.invalid }
 setStateRule((node, name) => {
-  if (name === 'disabled') setStates(node, STATE.disabled, !!node.props.disabled)
+  if (name === 'disabled') {
+    setStates(node, STATE.disabled, !!node.props.disabled)
+    // 外面的视图被禁用，里面的输入框也不能输入。
+    for (const child of node.children) walk(child, (n) => void (n.tag === 'input' && n.mounted && touch(n)))
+  }
   // 能不能选中由里面的文字写给微信。
   else if (name === 'selectable' && node.tag === 'view') for (const child of node.children) walk(child, (n) => void (isText(n) && n.mounted && touch(n)))
   // 组件的状态投到它的部件上。

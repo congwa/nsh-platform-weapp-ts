@@ -12,7 +12,8 @@ import { link as linkPlugins } from './link.ts'
 import { inputRules as rulesPlugin, markRule as markInput, markdown as markdownPlugin, pasteRule, smartQuotes, textRule as textInput, textblockRule as textblockInput, typography, wrappingRule as wrappingInput, type PasteRule, type Rule } from './rules.ts'
 import { makeSchema, pairs, specOf, type SchemaSpec } from './schema.ts'
 import { search as searchPlugin } from './search.ts'
-import { Core, RichEditorSession, docOf, resolve, serialize, transactionFrom, transactionJson, type CommandJson, type Format, type NodeView } from './session.ts'
+import { splitInside } from './block-image.ts'
+import { Core, RichEditorSession, docOf, nodeOf, resolve, serialize, transactionFrom, transactionJson, type CommandJson, type Format, type NodeView } from './session.ts'
 import { mentionSpec, suggestion as suggestionPlugin } from './suggestion.ts'
 import './tables.ts'
 
@@ -32,9 +33,9 @@ export class RichSchema {
   get topNode() { return schemas.get(this)!.topNodeType.name }
   parse(content: any, format?: Format | null) { return docOf(schemas.get(this)!, content, format).toJSON() }
   parseMarkdown(markdown: string) { return this.parse(markdown, 'markdown') }
-  serialize(doc: any, format?: Format | null) { return serialize(Node.fromJSON(schemas.get(this)!, doc), format || 'markdown') }
+  serialize(doc: any, format?: Format | null) { return serialize(nodeOf(schemas.get(this)!, doc), format || 'markdown') }
   check(doc: any) {
-    const node = Node.fromJSON(schemas.get(this)!, doc)
+    const node = nodeOf(schemas.get(this)!, doc)
     node.check()
     return node.toJSON()
   }
@@ -244,10 +245,11 @@ export class RichEditorPlugin {
   captureKeys(keys: string[], onKey: Hooks['onKey']) { return this.with({ keys, onKey }) }
   dispose() {}
 }
-const decorationOf = (d: any) => {
+const decorationOf = (d: any, plugin: string) => {
   const to = d.to ?? d.from
   if (d.kind === 'widget') return Decoration.widget(d.from, d.widget || '', { ...d.spec, side: d.side ?? 0 })
   if (d.kind === 'node') return Decoration.node(d.from, to, d.attrs || {}, d.spec || {})
+  if (d.kind === 'view') return Decoration.view(d.from, d.view, { ...d.spec, side: d.side ?? 0 }, plugin)
   return Decoration.inline(d.from, to, d.attrs || {}, { ...d.spec, inclusiveStart: d.inclusiveStart, inclusiveEnd: d.inclusiveEnd })
 }
 function pluginOf(own: RichEditorPlugin): Plugin {
@@ -267,7 +269,7 @@ function pluginOf(own: RichEditorPlugin): Plugin {
       init: () => DecorationSet.empty,
       apply(tr, set, _, state) {
         const list = tr.getMeta(key)?.decorations
-        return Array.isArray(list) ? DecorationSet.create(state.doc, list.map(decorationOf)) : tr.docChanged ? set.map(tr.mapping, state.doc) : set
+        return Array.isArray(list) ? DecorationSet.create(state.doc, list.map((d) => decorationOf(d, key))) : tr.docChanged ? set.map(tr.mapping, state.doc) : set
       },
     },
     filterTransaction: (tr) => !h.filter || attempt('filterTransaction', () => !!h.filter!(transactionJson(tr)), true),
@@ -426,6 +428,10 @@ function nodeViewsOf(list: RichExtension[], schema: Schema): Map<string, NodeVie
   return out
 }
 
+const splits = (schema: Schema, json: any) => {
+  const node = Node.fromJSON(schema, typeof json === 'string' ? JSON.parse(json) : json)
+  return splitInside(node) !== node
+}
 export function createRichEditor(options?: Any | null): RichEditorSession {
   const o = options || {}
   if (o.extensions && o.schema) throw new Error("an editor's schema comes from its `extensions` or its `schema`, not both")
@@ -434,7 +440,8 @@ export function createRichEditor(options?: Any | null): RichEditorSession {
   const schema = kit?.schema || (o.schema ? schemaOf(o.schema) : starterOnce().schema)
   const doc = o.doc ? docOf(schema, o.doc) : nullish(o.content) ? undefined : docOf(schema, o.content, o.format)
   const plugins = kit ? [...kit.plugins, ...pluginsOf(o.plugins || [], schema, kit.commands)] : o.plugins ? pluginsOf(o.plugins, schema) : starterPlugins(schema)
-  const state = EditorState.create({ schema, doc, plugins, selection: doc && o.selection ? Selection.fromJSON(doc, o.selection) : undefined })
+  const state = EditorState.create({ schema, doc, plugins, // 图片从文字里拆出来以后，存下的位置对不上了。
+    selection: doc && o.selection && !(o.doc && splits(schema, o.doc)) ? Selection.fromJSON(doc, o.selection) : undefined })
   const core = new Core(state, kit?.commands || builtin, nodeViewsOf(own, schema))
   if (o.editable === false) core.editable = false
   return new RichEditorSession(core)

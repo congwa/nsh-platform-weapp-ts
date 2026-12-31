@@ -43,3 +43,17 @@ export class RichNodeViewProps {
   }
   dispose() {}
 }
+
+interface Placed { session: RichEditorSession; pos: () => number | null }
+const places = new WeakMap<object, Placed>()
+/** `kind: "view"` 的装饰交给组件的。 */
+export class RichDecorationViewProps {
+  constructor(placed?: Placed) {
+    if (!placed?.session) throw new TypeError('RichDecorationViewProps is made by the editor')
+    places.set(this, placed)
+  }
+  get editor() { return places.get(this)!.session }
+  /** 现在在文档的哪里；去掉了是 null。 */
+  getPos() { return untracked(places.get(this)!.pos) }
+  dispose() {}
+}

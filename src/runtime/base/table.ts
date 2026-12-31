@@ -169,9 +169,12 @@ export function DataTable(props: Props) {
     return r !== null ? (rowsSelect() ? { row: r } : null) : c !== null && columnsSelect() ? { column: c } : null
   }
   // 应用给的盖过用户选的；之后用户还能再选。
+  let had = false
   effect(() => {
     const given = props.selection
-    if (given != null) untracked(() => own.set(allowed(given)))
+    // 没给和 `null` 都不管用户选的；从有到 `null` 才清空。
+    if (given != null || had) untracked(() => own.set(allowed(given ?? null)))
+    had = given != null
   })
   const selection = computed<Selection>(() => allowed(own()), { equals: sameSelection })
   const select = (next: Selection, report = true) => {
@@ -504,6 +507,8 @@ export function DataTable(props: Props) {
   effect(() => {
     if (!data().length) return
     const list = defs()
+    // 手里的行在这一列都没有字：滚到新的行时再看。
+    if (list.some((c, def) => c.autoFit && !model.fitted[def])) visibleRows()
     untracked(() => {
       const fits: [number, number][] = []
       list.forEach((c, def) => {

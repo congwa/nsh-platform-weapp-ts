@@ -5,7 +5,7 @@
 
 import { batch, cleanup, computed, getOwner, renderEffect, root as rootOwner, runWithOwner, signal, untracked, type Owner, type Signal } from '../core/reactive.ts'
 import { chainOf, defineCommands, defineElement, isNode, Node } from '../core/node.ts'
-import { beforeCommit, env, place, touch, wakeUp } from '../core/tree.ts'
+import { beforeCommit, env, place, touch, wakeUp, rtlAbove } from '../core/tree.ts'
 import { insertInto, ref as setRef, spread } from '../core/rt.ts'
 import { newScroll, scrollTo, type Scroll } from '../input/scroll.ts'
 import { measureAll } from '../services/measure.ts'
@@ -89,6 +89,10 @@ export class ListState {
   get lines() { return Math.ceil(this.count / this.columns) }
   get estimate() { return this.props.estimatedItemSize > 0 ? this.props.estimatedItemSize : 50 }
   get inner(): Sheet { return this.node.own.inner || {} }
+  /** 横向、从右到左：第一项在右边。 */
+  get rtl() { return this.horizontal && !!this.node.own.rtl }
+  /** 外面的滚动区从左边数，列表从开头数。 */
+  main(x: number) { return this.rtl && this.outside && this.scroller?.rect ? Math.max(0, (this.scroll.content?.width || 0) - this.scroller.rect.width) - x : x }
   get gap() { return Number(this.horizontal ? this.inner.columnGap : this.inner.rowGap) || 0 }
   get viewportSize() {
     const { rect } = (this.outside ? this.scroller : this.node) || {}
@@ -97,7 +101,7 @@ export class ListState {
   }
   get scroll(): Scroll | null { return this.scroller?.own || null }
   /** 视口的开头在内容里的位置（翻转的列表从底部算）。 */
-  get at() { return this.scroll ? (this.horizontal ? this.scroll.offset.x : this.scroll.offset.y) - this.origin : -this.origin }
+  get at() { return this.scroll ? (this.horizontal ? this.main(this.scroll.offset.x) : this.scroll.offset.y) - this.origin : -this.origin }
   get stickies(): number[] { return this.columns === 1 && !this.inverted ? this.props.stickyHeaderIndices || [] : [] }
 
   extraSize(role: string) {
@@ -107,7 +111,7 @@ export class ListState {
   }
   /** 第一行前面有多少内容。 */
   get lead() {
-    const pad = Number(this.inner[this.inverted ? 'paddingBottom' : this.horizontal ? 'paddingLeft' : 'paddingTop']) || 0
+    const pad = Number(this.inner[this.inverted ? 'paddingBottom' : this.horizontal ? (this.rtl ? 'paddingRight' : 'paddingLeft') : 'paddingTop']) || 0
     return pad + this.extraSize('header')
   }
 
@@ -364,7 +368,7 @@ export class ListState {
 
   get total() {
     const offsets = this.layout()
-    const pad = Number(this.inner[this.inverted ? 'paddingTop' : this.horizontal ? 'paddingRight' : 'paddingBottom']) || 0
+    const pad = Number(this.inner[this.inverted ? 'paddingTop' : this.horizontal ? (this.rtl ? 'paddingLeft' : 'paddingRight') : 'paddingBottom']) || 0
     return this.lead + Math.max(0, offsets[this.lines] - this.gap) + (this.extraSize('footer') || 0) + pad
   }
   get held() { return !!this.scroll && (this.scroll.dragging || this.scroll.momentum) }
@@ -372,7 +376,7 @@ export class ListState {
     const { scroller } = this
     if (!scroller) return
     const to = Math.max(0, position + this.origin)
-    if (this.horizontal) scrollTo(scroller, to, scroller.own.offset.y, animated)
+    if (this.horizontal) scrollTo(scroller, this.main(to), scroller.own.offset.y, animated)
     else scrollTo(scroller, scroller.own.offset.x, to, animated)
   }
   /** 上面的行变了多少，滚动位置就跟着变多少。 */
@@ -580,6 +584,7 @@ beforeCommit.push(() => {
 defineElement('listbox', {
   kind: 'v',
   describe(node, out, sheet) {
+    node.own.rtl = !!node.props.horizontal && (sheet.direction ? sheet.direction === 'rtl' : rtlAbove(node))
     common(node, out)
     const inner = (node.own.inner = contentSheet(node, sheet))
     Object.assign(sheet, inner)
@@ -599,7 +604,7 @@ defineElement('listwindow', {
       return
     }
     Object.assign(sheet, { flexDirection: horizontal ? 'row' : 'column', alignItems: inner.alignItems ?? 'stretch', [horizontal ? 'columnGap' : 'rowGap']: gap })
-    if (horizontal) Object.assign(sheet, { paddingLeft: list.top, paddingRight: list.bottom })
+    if (horizontal) Object.assign(sheet, list.rtl ? { paddingRight: list.top, paddingLeft: list.bottom } : { paddingLeft: list.top, paddingRight: list.bottom })
     else Object.assign(sheet, { paddingTop: list.top, paddingBottom: list.bottom })
   },
 })
@@ -611,9 +616,9 @@ defineElement('listcell', {
     const { horizontal } = list
     if (cell.idle) sheet[horizontal ? 'width' : 'height'] = list.sizes.get(cell.key) ?? list.estimate
     if (list.columns > 1) Object.assign(sheet, { flexDirection: 'row', columnGap: list.inner.columnGap ?? 0 })
-    if (cell.lead) sheet[horizontal ? 'marginLeft' : 'marginTop'] = cell.lead
+    if (cell.lead) sheet[horizontal ? (list.rtl ? 'marginRight' : 'marginLeft') : 'marginTop'] = cell.lead
     if (list.inverted) sheet.transform = 'scaleY(-1)'
-    if (list.stickies.includes(cell.line)) Object.assign(sheet, { position: 'sticky', [horizontal ? 'left' : 'top']: list.props.stickyHeaderOffset ?? 0, zIndex: 1 })
+    if (list.stickies.includes(cell.line)) Object.assign(sheet, { position: 'sticky', [horizontal ? (list.rtl ? 'right' : 'left') : 'top']: list.props.stickyHeaderOffset ?? 0, zIndex: 1 })
   },
   placed(node) {
     const { list, cell }: { list: ListState; cell: Cell } = node.own
@@ -643,8 +648,8 @@ function located(list: ListState) {
   const { scroller, node, horizontal } = list
   if (list.outside && node.rect) {
     const outer = scroller?.rect
-    const offset = scroller ? (horizontal ? scroller.own.offset.x : scroller.own.offset.y) : 0
-    const origin = (horizontal ? node.rect.left - (outer?.left || 0) : node.rect.top - (outer?.top || 0)) + offset
+    const offset = scroller ? (horizontal ? list.main(scroller.own.offset.x) : scroller.own.offset.y) : 0
+    const origin = (horizontal ? (list.rtl && outer ? outer.left + outer.width - node.rect.left - node.rect.width : node.rect.left - (outer?.left || 0)) : node.rect.top - (outer?.top || 0)) + offset
     // 滚动途中量到的有误差。
     if (Math.abs(origin - list.origin) > 1 && !(scroller && list.held)) {
       list.origin = origin

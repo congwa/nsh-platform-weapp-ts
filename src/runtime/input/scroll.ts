@@ -13,12 +13,18 @@ const GLIDE_MS = 400
 const REFRESH_HOLD_MS = 400
 
 export interface Scroll {
+  /** 横向从左边数起；从右到左的列表从开头，也就是右边数起。 */
   offset: { x: number; y: number }
+  /** 横向、从右到左：`scroll-view` 报的位置右端是 0，往左是负数。 */
+  rtl: boolean
+  /** 还不知道内容多宽时，应用要的横向位置。 */
+  later: number | null
   content: { width: number; height: number } | null
   /** 发给 `scroll-view` 的位置：[left, top, 动画]。 */
   aim: [number, number, boolean]
   /** 要求过、还没有到的位置。 */
   want: { x: number; y: number; retry: number } | null
+  /** `scroll-view` 最后报的位置，没有换算。 */
   seen: { x: number; y: number }
   dragging: boolean; released: boolean; momentum: boolean; snapped: boolean; gliding: boolean
   next: [number, number] | null
@@ -35,7 +41,7 @@ export interface Scroll {
   watched?: (node: Node) => void
 }
 export const newScroll = (): Scroll => ({
-  offset: { x: 0, y: 0 }, content: null, aim: [0, 0, false], want: null, seen: { x: 0, y: 0 }, dragging: false, released: false, momentum: false, snapped: false, gliding: false,
+  offset: { x: 0, y: 0 }, rtl: false, later: null, content: null, aim: [0, 0, false], want: null, seen: { x: 0, y: 0 }, dragging: false, released: false, momentum: false, snapped: false, gliding: false,
   next: null, timer: null, told: 0, late: null, locked: false, pulling: false, zoom: 1, fromZoom: 1, flip: false, inner: null, sized: '', tall: 0, fills: false, heard: new Set(),
 })
 
@@ -47,6 +53,34 @@ const seenOffset = (node: Node) => {
   return flip ? { x: offset.x, y: Math.max(0, (content?.height || 0) - viewport(node).height - offset.y) } : { ...offset }
 }
 export const mainOffset = (node: Node) => (horizontal(node) ? stateOf(node).offset.x : stateOf(node).offset.y)
+/** 从 `scroll-view` 的位置换算，两个方向的算法一样。 */
+const farthest = (node: Node) => Math.max(0, (stateOf(node).content?.width || 0) - viewport(node).width)
+const fromView = (node: Node, x: number) => {
+  const { rtl, list } = stateOf(node)
+  return !rtl ? x : list ? 0 - x : farthest(node) + x
+}
+const toView = (node: Node, x: number) => {
+  const { rtl, list } = stateOf(node)
+  return !rtl ? x : list ? 0 - x : Math.min(0, x - farthest(node))
+}
+/** 从左边数起的横向位置。 */
+export const leftOf = (node: Node, x = stateOf(node).offset.x) => (stateOf(node).rtl && stateOf(node).list ? Math.max(0, farthest(node) - x) : x)
+/** 离开头多远：从右到左时开头在右边。反过来换算也是它。 */
+export const fromStart = (node: Node, x: number) => (stateOf(node)?.rtl && !stateOf(node).list ? farthest(node) - x : x)
+/** 量完大小：从右到左的内容变宽后，位置从左边数要重新算。 */
+export function resized(node: Node) {
+  const s = stateOf(node)
+  if (!s?.rtl || s.list || !s.content || !node.rect) return
+  if (s.later !== null) {
+    const x = s.later
+    s.later = null
+    return scrollTo(node, x, s.offset.y, false)
+  }
+  const x = fromView(node, s.seen.x)
+  if (s.want || s.dragging || Math.abs(x - s.offset.x) < 0.5) return
+  s.offset = { x, y: s.offset.y }
+  changed(node)
+}
 const viewport = (node: Node) => ({ width: node.rect?.width || 0, height: node.rect?.height || 0 })
 
 function scrollEvent(node: Node) {
@@ -108,12 +142,13 @@ function aim(node: Node, x: number, y: number, animated: boolean, retry = 0) {
   const s = stateOf(node)
   x = Math.max(0, x)
   y = Math.max(0, y)
-  const [ox, oy] = s.aim
-  if (x === ox && y === oy) {
-    if (horizontal(node)) x += 0.01
-    else y += 0.01
+  if (s.rtl && !s.list && !s.content) {
+    s.later = x
+    x = 0
   }
-  s.aim = [x, y, animated]
+  const [ox, oy] = s.aim
+  const across = toView(node, x)
+  s.aim = across === ox && y === oy ? (horizontal(node) ? [across + (s.rtl ? -0.01 : 0.01), y, animated] : [across, y + 0.01, animated]) : [across, y, animated]
   s.want = { x, y, retry }
   if (!animated && s.content && node.rect) {
     s.offset = { x: Math.min(x, Math.max(0, s.content.width - node.rect.width)), y: Math.min(y, Math.max(0, s.content.height - node.rect.height)) }
@@ -148,7 +183,7 @@ function settle(node: Node) {
     if (want.retry >= 2) {
       // 到不了（比如内容变短了）：以实际位置为准。
       s.want = null
-      s.offset = s.seen
+      s.offset = { x: fromView(node, s.seen.x), y: s.seen.y }
       batch(() => changed(node))
       return
     }
@@ -211,9 +246,9 @@ export const scrolls = {
   scrolled(node: Node, detail: any) {
     const s = stateOf(node)
     if (!s) return
-    const [x, y] = [detail.scrollLeft, detail.scrollTop]
     if (detail.scrollWidth) s.content = { width: detail.scrollWidth, height: detail.scrollHeight }
-    s.seen = { x, y }
+    s.seen = { x: detail.scrollLeft, y: detail.scrollTop }
+    const [x, y] = [fromView(node, detail.scrollLeft), detail.scrollTop]
     const { want } = s
     // 应用刚要求滚到别处，这是更早的位置：不能盖掉目标，否则后面按目标累加的滚动会少一段。
     if (want && !s.dragging && !s.aim[2] && (Math.abs(want.x - x) >= 1 || Math.abs(want.y - y) >= 1)) return
@@ -348,8 +383,8 @@ function reveal(node: Node, { vertical = 'start', horizontal: across = 'nearest'
       const { content, want, offset, flip } = stateOf(scroll)
       if (!rect || !content) continue
       // 已经要求过、还没有滚到的，从那里算起。
-      const at = want || offset
-      left += offset.x - at.x
+      const at = want ? { x: leftOf(scroll, want.x), y: want.y } : { x: leftOf(scroll), y: offset.y }
+      left += leftOf(scroll) - at.x
       top += (offset.y - at.y) * (flip ? -1 : 1)
       const side = horizontal(scroll)
       const both = !!scroll.props.__both
@@ -357,7 +392,7 @@ function reveal(node: Node, { vertical = 'start', horizontal: across = 'nearest'
       const dy = !side || both ? gap(vertical, top - rect.top, node.rect.height, rect.height) : 0
       const x = Math.min(Math.max(0, at.x + dx), Math.max(0, content.width - rect.width))
       const y = Math.min(Math.max(0, at.y + (flip ? -dy : dy)), Math.max(0, content.height - rect.height))
-      if (Math.abs(x - at.x) >= 1 || Math.abs(y - at.y) >= 1) batch(() => scrollTo(scroll, x, y, animated))
+      if (Math.abs(x - at.x) >= 1 || Math.abs(y - at.y) >= 1) batch(() => scrollTo(scroll, leftOf(scroll, x), y, animated))
       left -= x - at.x
       top -= (y - at.y) * (flip ? -1 : 1)
     }

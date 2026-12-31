@@ -2,9 +2,9 @@
 
 import { leaveBar } from './controls.ts'
 import { chooseItem } from './dialogs.ts'
-import { asSheet, bottomPanel, floating, FROM_START, looksOf, openState, presence, sheetMotion, shield, triggerRef, type Open, type Reason } from './popup.ts'
+import { asSheet, bottomPanel, floating, FROM_START, looksOf, openState, presence, sheetMotion, shield, triggerRef, whileOpen, type Open, type Reason } from './popup.ts'
 import { trigger } from './overlays.ts'
-import { bits, computed, context, effect, host, lifecycle, look, kept, part, show, signal, texts, untracked, wire, type Accessor, type Node, type Props, type Signal } from './parts.ts'
+import { bits, computed, context, effect, fitted, host, lifecycle, look, kept, part, show, signal, texts, untracked, wire, type Accessor, type Node, type Props, type Signal } from './parts.ts'
 
 interface Menu_ {
   open: () => boolean
@@ -21,6 +21,8 @@ const MenuContext = context<Menu_ | null>(null)
 /** `Submenu` 的触发器所在的层：里面的 `MenuItem` 只是样子。 */
 const TriggerContext = context<number | null>(null)
 let serial = 0
+/** 有标题的菜单至少这么宽：各项很窄时，标题不会挤成几行。 */
+const HEADER_FLOOR = 128
 
 const scroller = (...children: any[]) => part({ tag: 'scroll', bounces: false, scrollbar: false, __base: { flexShrink: 1, minHeight: 0 } }, ...children)
 const grabber = (props: Props) => show(() => props.grabber, () => part({ ...look(props, 'grabber'), __base: { flexShrink: 0 }, accessibilityLabel: () => props.grabberAccessibilityLabel }, () => props.grabberContent))
@@ -42,12 +44,13 @@ function surface(props: Props, open: Open, anchor: () => any, own: Props) {
     open.request(false, reason)
   }
   const sheet = computed(() => asSheet(props.presentation))
+  const header = kept(() => props.header)
   return () => {
     const is = sheet()
     return untracked(() => {
       const path = signal<number[]>([])
       const menu: Menu_ = { open, sheet: is, path, level: 0, sub: signal(null), close: (reason) => (because(why, reason), open.request(false, reason)), props, why }
-      const items = () => scroller(MenuContext.Provider({ value: menu, get children() { return props.children } }))
+      const items = () => scroller(MenuContext.Provider({ value: menu, get children() { return whileOpen(open, () => props.children) } }))
       const cancel = () => (untracked(path).length ? path.update((p) => p.slice(0, -1)) : dismiss('cancel'))
       const lived = (there: () => boolean) => lifecycle(there, () => props.onOpen?.(), () => props.onClose?.())
       if (is) {
@@ -55,7 +58,7 @@ function surface(props: Props, open: Open, anchor: () => any, own: Props) {
         lived(motion.there)
         return show(motion.shown, () => leaveBar(() => {
           path.set([])
-          return bottomPanel(props, motion, { open, dismiss, cancel, pan: true, role: 'menu' }, grabber(props), items())
+          return bottomPanel(props, motion, { open, dismiss, cancel, pan: true, role: 'menu' }, grabber(props), fitted(header, true), items())
         }))
       }
       const popup = presence(open, looksOf(props))
@@ -76,7 +79,7 @@ function surface(props: Props, open: Open, anchor: () => any, own: Props) {
                 },
                 onRequestClose: cancel,
               },
-              items(),
+              fitted(header), show(() => header() != null, () => part({ accessibilityElementsHidden: true, __base: { width: HEADER_FLOOR, height: 0, pointerEvents: 'none' } })), items(),
             ),
           ]
         }),
@@ -110,10 +113,9 @@ export function ContextMenu(props: Props) {
     if (!now) return
     untracked(() => {
       props.onOpen?.()
-      void chooseItem(props.items, props.title ?? undefined).then((id) => {
-        if (id === null) props.onCancel?.()
-        open.request(false, id === null ? 'cancel' : 'select')
-        if (id !== null) props.onSelect?.({ id })
+      void chooseItem(() => props.items, (id) => props.onSelect?.({ id }), props.title ?? undefined).then((chosen) => {
+        if (!chosen) props.onCancel?.()
+        open.request(false, chosen ? 'select' : 'cancel')
         props.onClose?.()
       })
     })
@@ -202,7 +204,7 @@ export function Submenu(props: Props) {
     if (want !== undefined) untracked(() => put(want))
   })
   const inner: Menu_ = { ...menu, level: id, sub: signal(null), open }
-  const content = () => MenuContext.Provider({ value: inner, get children() { return props.children } })
+  const content = () => MenuContext.Provider({ value: inner, get children() { return whileOpen(open, () => props.children) } })
   const node = signal<Node | null>(null)
   const into = wire(() => TriggerContext.Provider({ value: menu.level, get children() { return props.trigger } }), (n) => {
     node.set(n)

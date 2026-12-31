@@ -18,6 +18,14 @@ function codeLanguage(pre: Dom): string | null {
   return null
 }
 
+/** 默认是单独的一块；`inline: true` 时留在文字中间。 */
+export const imageSpec = (inline: boolean): Spec => ({
+  group: 'block', ...(inline ? { inline: true, group: 'inline' } : {}), draggable: true, render: 'image',
+  attrs: { src: own(), alt: own(null), title: own(null), width: own(null), height: own(null) },
+  toDOM: ['img', { src: { attr: 'src' }, alt: { attr: 'alt' }, title: { attr: 'title' } }],
+  parseDOM: [{ tag: 'img[src]', getAttrs: (img: Dom) => Object.fromEntries(['src', 'alt', 'title', 'width', 'height'].map((k) => [k, img.getAttribute(k)])) }],
+})
+
 export const NODES: Record<string, Spec> = {
   doc: { content: 'block+' },
   paragraph: { content: 'inline*', group: 'block', toDOM: ['p', 0], parseDOM: [{ tag: 'p' }] },
@@ -34,12 +42,7 @@ export const NODES: Record<string, Spec> = {
     parseDOM: [{ tag: 'pre', preserveWhitespace: 'full', getAttrs: (pre: Dom) => ({ language: codeLanguage(pre) }) }],
   },
   text: { group: 'inline' },
-  image: {
-    inline: true, group: 'inline', draggable: true, render: 'image',
-    attrs: { src: own(), alt: own(null), title: own(null), width: own(null), height: own(null) },
-    toDOM: ['img', { src: { attr: 'src' }, alt: { attr: 'alt' }, title: { attr: 'title' } }],
-    parseDOM: [{ tag: 'img[src]', getAttrs: (img: Dom) => Object.fromEntries(['src', 'alt', 'title', 'width', 'height'].map((k) => [k, img.getAttribute(k)])) }],
-  },
+  image: imageSpec(false),
   hardBreak: { inline: true, group: 'inline', selectable: false, leafText: '\n', renderText: '\n', linebreakReplacement: true, toDOM: ['br'], parseDOM: [{ tag: 'br' }] },
   orderedList: {
     content: 'listItem+', group: 'block list', attrs: { start: own(1) }, listMarker: 'ordered', listMarkerStart: 'start',

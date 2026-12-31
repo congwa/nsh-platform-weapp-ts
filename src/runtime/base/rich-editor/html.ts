@@ -1,18 +1,19 @@
 // HTML 和文档互转。
 
 import { DOMParser, Fragment, Slice, type ContentMatch, type Mark, type Node, type NodeType, type ResolvedPos, type Schema } from 'prosemirror-model'
+import { splitHtml } from './block-image.ts'
 import { Dom, readHtml } from './dom.ts'
 import { ownAttrs, textOf, type Attr, type Output } from './schema.ts'
 
 const parserOf = (schema: Schema) => DOMParser.fromSchema(schema)
 
 export function docFromHtml(schema: Schema, html: string): Node {
-  return parserOf(schema).parse(readHtml(html) as any)
+  return parserOf(schema).parse(splitHtml(schema, readHtml(html)) as any)
 }
 
 /** `insertContent(html, 'html')`：标签之间的换行去掉，文字里的空白留着。 */
 export function insertFragment(schema: Schema, html: string): Fragment {
-  const body = readHtml(html)
+  const body = splitHtml(schema, readHtml(html))
   const strip = (dom: Dom) => {
     dom.childNodes = dom.childNodes.filter((c) => c.nodeType !== 3 || !/^\n(\s\s)?$/.test(c.nodeValue))
     dom.elements.forEach(strip)
@@ -25,7 +26,7 @@ export function insertFragment(schema: Schema, html: string): Fragment {
 
 /** 按光标所在的地方读粘贴的 HTML。复制时记下的开口（`data-pm-slice`）照着还原。 */
 export function pastedSlice(schema: Schema, html: string, context: ResolvedPos): Slice {
-  let dom = readHtml(html)
+  let dom = splitHtml(schema, readHtml(html))
   const marked = dom.querySelector('[data-pm-slice]')
   const data = marked && /^(\d+) (\d+)(?: -(\d+))? (.*)/.exec(marked.getAttribute('data-pm-slice'))
   if (data) for (let i = +(data[3] || 0); i > 0 && dom.elements.length; i--) dom = dom.elements[0]

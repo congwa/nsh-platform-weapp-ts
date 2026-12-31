@@ -6,7 +6,7 @@ import { chainOf, contains, elementOf, emit, listens, type Node } from '../core/
 import { grip, live, setStates, touch, tracksPress, env } from '../core/tree.ts'
 import { STATE } from '../style/tailwind.ts'
 import { AnimatedValue } from '../motion/animated.ts'
-import { pinched, zoomable } from './scroll.ts'
+import { leftOf, pinched, zoomable } from './scroll.ts'
 import { measureAll } from '../services/measure.ts'
 import { dispatchTouch, grabs, hearsTouches, setBlock, type Phase, type Point, holds } from './responder.ts'
 
@@ -407,7 +407,7 @@ function scrollTakes(scrolls: Node[], dx: number, dy: number) {
     const horizontal = !!n.props.horizontal
     const [d, other] = horizontal ? [dx, dy] : [dy, dx]
     if (Math.abs(d) <= Math.abs(other)) return false
-    const at = horizontal ? n.own.offset.x : n.own.offset.y
+    const at = horizontal ? leftOf(n) : n.own.offset.y
     const room = horizontal ? n.own.content.width - n.rect.width : n.own.content.height - n.rect.height
     return d < 0 ? at < room - 0.5 : at > 0.5
   })

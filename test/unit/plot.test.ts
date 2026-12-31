@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './setup.ts'
 import { flowLayout, type FlowLink, type FlowOptions } from '../../src/runtime/base/plot/sankey-layout.ts'
-import { align, bandOf, extent, linearMap, pointMap } from '../../src/runtime/base/plot/scale.ts'
+import { slicesOf } from '../../src/runtime/base/plot/round.ts'
+import { align, bandOf, extent, linearMap, pointMap, shades, ticksOf, tickText } from '../../src/runtime/base/plot/scale.ts'
 import { childrenOf, grow, squarify, treemapLayout, type TreemapOptions } from '../../src/runtime/base/plot/treemap-layout.ts'
 
 let seed = 11
@@ -16,6 +17,28 @@ test('比例尺：反着写的值域、反向的轴、只有一个值', () => {
   assert.deepEqual([linearMap([5, 5], [0, 100]).tick(5), linearMap([0, 1], [0, 100]).tick(NaN)], [50, NaN])
   assert.deepEqual([pointMap(3, [0, 100]).ticks(3, null), pointMap(1, [0, 100]).tick(0)], [[0, 50, 100], 50])
   assert.deepEqual([extent([3, NaN, -1, 2]), extent([NaN])], [[-1, 3], null])
+})
+
+test('刻度：应用给的几个值写出来不能一样，最多六位', () => {
+  const texts = (values: number[]) => {
+    const { digits } = ticksOf(linearMap([0, 100], [0, 100]), 0, 5, values)
+    return values.map((v) => tickText(v, digits))
+  }
+  assert.deepEqual(texts([0, 50, 100]), ['0', '50', '100'])
+  assert.deepEqual(texts([1, 1.25, 1.5]), ['1.0', '1.3', '1.5'])
+  assert.deepEqual(texts([1, 1.02, 1.04]), ['1.00', '1.02', '1.04'])
+})
+
+test('颜色比例尺：反着写的值域，两头的颜色对调', () => {
+  const scale = (domain: number[], values: number[]) => shades({ domain, range: ['#ff0000', '#0000ff'] }, values, null)
+  assert.deepEqual(scale([0, 10], [0, 3, 10]), [...scale([10, 0], [10, 7, 0])!])
+})
+
+test('饼图：最后一块停在终点，数很大也分得开', () => {
+  const end = 2 * Math.PI
+  assert.equal(slicesOf([0.1, 0.2, 0.3, 0.7], 0, end).at(-1)!.end, end)
+  const huge = slicesOf([1e308, 1e308, 1e308], 0, end)
+  huge.forEach((s, i) => near(s.end, (end * (i + 1)) / 3, '大数'))
 })
 
 test('比例尺：带子的位置，反向时从尾部开始', () => {

@@ -1,6 +1,6 @@
 // 取色：色板、通道滑块、输入框、色块。模型记着灰色和黑白时的色相，拖过去再拖回来颜色不丢。
 
-import { env, warnOnce } from '../core/tree.ts'
+import { env, rtlAbove, warnOnce } from '../core/tree.ts'
 import { formatColor, fromLinear, hslToRgb, parseColor, rgbToOklab, type Rgba } from '../style/color.ts'
 import { tokenText } from '../style/theme.ts'
 import { decimal } from './numeric.ts'
@@ -216,13 +216,16 @@ export function ColorArea(props: Props) {
   const at = (channel: string) => picker.model().channel('hsb', channel) / 100
   let from = { x: 0, y: 0 }
   let size = { width: 0, height: 0 }
+  /** 从右到左：饱和度从右边开始。 */
+  let mirrored = false
   const place = (x: number, y: number) => {
     if (!size.width || !size.height || untracked(disabled)) return
     const now = untracked(picker.model)
     const cut = (f: number) => Math.round(Math.min(1, Math.max(0, f)) * 100)
-    picker.set(now.withTriple('hsb', [now.hsb[0], cut(x / size.width), cut(1 - y / size.height)]))
+    picker.set(now.withTriple('hsb', [now.hsb[0], cut(mirrored ? 1 - x / size.width : x / size.width), cut(1 - y / size.height)]))
   }
   let node: Node = null
+  const shade = (to: string) => `linear-gradient(to bottom,rgba(0,0,0,0),#000),linear-gradient(to ${to},#fff,rgba(255,255,255,0))`
   const hue = () => new Model([0, 0, 0], 1).withTriple('hsb', [picker.model().hsb[0], 100, 100]).css(true)
   node = host(
     props,
@@ -233,17 +236,18 @@ export function ColorArea(props: Props) {
         start(p, box) {
           from = p
           size = box
+          mirrored = rtlAbove(node)
           place(p.x, p.y)
         },
         move: (d) => place(from.x + d.x, from.y + d.y),
         end: () => void (untracked(disabled) || picker.end()),
       }),
     },
-    part({ ...look(props, 'panel'), __states: () => bits({ disabled: disabled() }), __base: () => ({ ...FILL, overflow: 'hidden', pointerEvents: 'none', backgroundColor: hue(), backgroundImage: 'linear-gradient(to bottom,rgba(0,0,0,0),#000),linear-gradient(to right,#fff,rgba(255,255,255,0))' }) }),
+    part({ ...look(props, 'panel'), __states: () => bits({ disabled: disabled() }), __base: () => ({ ...FILL, overflow: 'hidden', pointerEvents: 'none', backgroundColor: hue(), backgroundImage: shade('right'), __rtl: { backgroundImage: shade('left') } }) }),
     part({
       ...look(props, 'thumb'), disabled, role: 'adjustable', accessibilityLabel: () => props.accessibilityLabel,
       accessibilityValue: () => ({ min: 0, max: 100, now: picker.model().hsb[2], text: picker.model().hex }),
-      __base: () => ({ position: 'absolute', pointerEvents: 'none', translate: ['-50%', '-50%'], left: pct(at('saturation')), top: pct(1 - at('brightness')), ...(props.fillThumb ? { backgroundColor: picker.model().css(true) } : {}) }),
+      __base: () => ({ position: 'absolute', pointerEvents: 'none', translate: ['-50%', '-50%'], left: pct(at('saturation')), top: pct(1 - at('brightness')), __rtl: { left: pct(1 - at('saturation')) }, ...(props.fillThumb ? { backgroundColor: picker.model().css(true) } : {}) }),
     }),
   )
   return node
@@ -275,6 +279,7 @@ export function ColorSlider(props: Props) {
   let track: Node = null
   let from = 0
   let length = 0
+  let mirrored = false
   let changed = false
   const setAt = (points: number) => {
     if (length <= 0 || untracked(disabled)) return
@@ -288,10 +293,11 @@ export function ColorSlider(props: Props) {
       enabled: () => !disabled(), rail: () => track,
       start(at, box) {
         length = untracked(vertical) ? box.height : box.width
-        from = onThumb ? untracked(fraction) * length : untracked(vertical) ? length - at.y : at.x
+        mirrored = !untracked(vertical) && rtlAbove(track)
+        from = onThumb ? untracked(fraction) * length : untracked(vertical) ? length - at.y : mirrored ? length - at.x : at.x
         if (!onThumb) setAt(from)
       },
-      move: (d) => setAt(from + (untracked(vertical) ? -d.y : d.x)),
+      move: (d) => setAt(from + (untracked(vertical) ? -d.y : mirrored ? -d.x : d.x)),
       end: () => void (untracked(disabled) || picker.end()),
     })
   const colors = computed(() => {
@@ -304,7 +310,7 @@ export function ColorSlider(props: Props) {
   track = part(
     { ...look(props, 'track'), __states: () => bits({ disabled: disabled() }), __base: { overflow: 'hidden', pointerEvents: 'none' }, onLayout: ({ bounds }: any) => rail.set({ ...bounds.origin, ...bounds.size }) },
     checkerboard(props, false),
-    part({ __base: () => ({ ...FILL, backgroundImage: `linear-gradient(to ${vertical() ? 'top' : 'right'},${colors()})` }) }),
+    part({ __base: () => ({ ...FILL, backgroundImage: `linear-gradient(to ${vertical() ? 'top' : 'right'},${colors()})`, __rtl: vertical() ? {} : { backgroundImage: `linear-gradient(to left,${colors()})` } }) }),
   )
   const thumb = part({
     ...look(props, 'thumb'), disabled, role: 'adjustable', accessibilityLabel: () => props.accessibilityLabel,
@@ -312,7 +318,7 @@ export function ColorSlider(props: Props) {
     __base: () => {
       const [r, f] = [rail(), fraction()]
       const fill = props.fillThumb ? { backgroundColor: picker.model().css(pair()[1] !== 'alpha') } : {}
-      return { position: 'absolute', translate: ['-50%', '-50%'], ...(vertical() ? { top: r.y + (1 - f) * r.height, left: r.x + r.width / 2 } : { left: r.x + f * r.width, top: r.y + r.height / 2 }), ...fill }
+      return { position: 'absolute', translate: ['-50%', '-50%'], ...(vertical() ? { top: r.y + (1 - f) * r.height, left: r.x + r.width / 2 } : { left: r.x + f * r.width, top: r.y + r.height / 2, __rtl: { left: r.x + (1 - f) * r.width } }), ...fill }
     },
     ...gesture(true),
   })

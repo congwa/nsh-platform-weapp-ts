@@ -7,6 +7,7 @@ import './setup.ts'
 import { diffLines } from '../../src/runtime/base/diff/algorithm.ts'
 import { DiffModel, acceptHunk, inlineOf, revertHunk } from '../../src/runtime/base/diff/model.ts'
 import { parsePatch } from '../../src/runtime/base/diff/patch.ts'
+import { fromPatch } from '../../src/runtime/base/diff/source.ts'
 import { highlight, languageOf, loadLanguage } from '../../src/runtime/base/code/index.ts'
 import { parseHtml, parseMarkdown, plainText } from '../../src/runtime/base/document/index.ts'
 import { repairStreaming } from '../../src/runtime/base/document/streaming.ts'
@@ -67,6 +68,12 @@ test('补丁：新建、改名、没有换行符的结尾', () => {
   assert.throws(() => parsePatch('@@ -1,2 +1,2 @@\n a\n'))
 })
 
+test('补丁：不计空白时，隔开的两处不互相抵消', () => {
+  const patch = '--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-moved\n a\n@@ -20 +19,2 @@\n b\n+moved\n'
+  for (const ignore of [false, true]) assert.equal(fromPatch(patch, null, ignore).model.hunks.length, 2, String(ignore))
+  assert.equal(fromPatch('--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a  b\n+a b\n', null, true).model.hunks.length, 0)
+})
+
 test('着色：TSX 里的标签、模板字符串和正则', async () => {
   const code = 'const a = `x${b}` // hi\nreturn <View id="1">{/a+/g}</View>'
   const id = languageOf('tsx')
@@ -88,6 +95,21 @@ test('Markdown 和 HTML 读成同一种文档', () => {
   assert.deepEqual(kinds(html), ['heading', 'paragraph', 'table'])
   assert.equal(plainText(html).split('\n')[0], '标题')
   assert.ok(plainText(markdown).includes('段落 粗 码'))
+})
+
+test('HTML：重复写的样式取看得懂的最后一个，藏起来的不读，公式读 TeX', () => {
+  const text = (html: string) => plainText(parseHtml(html)).trim()
+  assert.equal(text('<p>a<span style="display:none">b</span><span style="display:none;display:block">c</span></p>'), 'ac')
+  assert.equal(text('<p>a<span style="display:none !important;display:block">b</span><span style="display:none;display:bogus">c</span></p>'), 'a')
+  const math = (html: string) => JSON.stringify(parseHtml(html).blocks)
+  assert.match(math('<p><math><semantics><mi>x</mi><annotation encoding="application/x-tex">\\alpha</annotation></semantics></math></p>'), /alpha/)
+  assert.match(math('<p><math class="ltx_Math" alttext="\\beta"><mi>y</mi></math></p>'), /beta/)
+})
+
+test('Markdown：前言块没有收尾时，开头是分隔线，后面照常读', () => {
+  const kinds = (source: string) => parseMarkdown(source, { frontmatter: true } as any).blocks.map((b: any) => b.type)
+  assert.deepEqual(kinds('---\n- a\n- b'), ['rule', 'list'])
+  assert.deepEqual(kinds('---\na: 1\n---\n- b'), ['custom', 'list'])
 })
 
 test('流式输出：没写完的强调和代码先补上', () => {
@@ -196,6 +218,31 @@ const mounted = (make: () => any) => {
     focus: () => emit(field, 'onFocus', {}),
   }
 }
+
+test('代码编辑器：应用晚一步传回来的文本不盖掉后来打的字', () => {
+  const value = signal('')
+  const said: string[] = []
+  const code = mounted(() => Editor({ get value() { return value() }, onChange: (e: any) => said.push(e.value) } as any))
+  const base = code.type('a')
+  code.type('ab', base)
+  code.type('abc', base)
+  assert.deepEqual(said, ['a', 'ab', 'abc'])
+  value.set('a')
+  code.type('abcd', base)
+  assert.equal(said.at(-1), 'abcd')
+  // 没有报告过的文本照样换上。
+  value.set('new')
+  code.type('!')
+  assert.ok(said.at(-1)!.includes('new'), said.at(-1))
+})
+
+test('代码编辑器：行号由应用写，只问看得见的行和首尾', () => {
+  const asked = new Set<number>()
+  const { nodes } = mounted(() => Editor({ defaultValue: 'a\n'.repeat(999) + 'b', lineNumbers: (line: number) => (asked.add(line), `#${line}`) } as any))
+  const texts = nodes.filter((n) => n.tag === 'raw').map((n) => n.props.text)
+  assert.ok(texts.includes('#0'), texts.slice(0, 10).join())
+  assert.ok(asked.has(999) && asked.size < 300, String(asked.size))
+})
 
 test('输入法组字时光标移走：不删别处的字', async () => {
   let ref: any

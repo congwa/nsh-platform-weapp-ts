@@ -93,6 +93,9 @@ defineElement('view', {
     common(node, out)
     if (out.y) out.k = 'a'
   },
+  prop(node, name) {
+    if ((name === 'contextMenu' || name === 'selectionMenu') && node.props.selectable) warnOnce(`view.${name}`, `选中文字后的菜单由微信显示，不能加应用的项：<View selectable> 的 ${name} 不起作用`)
+  },
 })
 
 /** 在 `<View selectable>` 里面：那里的文字都能选。 */

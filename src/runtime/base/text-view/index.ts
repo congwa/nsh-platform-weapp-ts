@@ -156,7 +156,7 @@ export function TextView(props: Props) {
         if (props.renderMath) return [untracked(() => props.renderMath({ tex: i.tex, display: false }))]
         return [() => {
           const drawn = typeset(i.tex, false)
-          return drawn ? formula(i.tex, drawn, BODY.size, false, parts('math')) : span(['math'], codeSpan, i.tex)
+          return drawn ? formula(i.tex, drawn, false, parts('math')) : span(['math'], codeSpan, i.tex)
         }]
       case 'custom':
         if (props.renderCustom) return [untracked(() => props.renderCustom(i))]
@@ -166,14 +166,15 @@ export function TextView(props: Props) {
     if (!holds(i)) return [shell(i, flow)(inlines(content, flow))]
     return around(content, i.type === 'link' ? { ...flow, link: i } : flow, shell(i, flow))
   }
-  /** 行内的公式上下一样高，中线是数学轴，和一行字的中线对齐。 */
-  const formula = (tex: string, f: NonNullable<ReturnType<typeof typeset>>, size: number, display: boolean, own: Props) => {
+  /** 行内的公式上下一样高，中线是数学轴，和一行字的中线对齐。大小用 `em`，跟着周围的字号。 */
+  const formula = (tex: string, f: NonNullable<ReturnType<typeof typeset>>, display: boolean, own: Props) => {
+    const em = (n: number) => `${+n.toFixed(4)}em`
     const half = Math.max(f.ascent - AXIS, f.descent + AXIS) + OVERSHOOT
     const above = display ? f.ascent + OVERSHOOT : half + AXIS
     const height = display ? above + f.descent + OVERSHOOT : half * 2
-    return part({ ...own, accessible: true, role: 'image', accessibilityLabel: tex, __base: { flexShrink: 0, width: f.width * size, height: height * size, verticalAlign: 'middle' } }, part({
+    return part({ ...own, accessible: true, role: 'image', accessibilityLabel: tex, __base: { flexShrink: 0, width: em(f.width), height: em(height), verticalAlign: 'middle' } }, part({
       tag: 'image', src: f.uri,
-      __base: { position: 'absolute', left: f.picture.left * size, top: (above + f.picture.top) * size, width: f.picture.width * size, height: f.picture.height * size, objectFit: 'fill' },
+      __base: { position: 'absolute', left: em(f.picture.left), top: em(above + f.picture.top), width: em(f.picture.width), height: em(f.picture.height), objectFit: 'fill' },
     }))
   }
 
@@ -322,7 +323,7 @@ export function TextView(props: Props) {
     if (props.renderMath) return untracked(() => props.renderMath({ tex, display: true }))
     return () => {
       const drawn = typeset(tex, true)
-      if (drawn) return part({ tag: 'scroll', horizontal: true, scrollbar: false, ...parts('mathBlock') }, part({ __base: { flexDirection: 'row', justifyContent: 'center', minWidth: '100%', paddingVertical: BODY.size * 0.25 } }, part({ tag: 'text' }, formula(tex, drawn, BODY.size * 1.1, true, {}))))
+      if (drawn) return part({ tag: 'scroll', horizontal: true, scrollbar: false, ...parts('mathBlock'), __base: { fontSize: '1.1em' } }, part({ __base: { flexDirection: 'row', justifyContent: 'center', minWidth: '100%', paddingVertical: BODY.size * 0.25 } }, part({ tag: 'text' }, formula(tex, drawn, true, {}))))
       return part(
         { ...parts('mathBlock'), __base: () => ({ paddingVertical: 14, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: token('border'), backgroundColor: token('muted') }) },
         part({ tag: 'text', selectable, __base: () => ({ fontFamily: mono(), ...CODE }) }, tex),

@@ -257,7 +257,7 @@
 ],
 [
 "![a](http://b.c/d.png) d",
-"![a](http://b.c/d.png) d"
+"![a](http://b.c/d.png)|&#32;d"
 ],
 [
 "中文**粗**字",

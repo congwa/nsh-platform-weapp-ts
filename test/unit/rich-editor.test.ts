@@ -260,3 +260,56 @@ test('表格：随机编辑后仍然是矩形，全部撤销回到开头', () =>
     assert.equal(JSON.stringify(e.doc), start)
   }
 })
+
+const brief = (n: any): any => (n.type === 'text' ? n.text : n.type === 'image' ? '图' : `${n.type}(${(n.content || []).map(brief).join(',')})`)
+const picture = { type: 'image', attrs: { src: 'a.png' } }
+const p = (...content: any[]) => ({ type: 'paragraph', content: content.map((c) => (typeof c === 'string' ? { type: 'text', text: c } : c)) })
+
+test('图片是单独的一块，读的时候从文字里拆出来', () => {
+  const read = (content: any, format?: any) => brief(editor(content, format).doc)
+  assert.equal(read({ type: 'doc', content: [p('a ', { type: 'hardBreak' }, picture, ' b')] }, null), 'doc(paragraph(a),图,paragraph(b))')
+  assert.equal(read({ type: 'doc', content: [p(picture)] }, null), 'doc(图)')
+  assert.equal(read('<p><img src="a.png"></p><h1><a href="x"><img src="a.png"></a><br>题</h1>', 'html'), 'doc(图,图,paragraph(题))')
+  assert.equal(read('<ul><li><p><img src="a.png"></p></li><li>甲<img src="a.png"></li></ul>', 'html'), 'doc(bulletList(listItem(paragraph(),图),listItem(paragraph(甲),图)))')
+  const e = editor('a ![x](a.png) b\n\n- ![q](d.png "T")')
+  assert.equal(brief(e.doc), 'doc(paragraph(a),图,paragraph(b),bulletList(listItem(paragraph(),图)))')
+  assert.deepEqual(editor(e.getMarkdown()).doc, e.doc)
+  const details = { type: 'doc', content: [{ type: 'details', content: [{ type: 'detailsSummary', content: [{ type: 'text', text: 's' }, picture] }, { type: 'detailsContent', content: [p('x')] }] }] }
+  assert.equal(brief(R.createRichEditor({ extensions: [R.StarterKit, R.richExtension('details')], content: details }).doc), 'doc(details(detailsSummary(s),detailsContent(图,paragraph(x))))')
+  const inline = R.createRichEditor({ extensions: [R.StarterKit.configure({ image: { inline: true } })], content: 'a ![x](a.png) b', format: 'markdown' })
+  assert.equal(brief(inline.doc), 'doc(paragraph(a ,图, b))')
+})
+
+test('被拦下的改动、钩子里的改动、空的粘贴', () => {
+  const seen: any[] = []
+  let e: any
+  const hook = new R.RichEditorPlugin('hook')
+    .filterTransaction((tr: any) => {
+      if (e && tr.docChanged) seen.push(e.getText(), e.run(R.insertText('z')))
+      return e?.getText() !== '甲乙'
+    })
+    .handlePaste((slice: any) => (seen.push(slice), true))
+  e = editor('甲', 'markdown', { plugins: [hook] })
+  e.run(R.setTextSelection(2))
+  assert.equal(e.run(R.insertText('乙')), true)
+  assert.equal(e.run(R.insertText('丙')), false)
+  assert.equal(e.getText(), '甲乙')
+  assert.deepEqual(seen, ['甲', false, '甲乙', false])
+  assert.ok(e.pasteText(''))
+  assert.deepEqual(seen[4], {})
+})
+
+test('视图装饰跟着文档走，`style` 是 CSS 声明', () => {
+  const View = () => null
+  const e = editor('Plan', 'markdown', { plugins: [new R.RichEditorPlugin('refs')] })
+  const list = () => (coreOf(e).state.plugins.find((x) => x.spec.hooks === 'refs')!.getState(coreOf(e).state) as any).list
+  e.setDecorations('refs', [{ from: 5, kind: 'view', side: 1, view: View, spec: { key: 'r' } }, { from: 1, to: 3, attrs: { style: 'color: #f00; text-decoration: underline wavy red' } }])
+  const { id } = list()[1]
+  e.run(R.chain([R.setTextSelection(1), R.insertText('Go ')]))
+  assert.deepEqual([list()[1].from, list()[1].id], [8, id])
+  const { node } = coreOf(e).state.doc.childCount ? { node: coreOf(e).state.doc.firstChild! } : null!
+  const pieces: any[] = piecesOf(node, 1, list(), [], () => false)
+  assert.deepEqual(pieces.map((x) => x.text ?? x.kind), ['Go ', 'Pl', 'an', 'widget'])
+  assert.deepEqual(pieces[1].styles, [{ color: '#f00', textDecorationLine: 'underline', textDecorationStyle: 'wavy', textDecorationColor: 'red' }])
+  assert.throws(() => e.setDecorations('refs', [{ from: 1, kind: 'view' }]), TypeError)
+})

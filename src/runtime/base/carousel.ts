@@ -1,7 +1,7 @@
 // 轮播：滚动由 `scroll-view` 做，这里管停在哪一张、首尾相接和指示。
 
 import { reduceMotion } from '../core/env.ts'
-import { scrollTo } from '../input/scroll.ts'
+import { fromStart, scrollTo } from '../input/scroll.ts'
 import { measureAll } from '../services/measure.ts'
 import { follower } from './follow.ts'
 import { afterAnswer, bindProp, cleanup, computed, context, effect, host, part, signal, untracked, type Node, type Props, type Signal } from './parts.ts'
@@ -16,8 +16,10 @@ interface Track {
   period: number | null
   gap: number
   viewport: number
+  /** 能滚多远；从右到左时停的位置按它换算。 */
+  far: number
 }
-const NO_TRACK: Track = { snaps: [], period: null, gap: 0, viewport: 0 }
+const NO_TRACK: Track = { snaps: [], period: null, gap: 0, viewport: 0, far: 0 }
 
 /** 到同一个位置的几张（最后几张滚不到头）算第一张。 */
 const firstAt = (snaps: number[], index: number) => snaps.findIndex((s) => Math.abs(s - snaps[index]) <= NEAR)
@@ -55,6 +57,9 @@ class Carousel_ {
     })
   }
   count = () => this.slides().length
+  get mirrored() { return this.horizontal && !!this.scroller?.own?.rtl }
+  /** 滚动区的位置和离开头的距离互相换算。 */
+  main(at: number) { return this.horizontal && this.scroller ? fromStart(this.scroller, at) : at }
   given = () => (typeof this.props.index === 'number' ? this.props.index : undefined)
   shown = () => Math.max(0, Math.min(this.pending() ?? this.given() ?? this.own(), this.count() - 1))
 
@@ -82,7 +87,8 @@ class Carousel_ {
     }
     const { scroller } = this
     if (!scroller?.rect || !slides.length || slides.some((s) => !s.node.rect)) return
-    const shiftOf = (s: Slide) => (this.horizontal ? s.node.rect.left : s.node.rect.top) - untracked(s.shift)
+    // 位置都从开头算；从右到左时开头在右边。
+    const shiftOf = (s: Slide) => (!this.horizontal ? s.node.rect.top : this.mirrored ? -s.node.rect.left - s.node.rect.width : s.node.rect.left) - untracked(s.shift)
     for (const s of slides) {
       s.start = shiftOf(s)
       s.length = this.horizontal ? s.node.rect.width : s.node.rect.height
@@ -105,7 +111,7 @@ class Carousel_ {
     // 前后留出的两圈画出来之前，内容的长度不能当作最远的位置。
     const length = content ? (this.horizontal ? content.width : content.height) - (old.period === null ? 0 : 2 * old.period) : whole - gap
     const max = Math.max(0, length - viewport)
-    const next: Track = { snaps: sorted.map((s) => (period === null ? Math.min(s.start, max) : s.start)), period, gap, viewport }
+    const next: Track = { snaps: sorted.map((s) => (period === null ? Math.min(s.start, max) : s.start)), period, gap, viewport, far: content ? (this.horizontal ? content.width : content.height) - viewport : 0 }
     if (JSON.stringify(next, round) !== JSON.stringify(old, round)) this.track.set(next)
   }
   /** 这一张要挪几圈才离视口最近。 */
@@ -170,7 +176,7 @@ class Carousel_ {
     if (this.flight !== null && Math.abs(this.flight - offset) > NEAR) this.passed = [...this.passed, this.flight].slice(-3)
     this.flight = animated ? offset : null
     if (!animated) this.offset.set(offset)
-    if (this.scroller) scrollTo(this.scroller, this.horizontal ? offset : 0, this.horizontal ? 0 : offset, animated)
+    if (this.scroller) scrollTo(this.scroller, this.horizontal ? this.main(offset) : 0, this.horizontal ? 0 : offset, animated)
   }
   /** `index` 或者布局变了。 */
   show(index: number, track: Track) {
@@ -276,7 +282,7 @@ export function CarouselContent(props: Props) {
   const stops = computed(() => {
     const { snaps, period } = ctl.track()
     const all = (period === null ? [0] : [0, 1, 2]).flatMap((k) => snaps.map((s) => s + (period ?? 0) * k)).sort((a, b) => a - b)
-    return all.filter((s, i) => !i || s - all[i - 1] > NEAR)
+    return all.filter((s, i) => !i || s - all[i - 1] > NEAR).map((s) => ctl.main(s)).sort((a, b) => a - b)
   })
   // 每一张都和视口一样大：用 scroll-view 自己的翻页。
   const paged = computed(() => {
@@ -291,7 +297,7 @@ export function CarouselContent(props: Props) {
       onLayout: () => void ctl.measure(),
       onContentSizeChange: () => void ctl.measure(),
       onScrollDragStart: () => ctl.dragStart(),
-      onScrollEnd: (e: any) => ctl.settled(ctl.horizontal ? e.offset.x : e.offset.y),
+      onScrollEnd: (e: any) => ctl.settled(ctl.horizontal ? ctl.main(e.offset.x) : e.offset.y),
     },
     ...(ctl.looping ? [runway()] : []),
     () => props.children,
@@ -300,7 +306,7 @@ export function CarouselContent(props: Props) {
   ctl.scroller = node
   const heard = () => {
     const { offset } = node.own
-    ctl.offset.set(ctl.horizontal ? offset.x : offset.y)
+    ctl.offset.set(ctl.horizontal ? ctl.main(offset.x) : offset.y)
   }
   effect(() => {
     const track = ctl.track()
@@ -325,7 +331,7 @@ export function CarouselItem(props: Props) {
       const next = ctl.shiftFor(slide)
       untracked(() => slide.shift.set(next))
     })
-    bindProp(node, '__live', () => (slide.shift() ? { translate: ctl.horizontal ? [slide.shift(), 0] : [0, slide.shift()] } : {}))
+    bindProp(node, '__live', () => (slide.shift() ? { translate: ctl.horizontal ? [ctl.mirrored ? -slide.shift() : slide.shift(), 0] : [0, slide.shift()] } : {}))
   }
   return node
 }

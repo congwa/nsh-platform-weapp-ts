@@ -117,6 +117,13 @@ const TREE: FromMarkdown = {
   },
 } as FromMarkdown
 
+/** 开头的 `---` 或 `+++` 后面有没有同样的一行收尾。没有时它只是一条分隔线，解析库会把后面的列表读成文字。 */
+const hasFront = (source: string) => {
+  const [first, ...rest] = source.replace(/^\ufeff/, '').split(/\r\n?|\n/)
+  const fence = first.trimEnd()
+  return (fence === '---' || fence === '+++') && rest.some((line) => line.trimEnd() === fence)
+}
+
 function tree(reading: Reading, source: string, first: boolean, mdx = reading.options.mdx): any {
   const { options } = reading
   try {
@@ -124,7 +131,7 @@ function tree(reading: Reading, source: string, first: boolean, mdx = reading.op
       extensions: [
         gfmAutolinkLiteral(), gfmFootnote(), gfmStrikethrough({ singleTilde: false }), gfmTable(), gfmTaskListItem(),
         ...(options.math ? [mathSyntax()] : []),
-        ...(options.frontmatter && first ? [frontmatter(['yaml', 'toml'])] : []),
+        ...(options.frontmatter && first && hasFront(source) ? [frontmatter(['yaml', 'toml'])] : []),
         ...(mdx ? [mdxJsx(), mdxExpression(), { disable: { null: ['autolink', 'codeIndented', 'htmlFlow', 'htmlText'] } }] : []),
       ],
       mdastExtensions: [gfmFootnoteFromMarkdown(), gfmTableFromMarkdown(), ...(mdx ? [mdxJsxFromMarkdown(), mdxExpressionFromMarkdown()] : []), TREE],

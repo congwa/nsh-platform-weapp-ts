@@ -137,6 +137,7 @@ export function NavPage(props: any): Node {
 function barLook({ headerStyle, headerClass }: any): [string, string] | null {
   themeVersion()
   colorScheme()
+  windowSize()
   const sheet: Sheet = {}
   const rules = parseClasses(typeof headerClass === 'string' ? headerClass : '')
   const scope = { env, states: 0, place: 0, data: null, group: () => null, container: () => null }

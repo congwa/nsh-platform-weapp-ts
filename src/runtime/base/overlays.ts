@@ -4,7 +4,7 @@ import { dismissKeyboard } from '../elements/input.ts'
 import { reduceMotion, safeArea, windowSize } from '../core/env.ts'
 import { AnimatedValue } from '../motion/animated.ts'
 import { leaveBar } from './controls.ts'
-import { backdrop, fading, floating, keyboardLift, looksOf, openState, positive, presence, share, sheetMotion, shield, swipedAway, triggerRef, type Reason } from './popup.ts'
+import { backdrop, fading, floating, keyboardLift, looksOf, openState, positive, presence, share, sheetMotion, shield, swipedAway, triggerRef, whileOpen, type Reason } from './popup.ts'
 import { afterAnswer, computed, effect, h, host, insert, lifecycle, look, kept, part, show, signal, untracked, wire, type Node, type Props } from './parts.ts'
 
 /** 触发器：组件的状态和按下。 */
@@ -32,7 +32,7 @@ export function Popover(props: Props) {
     show(popup.mounted, () =>
       leaveBar(() => [
         shield(() => open() && outside(), () => cancel('pressOutside', true)),
-        popup.part({ ...floating(props, () => props.anchor ?? ref.node()), onPosition: position(props), onRequestClose: () => cancel('cancel', props.closeOnEscape ?? true) }, () => props.children),
+        popup.part({ ...floating(props, () => props.anchor ?? ref.node()), onPosition: position(props), onRequestClose: () => cancel('cancel', props.closeOnEscape ?? true) }, whileOpen(open, () => props.children)),
       ]),
     ),
   )
@@ -50,7 +50,7 @@ export function HoverCard(props: Props) {
       leaveBar(() =>
         popup.part(
           { ...floating(props, () => ref.node()), onPosition: position(props), onPressOutside: () => open.request(false, 'pressOutside'), onRequestClose: () => open.request(false, 'cancel') },
-          () => props.children,
+          whileOpen(open, () => props.children),
         ),
       ),
     ),
@@ -245,7 +245,7 @@ export function Sheet(props: Props) {
         },
         show(() => props.grabber, () =>
           part({ ...look(props, 'grabber'), role: 'adjustable', accessibilityLabel: () => props.grabberAccessibilityLabel, accessibilityValue: () => (heights().length < 2 ? undefined : { min: 0, max: heights().length - 1, now: current() }), onPress: cycle }, grabbed)),
-        () => props.children,
+        whileOpen(open, () => props.children),
         show(() => footer() != null, () => part({ ...look(props, 'footer'), __base: { marginTop: 'auto', flexShrink: 0 }, ...(stepped ? { __live: { translate: [0, footerUp] } } : {}) }, footer)),
       ),
     ]
